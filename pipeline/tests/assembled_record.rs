@@ -1184,7 +1184,7 @@ const TURNED_AWAY_BY: &str =
     "the host, on a lane opened for the old attachment on the new connection";
 
 /// Part 4's stale input, in the driver's newer shape, publishes who turned it away as the driver's
-/// own words and the path that answered as its two words, never the text that follows the path.
+/// own words and the path that answered as its fixed words, never the text that follows the path.
 /// Any other words read `<not published>`.
 #[test]
 fn part_4_publishes_the_path_that_turned_the_stale_input_away_and_no_text_after_it() {
@@ -1234,8 +1234,11 @@ fn part_4_publishes_the_path_that_turned_the_stale_input_away_and_no_text_after_
 }
 
 /// Part 4's stale input is in one of two shapes, the older one a committed record holds or the
-/// newer one: a row that mixes them, or holds a member that neither shape names, is refused by the
-/// member's name and not published, with none of the row's values said.
+/// newer one: a row that mixes them, or holds a member that neither shape names, is refused and not
+/// published, with none of the row's values said. The refusal names a member that neither shape
+/// names by its name when that is a lowercase letter and up to 39 more lowercase letters, digits
+/// or underscores, and says `<a name of another shape>` for any other name; for a row that mixes
+/// the shapes it names the row's members.
 #[test]
 fn part_4_refuses_a_stale_input_that_mixes_the_two_shapes_or_holds_a_member_neither_names() {
     let lane = "the lane path answered";

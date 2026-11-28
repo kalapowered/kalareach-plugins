@@ -411,7 +411,11 @@ def omitted: {"omitted": true};
 # host's text, of which only the path's words are published). A committed record holds the older
 # shape, and the writer applied to every committed record must change none of them: take the older
 # shape out when no committed record holds it. A row that mixes the shapes, or holds a member that
-# neither names, is refused by the member's name: it is never published and never dropped unmarked.
+# neither names, is refused: it is never published and never dropped unmarked. The refusal names a
+# member that neither shape names by its name when that is a lowercase letter and up to 39 more
+# lowercase letters, digits or underscores, and says `<a name of another shape>` for any other
+# name; for a row that mixes the shapes it names the row's members, all of them the shapes' own.
+# It says no value.
 def stale_input_schema: {refused_with: "code_named", turned_away_by: "in:stale_turned_away", answered: "path_answered"};
 def stale_input_older: ["refused_with", "detail"];
 def stale_input_newer: ["turned_away_by", "answered"];
