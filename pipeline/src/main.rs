@@ -60,7 +60,8 @@ enum Command {
     Build(BuildArgs),
     /// Print the key identifiers of a signing directory or a root file, and whether the
     /// repository's list names them. A signing directory also shows the form of each key file and
-    /// the kind its keys make.
+    /// the kind its keys make; it reads the key files and every root that the folder holds, so it can
+    /// refuse where `root` signs, and never the reverse.
     KeyIdentifiers(KeyIdentifiersArgs),
     /// Verify a generation with the TUF client and read its index back.
     Verify(VerifyArgs),
@@ -631,8 +632,13 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
     let (&highest, bytes) = roots.iter().next_back().ok_or_else(|| Error::Layout {
         detail: format!("{} holds no numbered root", args.roots_dir.display()),
     })?;
+    // A root is named by the real path of its file, whatever way the folder was typed.
+    let roots_folder = std::fs::canonicalize(&args.roots_dir).map_err(|source| Error::Io {
+        path: args.roots_dir.clone(),
+        source,
+    })?;
     let root_place = |version: u64| {
-        args.roots_dir
+        roots_folder
             .join(format!("{version}.root.json"))
             .display()
             .to_string()

@@ -2288,6 +2288,33 @@ fn an_error_names_the_real_path_of_a_root_and_of_a_key() {
         "{}",
         stderr(&output)
     );
+
+    // A root of the roots folder that does not read is named by the real path of its file, not by
+    // the folder as it was typed.
+    std::fs::write(
+        roots.join("2.root.json"),
+        format!("{{\"signed\": {MARKER}}}"),
+    )
+    .expect("a root");
+    let typed = roots.join("..").join("named-roots");
+    let output = workspace.rotate(
+        &signer.keys,
+        &signer.keys,
+        &typed,
+        &["--expires-at", later()],
+    );
+    assert!(
+        !output.status.success(),
+        "a root that does not read was read"
+    );
+    let named = real_path(&roots).join("2.root.json");
+    assert!(
+        stderr(&output).contains(&format!("{} is not a root document", named.display()))
+            && !stderr(&output).contains("MARKER")
+            && !stderr(&output).contains("named-roots/.."),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// Naming the identifiers of a signing folder classifies as a build does: where the folder holds a
