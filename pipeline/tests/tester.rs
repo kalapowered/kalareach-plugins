@@ -796,53 +796,66 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
 }
 
 /// The command that names key identifiers prints public identifiers and the root's version and
-/// date, prints nothing of a private key, and writes no file.
+/// date, prints nothing of a private key, and writes no file, for tester keys that the list names
+/// and for plain keys that it names none of.
 #[test]
 fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     let workspace = Workspace::new();
-    let signer = workspace.tester();
+    let tester = workspace.tester();
+    let plain = workspace.signer("plain-keys");
     let before = snapshot(&workspace.base);
 
-    let mut printed = String::new();
-    for arguments in [
-        ["--signing-dir", text(&signer.keys)],
-        ["--root", text(&signer.intended)],
+    for (signer, form, other, kind) in [
+        (
+            &tester,
+            "tester form, listed",
+            "not listed",
+            "kind: a tester root",
+        ),
+        (
+            &plain,
+            "plain form, not listed",
+            "tester form",
+            "kind: an ordinary root",
+        ),
     ] {
-        let output = workspace.run(&[&["key-identifiers"][..], &arguments].concat());
-        assert!(output.status.success(), "{}", stderr(&output));
-        printed.push_str(&stdout(&output));
-        printed.push_str(&stderr(&output));
-    }
+        let mut printed = String::new();
+        for arguments in [
+            ["--signing-dir", text(&signer.keys)],
+            ["--root", text(&signer.intended)],
+        ] {
+            let output = workspace.run(&[&["key-identifiers"][..], &arguments].concat());
+            assert!(output.status.success(), "{}", stderr(&output));
+            printed.push_str(&stdout(&output));
+            printed.push_str(&stderr(&output));
+        }
 
-    assert_eq!(
-        snapshot(&workspace.base),
-        before,
-        "naming key identifiers wrote or changed a file or a folder"
-    );
-    for identifier in &signer.identifiers {
-        assert!(printed.contains(identifier.as_str()), "{printed}");
-    }
-    assert!(printed.contains("version 1"), "{printed}");
-    assert!(printed.contains(future()), "{printed}");
-    assert_eq!(
-        printed.matches("tester form, listed").count(),
-        4,
-        "{printed}"
-    );
-    assert!(!printed.contains("not listed"), "{printed}");
-    assert!(printed.contains("kind: a tester root"), "{printed}");
-    for role in ["root", "targets", "snapshot", "timestamp"] {
-        let key =
-            std::fs::read_to_string(signer.keys.join(format!("{role}.pem"))).expect("a key reads");
-        assert!(
-            !printed.contains(key.trim()),
-            "the output holds the whole {role} key"
+        assert_eq!(
+            snapshot(&workspace.base),
+            before,
+            "naming key identifiers wrote or changed a file, a mode, a link or a folder"
         );
-        for line in key.lines().map(str::trim).filter(|line| line.len() >= 16) {
+        for identifier in &signer.identifiers {
+            assert!(printed.contains(identifier.as_str()), "{printed}");
+        }
+        assert!(printed.contains("version 1"), "{printed}");
+        assert!(printed.contains(future()), "{printed}");
+        assert_eq!(printed.matches(form).count(), 4, "{printed}");
+        assert!(!printed.contains(other), "{printed}");
+        assert!(printed.contains(kind), "{printed}");
+        for role in ["root", "targets", "snapshot", "timestamp"] {
+            let key = std::fs::read_to_string(signer.keys.join(format!("{role}.pem")))
+                .expect("a key reads");
             assert!(
-                !printed.contains(line),
-                "the output holds a line of the {role} key"
+                !printed.contains(key.trim()),
+                "the output holds the whole {role} key"
             );
+            for line in key.lines().map(str::trim).filter(|line| line.len() >= 16) {
+                assert!(
+                    !printed.contains(line),
+                    "the output holds a line of the {role} key"
+                );
+            }
         }
     }
 }
