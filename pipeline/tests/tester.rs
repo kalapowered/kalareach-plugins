@@ -2393,6 +2393,19 @@ async fn the_development_keys_are_those_of_the_64_epochs() {
                 text(&out),
             ],
         ),
+        (
+            "build --epoch 64 without a roots folder",
+            vec![
+                "build",
+                "--development",
+                "--epoch",
+                "64",
+                "--package",
+                CODEX,
+                "--out",
+                text(&out),
+            ],
+        ),
     ] {
         let before = snapshot(&roots);
         let output = workspace.run(&arguments);
@@ -2407,6 +2420,29 @@ async fn the_development_keys_are_those_of_the_64_epochs() {
         );
         assert_eq!(before, snapshot(&roots), "{what} wrote");
     }
+    assert!(!out.exists(), "a refused build wrote a generation");
+
+    // An epoch of the set other than 0 names keys of a rotated lineage, so it needs the roots
+    // folder; it is never taken for epoch 0 without a word.
+    let output = workspace.run(&[
+        "build",
+        "--development",
+        "--epoch",
+        "5",
+        "--package",
+        CODEX,
+        "--out",
+        text(&out),
+    ]);
+    assert!(
+        !output.status.success(),
+        "build --epoch 5 without a roots folder signed with another epoch"
+    );
+    assert!(
+        stderr(&output).contains("--epoch 5 needs --roots-dir"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!out.exists(), "a refused build wrote a generation");
 }
 

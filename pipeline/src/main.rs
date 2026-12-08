@@ -168,7 +168,8 @@ struct BuildArgs {
     /// Sign with the development keys, which anybody can derive, over the development lineage.
     #[arg(long, conflicts_with = "signing_dir")]
     development: bool,
-    /// The epoch of the development keys that sign (with `--development`).
+    /// The epoch of the development keys that sign (with `--development`), one of the 64 epochs 0
+    /// to 63; an epoch other than 0 needs `--roots-dir`.
     #[arg(long, default_value_t = 0, requires = "development")]
     epoch: u32,
     /// The directory holding the development lineage's numbered roots, where it has rotated
@@ -499,8 +500,18 @@ async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
         // The development keys make an ordinary root, so the argument refuses before the derived
         // root is made and signed.
         require_kind(&lists, RootKind::Other, args.require_tester_root)?;
+        kalareach_catalogue::development::check_epoch(args.epoch)?;
         match &args.roots_dir {
             Some(directory) => Box::new(DevelopmentSigning::from_directory(args.epoch, directory)?),
+            None if args.epoch != 0 => {
+                return Err(Error::Signing {
+                    detail: format!(
+                        "--epoch {} needs --roots-dir: without it the lineage is its version-1 \
+                         root, which the keys of epoch 0 sign",
+                        args.epoch
+                    ),
+                });
+            }
             None => Box::new(DevelopmentSigning::first().await?),
         }
     } else {

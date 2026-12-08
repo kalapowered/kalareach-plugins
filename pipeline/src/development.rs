@@ -33,7 +33,11 @@ pub const ROOT_EXPIRES: &str = "2046-10-01T00:00:00Z";
 pub const EPOCHS: u32 = 64;
 
 /// Refuses an epoch that is not one of the development epochs, in words that say which are.
-fn check_epoch(epoch: u32) -> crate::Result<()> {
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Signing`] for an epoch of 64 or more.
+pub fn check_epoch(epoch: u32) -> crate::Result<()> {
     if epoch >= EPOCHS {
         return Err(crate::Error::Signing {
             detail: format!(
