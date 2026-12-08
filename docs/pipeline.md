@@ -216,8 +216,8 @@ directory it checked before a build is not necessarily the same directory afterw
 `build` signs every package of the repository unless it is given a selection. `--package
 <publisher>/<name>`, once for each package, narrows the generation to the packages it names: the
 index, the targets and the qualified builds then hold those packages and no others, and the index
-lists only their publishers. A name that is not a package of this repository stops the build before anything is
-signed or written.
+lists only their publishers. A name that is not a package of this repository stops the build before
+anything is signed or written.
 
 `--expires-at <time>` sets when the targets, snapshot and timestamp metadata expire, as an RFC 3339
 time. `--expires-in-days <n>` sets a count of days instead, 30 when neither is given; the two cannot
@@ -295,16 +295,16 @@ the pipeline does not do.
 
 For an ordinary root, which is any root that is not a tester root, the release owner rotates all
 four keys. A rotation publishes a new root, signed by the root it replaces, and a client carries its
-verification forward from the root it last ended on. If the
-root's key is lost, no new root can be signed over it, and a host trusts a new root only when its
-owner adopts it out of band. If it is leaked, its holder can sign a successor root that hosts follow
-at their next sync, so the owner rotates at once and a host that may have followed another root
-re-anchors out of band; the procedure is written at the key ceremony. What a tester root's keys do
-under a loss or a leak is in [The tester root](#the-tester-root).
+verification forward from the root it last ended on. If the root's key is lost, no new root can be
+signed over it, and a host trusts a new root only when its owner adopts it out of band. If it is
+leaked, its holder can sign a successor root that hosts follow at their next sync, so the owner
+rotates at once and a host that may have followed another root re-anchors out of band; the
+procedure is written at the key ceremony. What a tester root's keys do under a loss or a leak is in
+[The tester root](#the-tester-root).
 
 Keys never live in this repository. Before each `build` (development or not), each `root`, each
-`key-identifiers --signing-dir` and each `rotate-root` without `--development`, the pipeline walks the working tree and refuses to run if it
-finds a private key inside it; `development-root` and `rotate-root --development` sign with
+`key-identifiers --signing-dir` and each `rotate-root` without `--development`, the pipeline walks
+the working tree and refuses to run if it finds a private key inside it; `development-root` and `rotate-root --development` sign with
 development keys that anybody can derive, and do not scan. Inside a checkout, which it recognises by finding a `.git` at
 the tree or above it, it asks Git which files could reach a commit, which is every tracked file
 wherever it sits plus every untracked file Git would add, and scans exactly those. That leaves out
@@ -350,8 +350,8 @@ leak of one key file does; it does not protect against a compromised build machi
 
 This section says what the pipeline does for a tester root. What a host does under one (the root a
 tester build trusts, how it reads the bundled generation, what its own rules do after a loss) is the
-design's, and the host's own part builds it; each sentence below that says it is marked as the
-design's.
+design's, and the host's own part builds it; each sentence below that describes a host is marked as
+the design's.
 
 In the design, a tester build of KalaReach trusts one signing root, and that root signs the Codex
 and Claude Code packages and no others. The pipeline stops a mistake at the signing step. A host's
@@ -409,8 +409,8 @@ lists name it, the version and expiry date of the directory's `root.json` where 
 kind. It decides the kind as `build` does: where the folder holds a root, from the key files and
 every root it ships, and before a root exists from the key files. `key-identifiers --root <file>`
 prints the same for a root file. It writes no file and prints nothing of a private key. A root
-file, a list or a key file that does not read is refused with its path and its place, never with a
-piece of what it held.
+file, a list or a key file that does not read is refused, and the message gives its path and its
+place and quotes nothing that it held.
 
 ### The tester root's signing
 
@@ -424,9 +424,9 @@ is written whole. `<keys>` is the signing folder, `<generation>` is a new folder
    `bash scripts/generate-development-keys.sh <keys>`. **Do not run the two commands that the
    script prints at its end.** They write an ordinary root with a long life and sign every package.
    Nothing signs with these keys before the commit of step 3, and no plain copy of the keys is made
-   before the encrypted backup. Four files in one folder on one machine are one custody, not four.
-   The owner of the project makes the only backup, one encrypted copy of the folder, and keeps it
-   in a password manager.
+   before the encrypted backup. Four files in one folder on one machine make one custody. The owner
+   of the project makes the only backup, one encrypted copy of the folder, and keeps it in a
+   password manager.
 2. Read the identifiers:
    `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It prints
    four identifiers, each marked `not listed`, and `kind: an ordinary root`.
@@ -471,8 +471,8 @@ version 1 over the same keys breaks the chain. Run these in the checkout of step
 5. Run `cargo run --locked -p kalareach-catalogue -- verify <new generation>` and
    `cargo run --locked -p kalareach-catalogue -- check-generation <new generation> --previous <generation>`.
 
-After a loss or a copy of any key file, the root is replaced, never repaired. Make new keys in a new
-folder (step 1), add their identifiers to `tester-roots.txt` and commit it (step 3), and sign a new
+After a loss or a copy of any key file, replace the root and do not repair it. Make new keys in a
+new folder (step 1), add their identifiers to `tester-roots.txt` and commit it (step 3), and sign a new
 cut (steps 4 to 6). The old identifiers stay in the file, so a signing under the old keys still
 meets the limit. In the design, the hosts' own rule then disables what the old root enrolled; the
 host's own part builds this.
