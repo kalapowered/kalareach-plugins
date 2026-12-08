@@ -1,6 +1,7 @@
 # Key identifiers of the signing roots that tester builds of KalaReach trust.
 #
-# One identifier on each line: 64 lowercase hexadecimal digits, the identifier a root names a key
-# by. A line may end in a comment that starts with #. The catalogue pipeline reads this file to
-# decide whether a signing directory holds a tester root, and it signs only the Codex and Claude
-# Code packages under one. The file holds public identifiers and never a key.
+# One identifier on a line of its own: 64 lowercase hexadecimal digits, the identifier a root names
+# a key by, and nothing else on the line. A line that starts with # is a comment. The catalogue
+# pipeline reads this file to decide whether a signing directory holds a tester root, and it signs
+# only the Codex and Claude Code packages under one. The file holds public identifiers and never a
+# key.

@@ -178,7 +178,12 @@ impl Workspace {
             list.push_str(identifier);
             list.push('\n');
         }
-        std::fs::write(self.repository.join("tester-roots.txt"), list).expect("the list writes");
+        self.plant_bytes(list.as_bytes());
+    }
+
+    /// Writes these bytes as the repository's list, whatever they are.
+    fn plant_bytes(&self, bytes: &[u8]) {
+        std::fs::write(self.repository.join("tester-roots.txt"), bytes).expect("the list writes");
     }
 
     fn generations(&self) -> PathBuf {
@@ -735,5 +740,133 @@ fn a_selection_holds_exactly_the_selected_packages() {
         names_in(&workspace.generations()),
         BTreeSet::from(["two".to_owned(), "whole".to_owned()]),
         "a refused generation left something behind"
+    );
+}
+
+/// The list is read whole or refused. Each bad form is refused with the file and its place, never
+/// with a piece of what it read, so that a list read in part never reads as a list of fewer roots;
+/// a list with CRLF line ends and a repeated identifier keeps every member; an empty list and a
+/// list of comments name no root; a list that is not there is refused.
+#[test]
+fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
+    let workspace = Workspace::new();
+    let signer = workspace.signer("list-keys");
+    let good = signer.identifiers[0].clone();
+    let short = "a".repeat(63);
+    let long = "a".repeat(65);
+    let upper = "A".repeat(64);
+
+    let table: Vec<(&str, Vec<u8>, &str)> = vec![
+        (
+            "another length, shorter",
+            format!("# one\n{short}\n").into_bytes(),
+            "line 2: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "another length, longer",
+            format!("{long}\n").into_bytes(),
+            "line 1: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "upper case",
+            format!("{good}\n{upper}\n").into_bytes(),
+            "line 2: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "a trailing word",
+            format!("{good} extra\n").into_bytes(),
+            "line 1: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "a comment after an identifier",
+            format!("{good} # note\n").into_bytes(),
+            "line 1: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "white space before an identifier",
+            format!("\n {good}\n").into_bytes(),
+            "line 2: not blank, not a comment and not exactly one key identifier",
+        ),
+        (
+            "a lone carriage return",
+            format!("# a\r{good}\r").into_bytes(),
+            "line 1 column 4: a carriage return with no line feed after it",
+        ),
+        (
+            "a byte order mark",
+            [&[0xef, 0xbb, 0xbf][..], good.as_bytes(), b"\n"].concat(),
+            "line 1 column 1: a byte order mark",
+        ),
+        (
+            "a byte that is not ASCII",
+            "# caf\u{e9}\n".as_bytes().to_vec(),
+            "line 1 column 6: a byte that is not ASCII",
+        ),
+        (
+            "a control character",
+            format!("{good}\n\u{b}\n").into_bytes(),
+            "line 2 column 1: a control character",
+        ),
+    ];
+    for (form, bytes, words) in table {
+        workspace.plant_bytes(&bytes);
+        let output = workspace.run(&["key-identifiers", "--root", text(&signer.intended)]);
+        assert!(
+            !output.status.success(),
+            "a list with {form} was read: {}",
+            stdout(&output)
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains("tester-roots.txt line") && message.contains(words),
+            "{form}: {message}"
+        );
+        assert!(
+            !message.contains(&good) && !message.contains(&short) && !message.contains(&upper),
+            "{form}: the refusal holds a piece of the list: {message}"
+        );
+        let output = workspace.write_root(&signer.keys, &["--expires-at", FUTURE]);
+        assert!(
+            !output.status.success(),
+            "a root was written under a list with {form}"
+        );
+    }
+
+    // CRLF line ends, blank lines, a comment and a repeated identifier keep every member.
+    let [a, b, c, d] = &signer.identifiers[..] else {
+        panic!("a root names four keys");
+    };
+    workspace
+        .plant_bytes(format!("# note\r\n{a}\r\n\r\n{b}\r\n{a}\r\n\t\r\n{c}\r\n{d}\r\n").as_bytes());
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("a tester root") && !stdout(&output).contains("not a tester root"),
+        "{}",
+        stdout(&output)
+    );
+
+    // An empty list and a list of comments name no root, and a missing list is refused.
+    for list in [&b""[..], &b"# nothing here\n\n"[..]] {
+        workspace.plant_bytes(list);
+        let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains("not a tester root"),
+            "{}",
+            stdout(&output)
+        );
+    }
+    std::fs::remove_file(workspace.repository.join("tester-roots.txt")).expect("the list goes");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    assert!(
+        !output.status.success(),
+        "a repository with no list named a root: {}",
+        stdout(&output)
+    );
+    assert!(
+        stderr(&output).contains("tester-roots.txt"),
+        "{}",
+        stderr(&output)
     );
 }

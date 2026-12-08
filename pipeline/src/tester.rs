@@ -22,8 +22,9 @@ use crate::{Error, Result, read};
 
 /// The file, at the repository root, that lists the key identifiers of the tester roots.
 ///
-/// One identifier on each line, as 64 lowercase hexadecimal digits; a line may end in a comment
-/// that starts with `#`. A file with no identifier lists no tester root.
+/// One identifier on a line of its own, as 64 lowercase hexadecimal digits and nothing else; a line
+/// that starts with `#` is a comment, and a blank line is allowed. A file with no identifier lists
+/// no tester root.
 pub const TESTER_ROOTS_FILE: &str = "tester-roots.txt";
 
 /// The packages a tester root signs: the Codex and Claude Code packages only. This is the project
@@ -54,39 +55,76 @@ impl TesterRoots {
     /// a root is a tester root, or when a line is not an identifier.
     pub fn load(repository_root: &Path) -> Result<Self> {
         let path = repository_root.join(TESTER_ROOTS_FILE);
-        let text = String::from_utf8(read(&path)?).map_err(|_| Error::Layout {
-            detail: format!("{} is not text", path.display()),
-        })?;
-        Self::parse(&text)
+        Self::parse(&read(&path)?, &path.display().to_string())
     }
 
-    /// Reads the identifiers from the text of the file.
+    /// Reads the identifiers from the bytes of the file `name`.
+    ///
+    /// The file holds printable ASCII, tabs and line feeds, and a carriage return only directly
+    /// before a line feed. A line is blank, or a comment (the first character that is not white
+    /// space is `#`), or exactly one identifier of 64 lowercase hexadecimal digits with nothing
+    /// before or after it. A file that holds anything else is refused whole, so that a list that is
+    /// read in part can never read as a list that names fewer roots.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Layout`] naming the first line that is neither empty, a comment nor an
-    /// identifier.
-    pub fn parse(text: &str) -> Result<Self> {
+    /// Returns [`Error::Layout`] naming the place of the first byte that is not allowed, or the
+    /// number of the first line that is not one of the three. The text of the file is never part
+    /// of the error.
+    pub fn parse(bytes: &[u8], name: &str) -> Result<Self> {
+        let refuse = |line: usize, column: Option<usize>, what: &str| Error::Layout {
+            detail: match column {
+                Some(column) => format!("{name} line {line} column {column}: {what}"),
+                None => format!("{name} line {line}: {what}"),
+            },
+        };
+        let (mut line, mut column) = (1usize, 1usize);
+        for (index, &byte) in bytes.iter().enumerate() {
+            let problem = match byte {
+                b'\n' => {
+                    line += 1;
+                    column = 1;
+                    continue;
+                }
+                b'\t' | 0x20..=0x7e => None,
+                b'\r' if bytes.get(index + 1) == Some(&b'\n') => None,
+                b'\r' => Some("a carriage return with no line feed after it"),
+                0xef if bytes.starts_with(&[0xef, 0xbb, 0xbf]) && index == 0 => {
+                    Some("a byte order mark")
+                }
+                0x80..=0xff => Some("a byte that is not ASCII"),
+                _ => Some("a control character"),
+            };
+            if let Some(what) = problem {
+                return Err(refuse(line, Some(column), what));
+            }
+            column += 1;
+        }
+
         let mut listed = BTreeSet::new();
-        for (number, line) in text.lines().enumerate() {
-            let identifier = line.split('#').next().unwrap_or_default().trim();
-            if identifier.is_empty() {
+        for (index, raw) in bytes.split(|&byte| byte == b'\n').enumerate() {
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            let blank = line.iter().all(|&byte| byte == b' ' || byte == b'\t');
+            let comment = line
+                .iter()
+                .find(|&&byte| byte != b' ' && byte != b'\t')
+                .is_some_and(|&byte| byte == b'#');
+            if blank || comment {
                 continue;
             }
-            let well_formed = identifier.len() == 64
-                && identifier
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-            if !well_formed {
-                return Err(Error::Layout {
-                    detail: format!(
-                        "{TESTER_ROOTS_FILE} line {}: not a key identifier (64 lowercase \
-                         hexadecimal digits)",
-                        number + 1
-                    ),
-                });
+            let identifier = line.len() == 64
+                && line
+                    .iter()
+                    .all(|&byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+            if !identifier {
+                return Err(refuse(
+                    index + 1,
+                    None,
+                    "not blank, not a comment and not exactly one key identifier of 64 \
+                     lowercase hexadecimal digits",
+                ));
             }
-            listed.insert(identifier.to_owned());
+            listed.insert(String::from_utf8_lossy(line).into_owned());
         }
         Ok(Self { listed })
     }
