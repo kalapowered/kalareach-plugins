@@ -1335,12 +1335,19 @@ fn a_selection_holds_exactly_the_selected_packages() {
         }
         for (name, index) in [("whole", &whole_index), ("selected", &two_index)] {
             let entry = entry_of(index, package);
+            // An entry that names no build leaves the field out, which reads as an empty list.
+            let carried = |field: &str| match &entry[field] {
+                serde_json::Value::Null => serde_json::json!([]),
+                value => value.clone(),
+            };
             assert_eq!(
-                entry["builds"], builds,
+                carried("builds"),
+                builds,
                 "the {name} generation names other builds of {package}"
             );
             assert_eq!(
-                entry["qualification"], results,
+                carried("qualification"),
+                results,
                 "the {name} generation carries other qualification results of {package}"
             );
         }
