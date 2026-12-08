@@ -5,7 +5,8 @@
 //! kalareach-catalogue root                write the trust root into the signing directory
 //! kalareach-catalogue development-root    write the development lineage's version-1 root
 //! kalareach-catalogue rotate-root         write the root that follows a root, signed under both
-//! kalareach-catalogue build --out <dir>   build and sign one generation
+//! kalareach-catalogue build --out <dir>   build and sign one generation, of all packages or a selection
+//! kalareach-catalogue key-identifiers     print the key identifiers of a signing directory or a root
 //! kalareach-catalogue verify <dir>        verify a generation with the TUF client
 //! kalareach-catalogue check-generation    accept a generation after its predecessor
 //! kalareach-catalogue bench --entries N   measure a synthetic catalogue of N packages
@@ -14,6 +15,7 @@
 //! Every command that signs first walks the working tree and refuses to run if a private key is
 //! inside it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -22,9 +24,10 @@ use jiff::{Span, Timestamp};
 use kalareach_catalogue::development::DevelopmentSigning;
 use kalareach_catalogue::keys::{SigningDirectory, SigningMaterial};
 use kalareach_catalogue::packages::Repository;
+use kalareach_catalogue::tester::{self, RootIdentity, RootKind, TesterRoots};
 use kalareach_catalogue::tuf::Expiries;
 use kalareach_catalogue::{
-    Error, Result, bench, fixtures, index, keys, packages, repository_root, tuf, write,
+    Error, Result, bench, fixtures, index, keys, packages, read, repository_root, tuf, write,
 };
 use kr_plugin_sdk::ids::RepositoryGeneration;
 use kr_plugin_sdk::scalars::TimestampMs;
@@ -55,6 +58,9 @@ enum Command {
     RotateRoot(RotateArgs),
     /// Build and sign one catalogue generation.
     Build(BuildArgs),
+    /// Print the key identifiers of a signing directory or a root file, and whether the
+    /// repository lists them as a tester root's.
+    KeyIdentifiers(KeyIdentifiersArgs),
     /// Verify a generation with the TUF client and read its index back.
     Verify(VerifyArgs),
     /// Accept a generation after the one it follows, or say why not.
@@ -74,9 +80,28 @@ struct SigningArgs {
 struct RootArgs {
     #[command(flatten)]
     signing: SigningArgs,
-    /// How many days the trust root is valid for.
-    #[arg(long, default_value_t = 3650)]
-    expires_in_days: i64,
+    /// When the trust root expires, as an RFC 3339 time. A tester root, which the repository's
+    /// list of tester key identifiers decides, has no default length and needs this date.
+    #[arg(long, value_name = "TIME", conflicts_with = "expires_in_days")]
+    expires_at: Option<String>,
+    /// How many days the trust root is valid for (3650 when no date is given).
+    #[arg(long)]
+    expires_in_days: Option<i64>,
+}
+
+#[derive(Debug, Args)]
+struct KeyIdentifiersArgs {
+    /// The directory holding the signing keys.
+    #[arg(
+        long,
+        value_name = "DIR",
+        conflicts_with = "root_file",
+        required_unless_present = "root_file"
+    )]
+    signing_dir: Option<PathBuf>,
+    /// A root file to read instead of a signing directory.
+    #[arg(long = "root", value_name = "FILE")]
+    root_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -139,9 +164,19 @@ struct BuildArgs {
     #[arg(long, value_name = "DIR", requires = "development")]
     roots_dir: Option<PathBuf>,
     /// When the targets, snapshot and timestamp metadata expire, as an RFC 3339 time, so a build
-    /// can be reproduced exactly. Overrides `--expires-in-days`.
-    #[arg(long, value_name = "TIME")]
+    /// can be reproduced exactly. A generation under a tester root has no default length and
+    /// needs this date, which is the date of the root.
+    #[arg(long, value_name = "TIME", conflicts_with = "expires_in_days")]
     expires_at: Option<String>,
+    /// Build only these packages, each as `publisher/name`; give the option once for each. With
+    /// none, the generation holds every package. A generation under a tester root needs them.
+    #[arg(long = "package", value_name = "PUBLISHER/NAME")]
+    package: Vec<String>,
+    /// A copy of the root that this build is meant to be signed under. Where the signing
+    /// directory's own root has other key identifiers or another version, nothing is signed. A
+    /// generation under a tester root needs it.
+    #[arg(long, value_name = "FILE")]
+    intended_root: Option<PathBuf>,
     /// Where to write the generation.
     #[arg(long, value_name = "DIR")]
     out: PathBuf,
@@ -151,9 +186,10 @@ struct BuildArgs {
     /// The index timestamp in milliseconds, so a build can be reproduced exactly.
     #[arg(long, value_name = "MS")]
     produced_at: Option<u64>,
-    /// How many days the targets, snapshot and timestamp metadata are valid for.
-    #[arg(long, default_value_t = 30)]
-    expires_in_days: i64,
+    /// How many days the targets, snapshot and timestamp metadata are valid for (30 when no date
+    /// is given).
+    #[arg(long)]
+    expires_in_days: Option<i64>,
     /// Replace a generation that is already in the output directory.
     #[arg(long)]
     replace: bool,
@@ -206,6 +242,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::DevelopmentRoot(args) => development_root(&args).await.map(|()| ExitCode::SUCCESS),
         Command::RotateRoot(args) => rotate_root(&root, &args).await.map(|()| ExitCode::SUCCESS),
         Command::Build(args) => build(&root, &args).await.map(|()| ExitCode::SUCCESS),
+        Command::KeyIdentifiers(args) => key_identifiers(&root, &args)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Command::CheckGeneration(args) => check_generation(&args).await.map(|()| ExitCode::SUCCESS),
         Command::Verify(args) => verify(&args).await.map(|()| ExitCode::SUCCESS),
         Command::Bench(args) => bench(&root, &args).map(|()| ExitCode::SUCCESS),
@@ -266,13 +305,34 @@ fn validate(root: &std::path::Path) -> Result<Repository> {
 async fn write_root(root: &std::path::Path, args: &RootArgs) -> Result<()> {
     keys::refuse_keys_in_tree(root)?;
     let signing = SigningDirectory::open(&args.signing.signing_dir, root)?;
-    let expires = expires_in(args.expires_in_days)?;
+    let testers = TesterRoots::load(root)?;
+    let mut identifiers = BTreeSet::new();
+    for source in signing.key_sources()? {
+        identifiers.insert(tester::identifier_of_source(source.as_ref()).await?);
+    }
+    let kind = testers.kind_of(&identifiers)?;
+    let expires = match (&args.expires_at, args.expires_in_days) {
+        (Some(time), _) => parse_future(time)?,
+        (None, _) if kind == RootKind::Tester => {
+            return Err(Error::Signing {
+                detail: "a tester root has no default length: name its one date with --expires-at"
+                    .to_owned(),
+            });
+        }
+        (None, days) => expires_in(days.unwrap_or(3650))?,
+    };
     let signed = keys::build_root(&signing, expires).await?;
     write(&signing.root_path(), signed.buffer())?;
     println!(
         "wrote {} (expires {expires})",
         signing.root_path().display()
     );
+    if kind == RootKind::Tester {
+        println!(
+            "a tester root: its keys stand in {}",
+            tester::TESTER_ROOTS_FILE
+        );
+    }
     Ok(())
 }
 
@@ -343,12 +403,46 @@ fn refuse_a_candidate_out_of_place(args: &BuildArgs) -> Result<()> {
     Ok(())
 }
 
+/// What a generation under a tester root must be: a selection, of the tester packages alone, that
+/// expires on the root's own date. Each is checked before anything is signed or written.
+fn hold_to_the_tester_limit(
+    args: &BuildArgs,
+    repository: &Repository,
+    expires: Timestamp,
+    root: &RootIdentity,
+) -> Result<()> {
+    if args.package.is_empty() {
+        return Err(Error::Signing {
+            detail: "a generation under a tester root is a selection of packages: name them with \
+                     --package"
+                .to_owned(),
+        });
+    }
+    let packages: Vec<String> = repository
+        .packages
+        .iter()
+        .map(|loaded| loaded.package.manifest.plugin_id().to_string())
+        .collect();
+    tester::refuse_other_packages(&packages)?;
+    if expires != root.expires {
+        return Err(Error::Signing {
+            detail: format!(
+                "a tester root has one date: the generation expires {expires} and the root \
+                 expires {}",
+                root.expires
+            ),
+        });
+    }
+    Ok(())
+}
+
 async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
     if args.candidate {
         refuse_a_candidate_out_of_place(args)?;
     }
     keys::refuse_keys_in_tree(root)?;
     let mut repository = validate(root)?;
+    repository.select(&args.package)?;
     let ordinary: Vec<_> = repository
         .builds
         .named()
@@ -376,14 +470,41 @@ async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
         Box::new(SigningDirectory::open(directory, root)?)
     };
 
+    let testers = TesterRoots::load(root)?;
+    let held = tester::hold(signing.as_ref()).await?;
+    let kind = testers.kind_of(&held.identifiers)?;
+    match &args.intended_root {
+        Some(path) => {
+            let intended = RootIdentity::parse(&read(path)?, &path.display().to_string())?;
+            held.root.held_to(&intended)?;
+        }
+        None if kind == RootKind::Tester => {
+            return Err(Error::Signing {
+                detail: "a generation under a tester root is held to the root that was intended: \
+                         name a copy of that root with --intended-root"
+                    .to_owned(),
+            });
+        }
+        None => {}
+    }
+    let expires = match (&args.expires_at, kind) {
+        (Some(time), _) => parse_future(time)?,
+        (None, RootKind::Tester) => {
+            return Err(Error::Signing {
+                detail: "a tester root has no default length: name its one date with --expires-at"
+                    .to_owned(),
+            });
+        }
+        (None, RootKind::Other) => expires_in(args.expires_in_days.unwrap_or(30))?,
+    };
+    if kind == RootKind::Tester {
+        hold_to_the_tester_limit(args, &repository, expires, &held.root)?;
+    }
+
     let produced_at = TimestampMs::new(args.produced_at.unwrap_or_else(now_ms));
     let generation = RepositoryGeneration::new(args.generation);
     let catalogue = index::build(&repository, generation, produced_at);
 
-    let expires = match &args.expires_at {
-        Some(time) => parse_time(time)?,
-        None => expires_in(args.expires_in_days)?,
-    };
     let outcome = tuf::build(
         &repository,
         &catalogue,
@@ -461,7 +582,7 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
             source,
         })?;
     let expires = match &args.expires_at {
-        Some(time) => parse_time(time)?,
+        Some(time) => parse_future(time)?,
         None => parse_time(kalareach_catalogue::development::ROOT_EXPIRES)?,
     };
     let (previous_sources, next) = if args.development {
@@ -534,6 +655,74 @@ fn parse_time(time: &str) -> Result<Timestamp> {
     time.parse().map_err(|error| Error::Layout {
         detail: format!("{time} is not an RFC 3339 time: {error}"),
     })
+}
+
+/// A time given as an expiry, which has not come yet.
+fn parse_future(time: &str) -> Result<Timestamp> {
+    let expires = parse_time(time)?;
+    if expires <= Timestamp::now() {
+        return Err(Error::Layout {
+            detail: format!("{time} is in the past: an expiry is a date that has not come"),
+        });
+    }
+    Ok(expires)
+}
+
+async fn key_identifiers(root: &Path, args: &KeyIdentifiersArgs) -> Result<()> {
+    let testers = TesterRoots::load(root)?;
+    let mut named: Vec<(String, String)> = Vec::new();
+    let identifiers: BTreeSet<String>;
+    if let Some(file) = &args.root_file {
+        let identity = RootIdentity::parse(&read(file)?, &file.display().to_string())?;
+        println!(
+            "{}: version {}, expires {}",
+            file.display(),
+            identity.version,
+            identity.expires
+        );
+        for (role, role_identifiers) in identity.roles() {
+            for identifier in role_identifiers {
+                named.push((role.clone(), identifier.clone()));
+            }
+        }
+        identifiers = identity.identifiers();
+    } else {
+        let directory = args.signing_dir.as_ref().ok_or_else(|| Error::Signing {
+            detail: "--signing-dir or --root names what to read".to_owned(),
+        })?;
+        keys::refuse_keys_in_tree(root)?;
+        let signing = SigningDirectory::open(directory, root)?;
+        signing.key_sources()?;
+        if let Ok(bytes) = read(&signing.root_path()) {
+            let identity = RootIdentity::parse(&bytes, "root.json")?;
+            println!(
+                "{}: version {}, expires {}",
+                signing.root_path().display(),
+                identity.version,
+                identity.expires
+            );
+        }
+        let mut all = BTreeSet::new();
+        for (role, source) in signing.role_sources() {
+            let identifier = tester::identifier_of_source(source.as_ref()).await?;
+            all.insert(identifier.clone());
+            named.push((role.to_string(), identifier));
+        }
+        identifiers = all;
+    }
+    for (role, identifier) in &named {
+        let state = if testers.lists(identifier) {
+            "listed"
+        } else {
+            "not listed"
+        };
+        println!("{role} {identifier} {state}");
+    }
+    match testers.kind_of(&identifiers)? {
+        RootKind::Tester => println!("a tester root"),
+        RootKind::Other => println!("not a tester root"),
+    }
+    Ok(())
 }
 
 async fn verify(args: &VerifyArgs) -> Result<()> {
