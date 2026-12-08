@@ -1,5 +1,6 @@
-//! The tester root: a signing directory is a tester root by its key identifiers alone, it signs the
-//! Codex and Claude Code packages and no other, and its root and its generation expire on one date.
+//! The tester root: keys under the tester label that the repository's list names make a tester
+//! root, which signs the Codex and Claude Code packages and no other, and whose root and generation
+//! expire on one date. Keys of any other form or list state sign nothing as a tester root.
 //!
 //! Every case makes its own repository folder (the packages copied, a list of tester key
 //! identifiers planted) and its own throwaway keys, with the repository's key script, in a
@@ -165,16 +166,6 @@ fn snapshot(directory: &Path) -> std::collections::BTreeMap<String, Option<Vec<u
         }
     }
     entries
-}
-
-/// The identifiers a list names: its lines that are not comments or blank.
-fn listed_in(path: &Path) -> BTreeSet<String> {
-    std::fs::read_to_string(path)
-        .expect("the list reads")
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// The packages a generation ships, as `publisher/name`, from its targets.
@@ -697,6 +688,218 @@ fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     }
 }
 
+/// Key files of two forms sign nothing: not in one folder, and not across the two folders of a
+/// rotation. Each refusal names the files of each form and writes nothing.
+#[test]
+fn key_files_of_two_forms_sign_nothing() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let plain = workspace.signer("mixed-plain-keys");
+    let roots = workspace.roots_folder("mixed-roots", &tester.intended);
+
+    // Two tester files and two plain files in one folder, with a root beside them.
+    let hand = workspace.base.join("mixed-hand");
+    std::fs::create_dir_all(&hand).expect("the folder");
+    for role in ["root", "targets"] {
+        let name = format!("{role}.pem");
+        std::fs::copy(tester.keys.join(&name), hand.join(&name)).expect("the key copies");
+    }
+    for role in ["snapshot", "timestamp"] {
+        let name = format!("{role}.pem");
+        std::fs::copy(plain.keys.join(&name), hand.join(&name)).expect("the key copies");
+    }
+    std::fs::copy(tester.intended.as_path(), hand.join("root.json")).expect("the root copies");
+    let place = |name: &str| real_path(&hand).join(name).display().to_string();
+    let words = format!(
+        "are not of one form, so nothing is signed; under the tester label: {}, {}; not under it: \
+         {}, {}",
+        place("root.pem"),
+        place("targets.pem"),
+        place("snapshot.pem"),
+        place("timestamp.pem")
+    );
+    let state = || {
+        (
+            snapshot(&hand),
+            snapshot(&tester.keys),
+            snapshot(&plain.keys),
+            snapshot(&roots),
+        )
+    };
+    let before = state();
+    let mixed = Signer {
+        keys: hand.clone(),
+        intended: tester.intended.clone(),
+        identifiers: Vec::new(),
+    };
+    let out = workspace.generation("mixed");
+    let named = workspace.run(&["key-identifiers", "--signing-dir", text(&hand)]);
+    assert!(
+        stdout(&named).matches("tester form").count() == 2
+            && stdout(&named).matches("plain form").count() == 2,
+        "{}",
+        stdout(&named)
+    );
+    for (what, output) in [
+        ("key-identifiers", named),
+        (
+            "root",
+            workspace.write_root(&hand, &["--expires-at", future()]),
+        ),
+        (
+            "build",
+            workspace.tester_build(&mixed, &out, &[CODEX, CLAUDE_CODE], future()),
+        ),
+    ] {
+        assert!(
+            !output.status.success(),
+            "{what} took key files of two forms"
+        );
+        assert!(
+            stderr(&output).contains(&words),
+            "{what}: {}",
+            stderr(&output)
+        );
+    }
+    let output = workspace.rotate(&hand, &hand, &roots, &["--expires-at", later()]);
+    assert!(
+        !output.status.success(),
+        "rotate-root took key files of two forms"
+    );
+    assert!(
+        stderr(&output).contains("are not of one form, so nothing is signed"),
+        "{}",
+        stderr(&output)
+    );
+
+    // A tester folder and a plain folder in one rotation, in either order.
+    for (current, next) in [(&tester.keys, &plain.keys), (&plain.keys, &tester.keys)] {
+        let output = workspace.rotate(current, next, &roots, &["--expires-at", later()]);
+        assert!(
+            !output.status.success(),
+            "a rotation took key files of two forms"
+        );
+        let message = stderr(&output);
+        assert!(
+            message
+                .contains("the key files of the signing folders of a rotation are not of one form")
+                && message.contains(&real_path(&tester.keys).display().to_string())
+                && message.contains(&real_path(&plain.keys).display().to_string()),
+            "{message}"
+        );
+    }
+    assert_eq!(before, state(), "a refused command wrote");
+    assert!(
+        snapshot(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+}
+
+/// A key file shows its form by its label: the key script's tester switch writes four files under
+/// the tester label and none under the ordinary one, privately, and `key-identifiers` shows the
+/// form of each file. A file that holds the tester label but is not exactly one block under it is no
+/// key.
+#[test]
+fn a_key_file_shows_its_form_by_its_label() {
+    let workspace = Workspace::new();
+    let (tester, identifiers) = workspace.tester_keys("form-tester-keys");
+    let opening = format!("-----BEGIN {TESTER_LABEL}-----");
+    let closing = format!("-----END {TESTER_LABEL}-----");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let path = tester.join(format!("{role}.pem"));
+        let key = std::fs::read_to_string(&path).expect("the key reads");
+        assert_eq!(key.lines().next(), Some(opening.as_str()), "{role}");
+        assert_eq!(key.lines().last(), Some(closing.as_str()), "{role}");
+        assert!(
+            !key.contains(&format!("-----BEGIN {PLAIN_LABEL}-----")),
+            "the {role} key is on the disk under the ordinary label"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path)
+                .expect("the key has metadata")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "the {role} key is not private");
+        }
+    }
+
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&tester)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    for identifier in &identifiers {
+        assert!(
+            printed.contains(&format!("{identifier} tester form, not listed")),
+            "{printed}"
+        );
+    }
+    assert!(
+        printed.contains("kind: tester keys that the list does not name: they sign nothing")
+            && !printed.contains("plain form"),
+        "{printed}"
+    );
+
+    let plain = workspace.keys("form-plain-keys");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&plain)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert_eq!(
+        printed.matches("plain form, not listed").count(),
+        4,
+        "{printed}"
+    );
+    assert!(
+        printed.contains("kind: an ordinary root") && !printed.contains("tester form"),
+        "{printed}"
+    );
+
+    // A second block after the key makes the file no key, and the refusal names the file.
+    let path = tester.join("timestamp.pem");
+    let mut key = std::fs::read_to_string(&path).expect("the key reads");
+    key.push_str(&format!(
+        "-----BEGIN {PLAIN_LABEL}-----\nAAAA\n-----END {PLAIN_LABEL}-----\n"
+    ));
+    std::fs::write(&path, key).expect("the key writes");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&tester)]);
+    assert!(
+        !output.status.success(),
+        "a file with a second block was read as a key"
+    );
+    assert!(
+        stderr(&output).contains("timestamp.pem cannot be read as a signing key"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// The signing library reads a plain key file and no file under the tester label. The claim that no
+/// other tool, and no checkout from before this label, reads a tester key rests on this.
+#[tokio::test]
+async fn the_signing_library_reads_no_key_under_the_tester_label() {
+    use tough::key_source::{KeySource as _, LocalKeySource};
+
+    let workspace = Workspace::new();
+    let plain = workspace.keys("library-plain-keys");
+    let (tester, _) = workspace.tester_keys("library-tester-keys");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let source = LocalKeySource {
+            path: plain.join(format!("{role}.pem")),
+        };
+        assert!(
+            source.as_sign().await.is_ok(),
+            "the library does not read the plain {role} key"
+        );
+        let source = LocalKeySource {
+            path: tester.join(format!("{role}.pem")),
+        };
+        assert!(
+            source.as_sign().await.is_err(),
+            "the library reads the tester {role} key"
+        );
+    }
+}
+
 /// A root other than the intended one signs nothing, whichever root it is.
 #[test]
 fn a_root_other_than_the_intended_one_signs_nothing() {
@@ -1086,7 +1289,7 @@ fn a_selection_holds_exactly_the_selected_packages() {
 #[test]
 fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
     let workspace = Workspace::new();
-    let signer = workspace.signer("list-keys");
+    let signer = workspace.tester();
     let good = signer.identifiers[0].clone();
     let short = "a".repeat(63);
     let long = "a".repeat(65);
@@ -1188,9 +1391,15 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
         let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(
-            stdout(&output).contains("kind: an ordinary root"),
+            stdout(&output)
+                .contains("kind: tester keys that the list does not name: they sign nothing"),
             "{}",
             stdout(&output)
+        );
+        let output = workspace.write_root(&signer.keys, &["--expires-at", future()]);
+        assert!(
+            !output.status.success(),
+            "a root was written over tester keys that a list with no identifier does not name"
         );
     }
     std::fs::remove_file(workspace.repository.join("tester-roots.txt")).expect("the list goes");
@@ -1355,8 +1564,8 @@ fn the_argument_that_requires_a_tester_root_refuses_ordinary_keys() {
     );
 }
 
-/// A list is read only from a regular file: a link at the repository's path, or at the signing
-/// folder's copy, refuses every command that reads it, and nothing is written.
+/// A list is read only from a regular file: a link at the repository's path refuses every command
+/// that reads it, and nothing is written.
 #[cfg(unix)]
 #[test]
 fn a_list_at_a_link_is_refused() {
@@ -1403,55 +1612,25 @@ fn a_list_at_a_link_is_refused() {
         snapshot(&signer.keys),
         "a refused command wrote into the signing folder"
     );
-
-    // The signing folder's copy is a link.
-    std::fs::remove_file(&list).expect("the link goes");
-    workspace.plant(&signer.identifiers);
-    let copy = signer.keys.join("tester-roots.txt");
-    std::os::unix::fs::symlink(&outside, &copy).expect("the link is made");
-    let before = snapshot(&signer.keys);
-    for arguments in [
-        vec!["key-identifiers", "--signing-dir", text(&signer.keys)],
-        vec![
-            "root",
-            "--signing-dir",
-            text(&signer.keys),
-            "--expires-at",
-            future(),
-        ],
-    ] {
-        let output = workspace.run(&arguments);
-        assert!(
-            !output.status.success(),
-            "{arguments:?} read a copy through a link"
-        );
-        assert!(
-            stderr(&output).contains(
-                "is a link: a list of tester key identifiers is read only from a regular file"
-            ),
-            "{arguments:?}: {}",
-            stderr(&output)
-        );
-    }
-    assert_eq!(
-        before,
-        snapshot(&signer.keys),
-        "a refused command wrote into the signing folder"
-    );
 }
 
 /// A rotation is classified as a build is: by the keys, the next keys, every root of its folders
-/// and the lists. Under a tester root it takes no unlisted next key and no default length, and it
-/// leaves the next identifiers in the signing folders' copies.
+/// and the list. Under a tester root it takes no unlisted next key and no default length, and it
+/// writes into the roots folder alone.
 #[test]
 fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
     let workspace = Workspace::new();
     let tester = workspace.tester();
     let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
-    // Keys with no root yet: only the classification of the next keys can see that no list names
-    // them.
-    let unlisted = workspace.keys("unlisted-next-keys");
-    let next = workspace.signer("listed-next-keys");
+    // Tester keys with no root yet: only the classification of the next keys can see that the
+    // list does not name them.
+    let (unlisted, _) = workspace.tester_keys("unlisted-next-keys");
+    let (next_keys, next_identifiers) = workspace.tester_keys("listed-next-keys");
+    let next = Signer {
+        keys: next_keys,
+        intended: PathBuf::new(),
+        identifiers: next_identifiers,
+    };
     let arguments = ["--expires-at", later(), "--require-tester-root"];
     let state = || {
         (
@@ -1470,8 +1649,9 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
         "a tester root was rotated to keys that no list names"
     );
     assert!(
-        stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
-            && stderr(&output).contains("through all its keys or through none"),
+        stderr(&output).contains(
+            "these keys are of the tester form, and the list names 4 of the 8 key identifiers"
+        ),
         "{}",
         stderr(&output)
     );
@@ -1498,7 +1678,7 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
     );
     assert_eq!(before, state(), "a refused rotation wrote");
 
-    // With its date, the rotation is made, and the copies hold the next identifiers too.
+    // With its date, the rotation is made.
     let output = workspace.rotate(&tester.keys, &next.keys, &roots, &arguments);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
@@ -1512,14 +1692,17 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
         std::fs::read(roots.join("2.root.json")).expect("the root reads"),
         std::fs::read(roots.join("root.json")).expect("the root reads"),
     );
-    let expected: BTreeSet<String> = all.iter().cloned().collect();
-    for folder in [&tester.keys, &next.keys] {
-        assert_eq!(
-            listed_in(&folder.join("tester-roots.txt")),
-            expected,
-            "a signing folder's copy lacks the identifiers of the rotation"
-        );
-    }
+    // The rotation writes the two roots into the roots folder and nothing into the signing folders.
+    assert_eq!(
+        before.0,
+        snapshot(&tester.keys),
+        "a rotation wrote into the current signing folder"
+    );
+    assert_eq!(
+        before.2,
+        snapshot(&next.keys),
+        "a rotation wrote into the next signing folder"
+    );
 }
 
 /// A chain that a tester root rotated to keys that no list names reads as a mixed set, so `build`
@@ -1527,11 +1710,18 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
 #[test]
 fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
     let workspace = Workspace::new();
-    let first = workspace.signer("chain-first-keys");
-    let second = workspace.keys("chain-second-keys");
+    let (first_keys, first_identifiers) = workspace.tester_keys("chain-first-keys");
+    let (second, second_identifiers) = workspace.tester_keys("chain-second-keys");
+    // The list names both sets while the chain is made, so the rotation is a tester root's.
+    workspace.plant(&[&first_identifiers[..], &second_identifiers[..]].concat());
+    let first = workspace.tester_root(first_keys, "chain-first-keys");
     let roots = workspace.roots_folder("chain-roots", &first.keys.join("root.json"));
-    // While no list names either set, the rotation is that of an ordinary root.
-    let output = workspace.rotate(&first.keys, &second, &roots, &["--expires-at", later()]);
+    let output = workspace.rotate(
+        &first.keys,
+        &second,
+        &roots,
+        &["--expires-at", later(), "--require-tester-root"],
+    );
     assert!(output.status.success(), "{}", stderr(&output));
 
     // A signing folder made by hand: the second keys and the whole chain.
@@ -1547,7 +1737,7 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
     let intended = workspace.base.join("chain-intended-root.json");
     std::fs::copy(roots.join("root.json"), &intended).expect("the root copies");
 
-    // The list names the first keys: a tester root that went on to keys no list names.
+    // The list is cut back to the first keys: a tester root that went on to keys no list names.
     workspace.plant(&first.identifiers);
     let signer = Signer {
         keys: hand,
@@ -1561,8 +1751,9 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
         "a generation was signed over a chain that rotated to keys no list names"
     );
     assert!(
-        stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
-            && stderr(&output).contains("through all its keys or through none"),
+        stderr(&output).contains(
+            "these keys are of the tester form, and the list names 4 of the 8 key identifiers"
+        ),
         "{}",
         stderr(&output)
     );
@@ -1661,22 +1852,18 @@ fn a_file_that_does_not_read_is_named_by_its_place_and_never_quoted() {
 fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
     let workspace = Workspace::new();
 
-    // Before a root exists the key files decide.
-    let fresh = workspace.keys("fresh-keys");
+    // Before a root exists the key files decide: tester keys that no list names yet, then the
+    // same keys once the list names them.
+    let (fresh, identifiers) = workspace.tester_keys("fresh-keys");
     let output = workspace.run(&["key-identifiers", "--signing-dir", text(&fresh)]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("kind: an ordinary root") && !fresh.join("root.json").exists(),
+        stdout(&output)
+            .contains("kind: tester keys that the list does not name: they sign nothing")
+            && !fresh.join("root.json").exists(),
         "{}",
         stdout(&output)
     );
-    let identifiers: Vec<String> = stdout(&output)
-        .lines()
-        .filter_map(|line| line.split(' ').nth(1))
-        .filter(|word| word.len() == 64)
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(identifiers.len(), 4, "{}", stdout(&output));
     workspace.plant(&identifiers);
     let output = workspace.run(&["key-identifiers", "--signing-dir", text(&fresh)]);
     assert!(output.status.success(), "{}", stderr(&output));
@@ -1687,10 +1874,9 @@ fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
     );
 
     // Tester keys beside a root over other keys: refused by both commands, in the same words.
-    let tester = workspace.signer("tester-keys");
+    let tester = workspace.tester();
     let other = workspace.signer("other-keys");
-    workspace.plant(&tester.identifiers);
-    let hand = workspace.base.join("mixed-hand");
+    let hand = workspace.base.join("beside-hand");
     std::fs::create_dir_all(&hand).expect("the folder");
     for role in ["root", "targets", "snapshot", "timestamp"] {
         let name = format!("{role}.pem");
@@ -1715,8 +1901,9 @@ fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
             "{what} took keys beside a root over other keys"
         );
         assert!(
-            stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
-                && stderr(&output).contains("through all its keys or through none"),
+            stderr(&output).contains(
+                "these keys are of the tester form, and the list names 4 of the 8 key identifiers"
+            ),
             "{what}: {}",
             stderr(&output)
         );
@@ -1724,8 +1911,7 @@ fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
 }
 
 /// Keys that anybody can derive never read as a tester root: a list that names the identifier of a
-/// development key refuses every command that reads it, before anything is signed or written, and
-/// so does a signing folder's copy that names one.
+/// development key refuses every command that reads it, before anything is signed or written.
 #[test]
 fn a_list_that_names_a_development_key_refuses_every_command() {
     let workspace = Workspace::new();
@@ -1840,20 +2026,6 @@ fn a_list_that_names_a_development_key_refuses_every_command() {
         ),
         "a refused command wrote into a folder"
     );
-
-    // The copy in a signing folder is read as the list is.
-    workspace.plant(&[]);
-    std::fs::write(
-        signer.keys.join("tester-roots.txt"),
-        format!("{}\n", named[0]),
-    )
-    .expect("the copy writes");
-    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
-    assert!(
-        !output.status.success(),
-        "a copy that names a development key was read"
-    );
-    assert!(stderr(&output).contains(words), "{}", stderr(&output));
 }
 
 /// A date of a tester root, of a generation under one and of a rotation of one lies within 24
@@ -1863,7 +2035,12 @@ fn a_list_that_names_a_development_key_refuses_every_command() {
 fn a_tester_date_lies_within_24_months_and_a_count_of_days_is_one_or_more() {
     let workspace = Workspace::new();
     let tester = workspace.tester();
-    let next = workspace.signer("next-keys");
+    let (next_keys, next_identifiers) = workspace.tester_keys("next-keys");
+    let next = Signer {
+        keys: next_keys,
+        intended: PathBuf::new(),
+        identifiers: next_identifiers,
+    };
     let other = workspace.signer("other-keys");
     let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
     let all: Vec<String> = tester
