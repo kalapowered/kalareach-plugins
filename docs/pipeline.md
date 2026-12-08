@@ -414,10 +414,11 @@ piece of what it held.
 
 ### The tester root's signing
 
-The steps run in this order, on one machine. Each command is written whole. `<keys>` is the signing
-folder, `<generation>` is a new folder for one generation, `<copy>` is a copy of the root that is
-kept outside the signing folder and outside every tree, and `<date>` is twelve months after the day
-of the first signing, as an RFC 3339 time such as `2027-12-08T00:00:00Z`.
+You are the person who runs the signing. The steps run in this order, on one machine. Each command
+is written whole. `<keys>` is the signing folder, `<generation>` is a new folder for one generation,
+`<copy>` is a copy of the root that is kept outside the signing folder and outside every tree, and
+`<date>` is twelve months after the day of the first signing, as an RFC 3339 time such as
+`2027-12-08T00:00:00Z`.
 
 1. Make the four keys in one new folder outside every working tree:
    `bash scripts/generate-development-keys.sh <keys>`. **Do not run the two commands that the
