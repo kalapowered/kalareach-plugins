@@ -7,6 +7,24 @@
 # informational notice is printed and does not fail the check, because `cargo audit` has no setting
 # that would make it. A yanked release is not an advisory, and the check does not look for one.
 
+[advisories]
+ignore = [
+    # Added 2026-12-08. serde_json 1.0.151 has two advisories: parsing a `Value` from untrusted input
+    # can overflow the stack (RUSTSEC-2026-0650) and a `RawValue` read from a map skips validation
+    # (RUSTSEC-2026-0649). Both say to upgrade to 1.0.157. The code they name is compiled only with
+    # serde_json's `raw_value` feature, and no package of this lock turns that feature on:
+    # `cargo tree --locked -e features --target all -i serde_json` lists `alloc`, `default` and
+    # `std` and no `raw_value`. The lock cannot move to 1.0.157 on its own: the pinned core
+    # release's workspace pins `serde_json = "=1.0.151"` for its crates kr-protocol and
+    # kr-plugin-sdk, and the core pin may name only a revision that a package release was packed
+    # from. scripts/check-raw-value-feature.py, which plugins-ci runs, fails when any package of
+    # the lock turns the feature on, so these entries cannot hide such a build. Remove both entries,
+    # that script and its step in plugins-ci in the commit that moves the core pin to a package
+    # release that carries serde_json 1.0.157 or later.
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
+]
+
 [output]
 deny = ["unmaintained", "unsound"]
 quiet = false

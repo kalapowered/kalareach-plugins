@@ -59,6 +59,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # .cargo/audit.toml lets two serde_json advisories through because the code they name is built
+      # only with serde_json's raw_value feature. This fails when a package of the lock turns that
+      # feature on, so the entries cannot hide such a build. The cases run first.
+      - name: Hold the reason of the serde_json advisory entries
+        run: |
+          python3 -I scripts/check-raw-value-feature.py self-test
+          python3 -I scripts/check-raw-value-feature.py check
+
       # Signing keys live outside the repository, so the run makes a set of its own outside the
       # checkout. The pipeline refuses to sign if it finds a private key inside the tree, and that
       # check runs here on the real tree rather than only on a temporary one.

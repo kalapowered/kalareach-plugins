@@ -344,10 +344,12 @@ no Git configuration, and it applies to every Git subprocess the command starts.
 It has three jobs.
 
 `catalogue` first proves that `.gitignore` ignores the local workspace names. It then formats,
-lints, generates a development key set outside the checkout, writes a trust root over it, runs the
-tests, validates every package, builds and verifies a generation, verifies the committed development
-generation, and measures a ten thousand entry catalogue. The keys it makes are its own and last as
-long as the run; production signing happens in the signing environment and not here.
+lints, checks that no package of the lock turns on the `raw_value` feature of `serde_json` (the
+reason for the two advisory entries in `.cargo/audit.toml`), generates a development key set outside
+the checkout, writes a trust root over it, runs the tests, validates every package, builds and
+verifies a generation, verifies the committed development generation, and measures a ten thousand
+entry catalogue. The keys it makes are its own and last as long as the run; production signing
+happens in the signing environment and not here.
 
 `records` checks out the whole history. It fails when a commit being sent, or a file a published
 package carries, holds a local-only record, a credential or a build-agent instruction file,
