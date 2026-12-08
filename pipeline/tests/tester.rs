@@ -1348,13 +1348,15 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
     let workspace = Workspace::new();
     let tester = workspace.tester();
     let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
-    let unlisted = workspace.signer("unlisted-next-keys");
+    // Keys with no root yet: only the classification of the next keys can see that no list names
+    // them.
+    let unlisted = workspace.keys("unlisted-next-keys");
     let next = workspace.signer("listed-next-keys");
     let arguments = ["--expires-at", later(), "--require-tester-root"];
     let state = || {
         (
             snapshot(&tester.keys),
-            snapshot(&unlisted.keys),
+            snapshot(&unlisted),
             snapshot(&next.keys),
             snapshot(&roots),
         )
@@ -1362,7 +1364,7 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
 
     // Next keys that no list names: the set is mixed, and nothing is written.
     let before = state();
-    let output = workspace.rotate(&tester.keys, &unlisted.keys, &roots, &arguments);
+    let output = workspace.rotate(&tester.keys, &unlisted, &roots, &arguments);
     assert!(
         !output.status.success(),
         "a tester root was rotated to keys that no list names"
