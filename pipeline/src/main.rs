@@ -252,7 +252,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Validate => validate(&root).map(|_| ExitCode::SUCCESS),
         Command::Root(args) => write_root(&root, &args).await.map(|()| ExitCode::SUCCESS),
-        Command::DevelopmentRoot(args) => development_root(&args).await.map(|()| ExitCode::SUCCESS),
+        Command::DevelopmentRoot(args) => development_root(&root, &args)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Command::RotateRoot(args) => rotate_root(&root, &args).await.map(|()| ExitCode::SUCCESS),
         Command::Build(args) => build(&root, &args).await.map(|()| ExitCode::SUCCESS),
         Command::KeyIdentifiers(args) => key_identifiers(&root, &args)
@@ -604,7 +606,10 @@ async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
     Ok(())
 }
 
-async fn development_root(args: &DevelopmentRootArgs) -> Result<()> {
+async fn development_root(root: &Path, args: &DevelopmentRootArgs) -> Result<()> {
+    // The lists are read first: one that names a development key refuses, before the root that
+    // anybody can derive is signed.
+    TesterRoots::open(root, &[]).await?;
     let bytes = kalareach_catalogue::development::version_one_root_bytes().await?;
     write(&args.out.join("1.root.json"), &bytes)?;
     write(&args.out.join("root.json"), &bytes)?;

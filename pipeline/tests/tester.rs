@@ -1443,3 +1443,206 @@ fn a_file_that_does_not_read_is_named_by_its_place_and_never_quoted() {
         "the output holds a piece of the key file: {printed}"
     );
 }
+
+/// Naming the identifiers of a signing folder classifies as a build does: where the folder holds a
+/// root, the key files and every root decide, and keys beside a root over other keys are a mixed
+/// set that is refused in the same words; before a root exists the key files decide, which is what
+/// the procedure's second step reads.
+#[test]
+fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
+    let workspace = Workspace::new();
+
+    // Before a root exists the key files decide.
+    let fresh = workspace.keys("fresh-keys");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&fresh)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("kind: an ordinary root") && !fresh.join("root.json").exists(),
+        "{}",
+        stdout(&output)
+    );
+    let identifiers: Vec<String> = stdout(&output)
+        .lines()
+        .filter_map(|line| line.split(' ').nth(1))
+        .filter(|word| word.len() == 64)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(identifiers.len(), 4, "{}", stdout(&output));
+    workspace.plant(&identifiers);
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&fresh)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("kind: a tester root"),
+        "{}",
+        stdout(&output)
+    );
+
+    // Tester keys beside a root over other keys: refused by both commands, in the same words.
+    let tester = workspace.signer("tester-keys");
+    let other = workspace.signer("other-keys");
+    workspace.plant(&tester.identifiers);
+    let hand = workspace.base.join("mixed-hand");
+    std::fs::create_dir_all(&hand).expect("the folder");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let name = format!("{role}.pem");
+        std::fs::copy(tester.keys.join(&name), hand.join(&name)).expect("the key copies");
+    }
+    std::fs::copy(other.keys.join("root.json"), hand.join("root.json")).expect("the root copies");
+    let mixed = Signer {
+        keys: hand,
+        intended: other.intended.clone(),
+        identifiers: Vec::new(),
+    };
+    let named = workspace.run(&["key-identifiers", "--signing-dir", text(&mixed.keys)]);
+    let built = workspace.tester_build(
+        &mixed,
+        &workspace.generation("mixed"),
+        &[CODEX, CLAUDE_CODE],
+        FUTURE,
+    );
+    for (what, output) in [("key-identifiers", named), ("build", built)] {
+        assert!(
+            !output.status.success(),
+            "{what} took keys beside a root over other keys"
+        );
+        assert!(
+            stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
+                && stderr(&output).contains("through all its keys or through none"),
+            "{what}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+/// Keys that anybody can derive never read as a tester root: a list that names the identifier of a
+/// development key refuses every command that reads it, before anything is signed or written, and
+/// so does a signing folder's copy that names one.
+#[test]
+fn a_list_that_names_a_development_key_refuses_every_command() {
+    let workspace = Workspace::new();
+    let development = workspace.base.join("development-root");
+    let output = workspace.run(&["development-root", "--out", text(&development)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = workspace.run(&[
+        "key-identifiers",
+        "--root",
+        text(&development.join("1.root.json")),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let identifiers: BTreeSet<String> = stdout(&output)
+        .lines()
+        .filter_map(|line| line.split(' ').nth(1))
+        .filter(|word| word.len() == 64)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(identifiers.len(), 4, "{}", stdout(&output));
+    let named: Vec<String> = identifiers.into_iter().take(1).collect();
+
+    let signer = workspace.signer("derivable-keys");
+    let fresh = workspace.keys("fresh-keys");
+    workspace.plant(&named);
+    let words = "names the identifier of a development key, which anybody can derive";
+    let again = workspace.base.join("development-root-again");
+    let out = workspace.generation("derivable");
+    let before = (
+        snapshot(&development),
+        snapshot(&signer.keys),
+        snapshot(&fresh),
+    );
+    for (what, arguments) in [
+        (
+            "development-root",
+            vec!["development-root", "--out", text(&again)],
+        ),
+        (
+            "root",
+            vec![
+                "root",
+                "--signing-dir",
+                text(&fresh),
+                "--expires-at",
+                FUTURE,
+            ],
+        ),
+        (
+            "build",
+            vec![
+                "build",
+                "--signing-dir",
+                text(&signer.keys),
+                "--package",
+                CODEX,
+                "--out",
+                text(&out),
+            ],
+        ),
+        (
+            "build --development",
+            vec![
+                "build",
+                "--development",
+                "--package",
+                CODEX,
+                "--out",
+                text(&out),
+            ],
+        ),
+        (
+            "rotate-root --development",
+            vec![
+                "rotate-root",
+                "--development",
+                "--epoch",
+                "0",
+                "--roots-dir",
+                text(&development),
+            ],
+        ),
+        (
+            "key-identifiers",
+            vec![
+                "key-identifiers",
+                "--root",
+                text(&development.join("1.root.json")),
+            ],
+        ),
+    ] {
+        let output = workspace.run(&arguments);
+        assert!(
+            !output.status.success(),
+            "{what} read a list that names a development key"
+        );
+        assert!(
+            stderr(&output).contains(words),
+            "{what}: {}",
+            stderr(&output)
+        );
+    }
+    assert!(
+        !again.exists() && !out.exists(),
+        "a refused command wrote a generation or a root"
+    );
+    assert_eq!(
+        before,
+        (
+            snapshot(&development),
+            snapshot(&signer.keys),
+            snapshot(&fresh)
+        ),
+        "a refused command wrote into a folder"
+    );
+
+    // The copy in a signing folder is read as the list is.
+    workspace.plant(&[]);
+    std::fs::write(
+        signer.keys.join("tester-roots.txt"),
+        format!("{}\n", named[0]),
+    )
+    .expect("the copy writes");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    assert!(
+        !output.status.success(),
+        "a copy that names a development key was read"
+    );
+    assert!(stderr(&output).contains(words), "{}", stderr(&output));
+}
