@@ -182,8 +182,8 @@ struct BuildArgs {
     #[arg(long = "package", value_name = "PUBLISHER/NAME")]
     package: Vec<String>,
     /// A copy of the root that this build is meant to be signed under. Where the signing
-    /// directory's own root has other key identifiers or another version, nothing is signed. A
-    /// generation under a tester root needs it.
+    /// directory's own root is not that root, byte for byte, nothing is signed. A generation under
+    /// a tester root needs it.
     #[arg(long, value_name = "FILE")]
     intended_root: Option<PathBuf>,
     /// Where to write the generation.

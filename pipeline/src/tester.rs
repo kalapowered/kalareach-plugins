@@ -374,10 +374,12 @@ pub async fn collect(signing: &SigningDirectory) -> Result<BTreeSet<String>> {
 pub struct RootIdentity {
     /// The root's version.
     pub version: u64,
-    /// When the root expires. It is not part of which root this is.
+    /// When the root expires.
     pub expires: jiff::Timestamp,
     keys: BTreeSet<String>,
     roles: BTreeMap<String, BTreeSet<String>>,
+    /// The root as it was read, which is what an intended root is compared with.
+    bytes: Vec<u8>,
 }
 
 impl RootIdentity {
@@ -424,6 +426,7 @@ impl RootIdentity {
             expires: root.expires,
             keys,
             roles,
+            bytes: bytes.to_vec(),
         })
     }
 
@@ -441,12 +444,13 @@ impl RootIdentity {
         &self.roles
     }
 
-    /// Checks that this is the root `intended` is: the same version and the same key identifiers,
-    /// in the keys and in each role.
+    /// Checks that this is the root `intended` is: the same bytes. A root that differs in its
+    /// version, its keys, its date, its thresholds or its signatures is another root, so the
+    /// whole file is compared, and the words say the first difference that can be named.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Signing`] saying which of the two differs.
+    /// Returns [`Error::Signing`] saying how the two differ.
     pub fn held_to(&self, intended: &Self) -> Result<()> {
         let difference = if self.version != intended.version {
             format!(
@@ -455,6 +459,15 @@ impl RootIdentity {
             )
         } else if self.keys != intended.keys || self.roles != intended.roles {
             "its key identifiers are not the intended root's".to_owned()
+        } else if self.expires != intended.expires {
+            format!(
+                "it expires {} and the intended root expires {}",
+                self.expires, intended.expires
+            )
+        } else if self.bytes != intended.bytes {
+            "its bytes are not the intended root's: its thresholds, its signatures or its other \
+             fields differ"
+                .to_owned()
         } else {
             return Ok(());
         };

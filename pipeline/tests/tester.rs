@@ -694,28 +694,38 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
     let tester = workspace.tester();
     let selected = [CODEX, CLAUDE_CODE];
     let root_file = tester.keys.join("root.json");
-    let before = std::fs::read(&root_file).expect("the root reads");
+    let before = snapshot(&tester.keys);
 
     // A tester root names its date, and the date has not passed.
-    let output = workspace.write_root(&tester.keys, &[]);
-    assert!(
-        !output.status.success(),
-        "a tester root was written with a default length"
-    );
-    let output = workspace.write_root(&tester.keys, &["--expires-in-days", "30"]);
-    assert!(
-        !output.status.success(),
-        "a tester root was written with a count of days"
-    );
-    let output = workspace.write_root(&tester.keys, &["--expires-at", PAST]);
-    assert!(
-        !output.status.success(),
-        "a root was written with a date in the past"
-    );
+    for (extra, words, what) in [
+        (
+            vec![],
+            "a tester root has no default length",
+            "with a default length",
+        ),
+        (
+            vec!["--expires-in-days", "30"],
+            "a tester root has no default length",
+            "with a count of days",
+        ),
+        (
+            vec!["--expires-at", PAST],
+            "is in the past",
+            "with a date in the past",
+        ),
+    ] {
+        let output = workspace.write_root(&tester.keys, &extra);
+        assert!(!output.status.success(), "a tester root was written {what}");
+        assert!(
+            stderr(&output).contains(words),
+            "{what}: {}",
+            stderr(&output)
+        );
+    }
     assert_eq!(
         before,
-        std::fs::read(&root_file).expect("the root reads"),
-        "a refused root was written"
+        snapshot(&tester.keys),
+        "a refused root wrote into the signing folder"
     );
 
     let output = workspace.write_root(&tester.keys, &["--expires-at", LATER]);
@@ -724,8 +734,43 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
     let date: Timestamp = LATER.parse().expect("a time");
     assert_eq!(expiry(&root_file), date);
 
-    // A generation under it names the root's date, and not another, and not one that has passed.
+    // The copy that was made for the first date is not this root: its date is another, and the
+    // generation is refused although the keys and the version are the same.
     let refused = workspace.generation("refused");
+    let output = workspace.tester_build(&tester, &refused, &selected, LATER);
+    assert!(
+        !output.status.success(),
+        "a generation was signed with a stale copy of the root"
+    );
+    assert!(
+        stderr(&output).contains("is not the intended root: it expires"),
+        "{}",
+        stderr(&output)
+    );
+    // A copy that differs in nothing the identifiers or the date show is another root too.
+    let mut document = json(&root_file);
+    document["signatures"][0]["sig"] = serde_json::json!("00");
+    let tampered = workspace.base.join("tampered-root.json");
+    std::fs::write(&tampered, document.to_string()).expect("the root writes");
+    let wrong = Signer {
+        keys: tester.keys.clone(),
+        intended: tampered,
+        identifiers: Vec::new(),
+    };
+    let output = workspace.tester_build(&wrong, &refused, &selected, LATER);
+    assert!(
+        !output.status.success(),
+        "a generation was signed under a root that differs in its signatures"
+    );
+    assert!(
+        stderr(&output).contains("its bytes are not the intended root's"),
+        "{}",
+        stderr(&output)
+    );
+
+    // A copy of this root names its date, and a generation names the root's date, and not another,
+    // and not one that has passed.
+    std::fs::copy(&root_file, &tester.intended).expect("the root copies");
     let output = workspace.build(
         &tester,
         &refused,
@@ -740,11 +785,24 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
         !output.status.success(),
         "a tester generation was signed with a default length"
     );
-    for wrong in [FUTURE, PAST] {
+    assert!(
+        stderr(&output).contains("a tester root has no default length"),
+        "{}",
+        stderr(&output)
+    );
+    for (wrong, words) in [
+        (FUTURE, "a tester root has one date"),
+        (PAST, "is in the past"),
+    ] {
         let output = workspace.tester_build(&tester, &refused, &selected, wrong);
         assert!(
             !output.status.success(),
             "a tester generation was signed for {wrong}, and the root expires {LATER}"
+        );
+        assert!(
+            stderr(&output).contains(words),
+            "{wrong}: {}",
+            stderr(&output)
         );
     }
     assert!(
