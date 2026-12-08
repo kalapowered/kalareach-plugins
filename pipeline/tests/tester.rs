@@ -264,6 +264,34 @@ impl Workspace {
         directory
     }
 
+    /// A roots folder of its own that holds `root` as its version 1 and as its `root.json`.
+    fn roots_folder(&self, name: &str, root: &Path) -> PathBuf {
+        let folder = self.base.join(name);
+        std::fs::create_dir_all(&folder).expect("the roots folder");
+        std::fs::copy(root, folder.join("1.root.json")).expect("the root copies");
+        std::fs::copy(root, folder.join("root.json")).expect("the root copies");
+        folder
+    }
+
+    /// A rotation from the keys in `current` to the keys in `next`, into the roots in `roots`.
+    fn rotate(&self, current: &Path, next: &Path, roots: &Path, extra: &[&str]) -> Output {
+        self.run(
+            &[
+                &[
+                    "rotate-root",
+                    "--signing-dir",
+                    text(current),
+                    "--next-signing-dir",
+                    text(next),
+                    "--roots-dir",
+                    text(roots),
+                ][..],
+                extra,
+            ]
+            .concat(),
+        )
+    }
+
     fn write_root(&self, keys: &Path, extra: &[&str]) -> Output {
         self.run(&[&["root", "--signing-dir", text(keys)][..], extra].concat())
     }
@@ -955,12 +983,13 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
     );
     let printed = stdout(&output);
     assert!(printed.contains("kind: a tester root"), "{printed}");
-    for list in [workspace.repository.join("tester-roots.txt"), copy.clone()] {
-        assert!(
-            printed.contains(&format!("list read: {}", real_path(&list).display())),
-            "{printed}"
-        );
-    }
+    assert!(
+        printed.contains(&format!(
+            "list read: {}",
+            real_path(&workspace.repository.join("tester-roots.txt")).display()
+        )),
+        "{printed}"
+    );
 
     // A checkout from before the identifiers were listed names none of them.
     workspace.plant(&[]);
@@ -980,6 +1009,13 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
         "{}",
         stdout(&output)
     );
+    for list in [workspace.repository.join("tester-roots.txt"), copy.clone()] {
+        assert!(
+            stdout(&output).contains(&format!("list read: {}", real_path(&list).display())),
+            "{}",
+            stdout(&output)
+        );
+    }
     let output = workspace.tester_build(&tester, &refused, &[], FUTURE);
     assert!(
         !output.status.success(),
@@ -1136,5 +1172,135 @@ fn a_list_at_a_link_is_refused() {
         before,
         snapshot(&signer.keys),
         "a refused command wrote into the signing folder"
+    );
+}
+
+/// A rotation is classified as a build is: by the keys, the next keys, every root of its folders
+/// and the lists. Under a tester root it takes no unlisted next key and no default length, and it
+/// leaves the next identifiers in the signing folders' copies.
+#[test]
+fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
+    let unlisted = workspace.signer("unlisted-next-keys");
+    let next = workspace.signer("listed-next-keys");
+    let arguments = ["--expires-at", LATER, "--require-tester-root"];
+    let state = || {
+        (
+            snapshot(&tester.keys),
+            snapshot(&unlisted.keys),
+            snapshot(&next.keys),
+            snapshot(&roots),
+        )
+    };
+
+    // Next keys that no list names: the set is mixed, and nothing is written.
+    let before = state();
+    let output = workspace.rotate(&tester.keys, &unlisted.keys, &roots, &arguments);
+    assert!(
+        !output.status.success(),
+        "a tester root was rotated to keys that no list names"
+    );
+    assert!(
+        stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
+            && stderr(&output).contains("through all its keys or through none"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(before, state(), "a refused rotation wrote");
+
+    // Next keys that a list names, and no date: a tester root has no default length.
+    let all: Vec<String> = tester
+        .identifiers
+        .iter()
+        .chain(&next.identifiers)
+        .cloned()
+        .collect();
+    workspace.plant(&all);
+    let before = state();
+    let output = workspace.rotate(&tester.keys, &next.keys, &roots, &["--require-tester-root"]);
+    assert!(
+        !output.status.success(),
+        "a tester root was rotated with a default length"
+    );
+    assert!(
+        stderr(&output).contains("a tester root has no default length"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(before, state(), "a refused rotation wrote");
+
+    // With its date, the rotation is made, and the copies hold the next identifiers too.
+    let output = workspace.rotate(&tester.keys, &next.keys, &roots, &arguments);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("kind: a tester root"),
+        "{}",
+        stdout(&output)
+    );
+    let date: Timestamp = LATER.parse().expect("a time");
+    assert_eq!(expiry(&roots.join("2.root.json")), date);
+    assert_eq!(
+        std::fs::read(roots.join("2.root.json")).expect("the root reads"),
+        std::fs::read(roots.join("root.json")).expect("the root reads"),
+    );
+    let expected: BTreeSet<String> = all.iter().cloned().collect();
+    for folder in [&tester.keys, &next.keys] {
+        assert_eq!(
+            listed_in(&folder.join("tester-roots.txt")),
+            expected,
+            "a signing folder's copy lacks the identifiers of the rotation"
+        );
+    }
+}
+
+/// A chain that a tester root rotated to keys that no list names reads as a mixed set, so `build`
+/// refuses it: the keys of the first root are listed and the keys of the second are not.
+#[test]
+fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
+    let workspace = Workspace::new();
+    let first = workspace.signer("chain-first-keys");
+    let second = workspace.keys("chain-second-keys");
+    let roots = workspace.roots_folder("chain-roots", &first.keys.join("root.json"));
+    // While no list names either set, the rotation is that of an ordinary root.
+    let output = workspace.rotate(&first.keys, &second, &roots, &["--expires-at", LATER]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // A signing folder made by hand: the second keys and the whole chain.
+    let hand = workspace.base.join("chain-hand");
+    std::fs::create_dir_all(&hand).expect("the folder");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let name = format!("{role}.pem");
+        std::fs::copy(second.join(&name), hand.join(&name)).expect("the key copies");
+    }
+    for name in ["1.root.json", "2.root.json", "root.json"] {
+        std::fs::copy(roots.join(name), hand.join(name)).expect("the root copies");
+    }
+    let intended = workspace.base.join("chain-intended-root.json");
+    std::fs::copy(roots.join("root.json"), &intended).expect("the root copies");
+
+    // The list names the first keys: a tester root that went on to keys no list names.
+    workspace.plant(&first.identifiers);
+    let signer = Signer {
+        keys: hand,
+        intended,
+        identifiers: Vec::new(),
+    };
+    let out = workspace.generation("chain");
+    let output = workspace.tester_build(&signer, &out, &[CODEX, CLAUDE_CODE], LATER);
+    assert!(
+        !output.status.success(),
+        "a generation was signed over a chain that rotated to keys no list names"
+    );
+    assert!(
+        stderr(&output).contains("4 of the 8 key identifiers of this root stand in the lists")
+            && stderr(&output).contains("through all its keys or through none"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
     );
 }
