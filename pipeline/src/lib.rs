@@ -26,6 +26,7 @@ pub mod keys;
 pub mod lineage;
 pub mod packages;
 pub mod records;
+pub mod tester;
 pub mod tuf;
 
 use std::path::{Path, PathBuf};
