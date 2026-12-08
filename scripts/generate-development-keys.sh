@@ -123,7 +123,7 @@ if [ "$tester" = 1 ]; then
         if [ ! -s "$key" ] \
             || [ "$(head -n 1 "$key")" != "$tester_begin" ] \
             || [ "$(tail -n 1 "$key")" != "$tester_end" ] \
-            || grep -q -F "$plain_begin" "$key"; then
+            || grep -q -F -e "$plain_begin" "$key"; then
             echo "$key is not in the tester form" >&2
             exit 1
         fi

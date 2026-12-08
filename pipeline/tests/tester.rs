@@ -371,6 +371,13 @@ impl Workspace {
             "the key script: {}",
             stderr(&output)
         );
+        // A tool that the script runs and that complains leaves a message here and still lets the
+        // script end with success: the script's error output is empty at every use.
+        assert!(
+            output.stderr.is_empty(),
+            "the key script printed on its error output: {}",
+            stderr(&output)
+        );
         directory
     }
 
