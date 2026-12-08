@@ -496,6 +496,9 @@ async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
     }
     let lists = TesterRoots::open(root).await?;
     let signing: Box<dyn SigningMaterial> = if args.development {
+        // The development keys make an ordinary root, so the argument refuses before the derived
+        // root is made and signed.
+        require_kind(&lists, RootKind::Other, args.require_tester_root)?;
         match &args.roots_dir {
             Some(directory) => Box::new(DevelopmentSigning::from_directory(args.epoch, directory)?),
             None => Box::new(DevelopmentSigning::first().await?),

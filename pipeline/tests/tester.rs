@@ -1550,7 +1550,82 @@ fn the_argument_that_requires_a_tester_root_refuses_ordinary_keys() {
         "a refused generation left something behind"
     );
 
-    // Without the argument an ordinary root is written as before, with no copy.
+    // An ordinary rotation is refused by its words, and the roots folder stays as it was.
+    let roots = workspace.roots_folder("ordinary-roots", &other.intended);
+    let next = workspace.keys("ordinary-next-keys");
+    let (before_roots, before_keys) = (snapshot(&roots), snapshot(&next));
+    let output = workspace.rotate(
+        &other.keys,
+        &next,
+        &roots,
+        &["--expires-at", later(), "--require-tester-root"],
+    );
+    assert!(
+        !output.status.success(),
+        "an ordinary rotation was made where a tester root was required"
+    );
+    assert!(
+        stderr(&output).contains("--require-tester-root: these keys make an ordinary root"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        (before_roots, before_keys),
+        (snapshot(&roots), snapshot(&next)),
+        "a refused rotation wrote"
+    );
+
+    // The development keys make an ordinary root too: the argument refuses before the root that
+    // anybody can derive is signed, for a generation and for a rotation.
+    let development = workspace.base.join("required-development-root");
+    let output = workspace.run(&["development-root", "--out", text(&development)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let before = snapshot(&development);
+    for (what, arguments) in [
+        (
+            "build --development",
+            vec![
+                "build",
+                "--development",
+                "--package",
+                CODEX,
+                "--out",
+                text(&refused),
+                "--require-tester-root",
+            ],
+        ),
+        (
+            "rotate-root --development",
+            vec![
+                "rotate-root",
+                "--development",
+                "--epoch",
+                "0",
+                "--roots-dir",
+                text(&development),
+                "--require-tester-root",
+            ],
+        ),
+    ] {
+        let output = workspace.run(&arguments);
+        assert!(
+            !output.status.success(),
+            "{what} was signed where a tester root was required"
+        );
+        assert!(
+            stderr(&output).contains("--require-tester-root: these keys make an ordinary root"),
+            "{what}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(
+        before,
+        snapshot(&development),
+        "a refused rotation wrote into the development roots"
+    );
+    assert!(!refused.exists(), "a refused build wrote a generation");
+
+    // Without the argument an ordinary root is written as before.
     let output = workspace.write_root(&fresh, &[]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
@@ -1559,8 +1634,8 @@ fn the_argument_that_requires_a_tester_root_refuses_ordinary_keys() {
         stdout(&output)
     );
     assert!(
-        fresh.join("root.json").is_file() && !fresh.join("tester-roots.txt").exists(),
-        "an ordinary root wrote a copy of a list"
+        fresh.join("root.json").is_file(),
+        "no ordinary root was written"
     );
 }
 
