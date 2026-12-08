@@ -1045,6 +1045,68 @@ fn a_key_file_shows_its_form_by_its_label() {
     );
 }
 
+/// The key script's tester switch ends with a failure and its own words where the key maker fails
+/// part-way: the key file is left empty, no other key file is made, and nothing else in the folder
+/// changes. A stand-in key maker in the case's own folder stands first on the script's search path
+/// and prints half a block, then ends with a failure.
+#[test]
+fn the_key_script_ends_with_an_empty_key_file_where_the_key_maker_fails() {
+    let workspace = Workspace::new();
+    let stand_in = workspace.base.join("stand-in");
+    std::fs::create_dir_all(&stand_in).expect("the stand-in folder");
+    let maker = stand_in.join("openssl");
+    std::fs::write(
+        &maker,
+        format!("#!/bin/sh\nprintf '%s\\n' '-----BEGIN {PLAIN_LABEL}-----' 'AAAA'\nexit 1\n"),
+    )
+    .expect("the stand-in writes");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&maker, std::fs::Permissions::from_mode(0o755))
+            .expect("the stand-in runs");
+    }
+    let keys = workspace.base.join("failing-keys");
+    std::fs::create_dir_all(&keys).expect("the key folder");
+    std::fs::write(keys.join("kept.txt"), b"kept\n").expect("the other file writes");
+    let before = snapshot(&keys);
+
+    let path = format!(
+        "{}:{}",
+        stand_in.display(),
+        std::env::var("PATH").expect("a search path")
+    );
+    let output = bounded(
+        Command::new("bash")
+            .arg(real_root().join("scripts/generate-development-keys.sh"))
+            .arg("--tester")
+            .arg(&keys)
+            .env("PATH", path)
+            .env("TMPDIR", &workspace.scratch)
+            .env("TMP", &workspace.scratch)
+            .env("TEMP", &workspace.scratch)
+            .current_dir(&workspace.scratch),
+    );
+    assert!(
+        !output.status.success(),
+        "the script ended with success where the key maker failed"
+    );
+    let words = format!(
+        "{} could not be written in the tester form",
+        real_path(&keys).join("root.pem").display()
+    );
+    assert!(stderr(&output).contains(&words), "{}", stderr(&output));
+
+    // The key file is empty, the other key files are not made, and the rest of the folder is as it
+    // was: the half block that the key maker printed is in no file.
+    let mut expected = before;
+    expected.insert(
+        "root.pem".to_owned(),
+        Entry::File(if cfg!(unix) { 0o600 } else { 0 }, Vec::new()),
+    );
+    assert_eq!(expected, snapshot(&keys));
+}
+
 /// The signing library reads a plain key file and no file under the tester label. The claim that no
 /// other tool, and no checkout from before this label, reads a tester key rests on this.
 #[tokio::test]
