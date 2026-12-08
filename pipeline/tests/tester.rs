@@ -115,29 +115,6 @@ fn names_in(directory: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Every file under a directory, with its length, by its path below the directory.
-fn files_under(directory: &Path) -> std::collections::BTreeMap<String, u64> {
-    let mut files = std::collections::BTreeMap::new();
-    let mut pending = vec![directory.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        for entry in std::fs::read_dir(&next).expect("the directory reads") {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                let length = std::fs::metadata(&path)
-                    .expect("the file has a length")
-                    .len();
-                let name = path
-                    .strip_prefix(directory)
-                    .expect("a path below the directory");
-                files.insert(name.display().to_string(), length);
-            }
-        }
-    }
-    files
-}
-
 /// The path with every link resolved, which is how the command names a list it read.
 fn real_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).expect("the path resolves")
@@ -220,6 +197,8 @@ struct Workspace {
     _temporary: tempfile::TempDir,
     base: PathBuf,
     repository: PathBuf,
+    /// The folder a child takes for its temporary files and its working directory.
+    scratch: PathBuf,
 }
 
 impl Workspace {
@@ -233,10 +212,13 @@ impl Workspace {
             copy_tree(&real_root().join(directory), &repository.join(directory));
         }
         std::fs::create_dir_all(base.join("generations")).expect("the generations directory");
+        let scratch = base.join("scratch");
+        std::fs::create_dir_all(&scratch).expect("the scratch directory");
         let workspace = Self {
             _temporary: temporary,
             base,
             repository,
+            scratch,
         };
         workspace.plant(&[]);
         workspace
@@ -270,6 +252,10 @@ impl Workspace {
             .env_remove("KALAREACH_SIGNING_DIR")
             .env_remove("GITHUB_ACTIONS")
             .env_remove("CI")
+            .env("TMPDIR", &self.scratch)
+            .env("TMP", &self.scratch)
+            .env("TEMP", &self.scratch)
+            .current_dir(&self.scratch)
             .arg("--repository")
             .arg(&self.repository)
             .args(arguments)
@@ -283,6 +269,10 @@ impl Workspace {
         let output = Command::new("bash")
             .arg(real_root().join("scripts/generate-development-keys.sh"))
             .arg(&directory)
+            .env("TMPDIR", &self.scratch)
+            .env("TMP", &self.scratch)
+            .env("TEMP", &self.scratch)
+            .current_dir(&self.scratch)
             .output()
             .expect("the key script runs");
         assert!(
@@ -395,16 +385,18 @@ fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
     assert!(output.status.success(), "{}", stderr(&output));
     let verified = workspace.run(&["verify", text(&two)]);
     assert!(verified.status.success(), "{}", stderr(&verified));
+    let signed = snapshot(&workspace.generations());
 
+    let words = format!(
+        "{THIRD} is not signed under a tester root: a tester root signs {CODEX} and {CLAUDE_CODE} only"
+    );
     let three = workspace.generation("three");
     let output = workspace.tester_build(&tester, &three, &[CODEX, CLAUDE_CODE, THIRD], future());
     assert!(
         !output.status.success(),
         "a third package was signed under a tester root"
     );
-    let message = stderr(&output);
-    assert!(message.contains(THIRD), "{message}");
-    assert!(message.contains("tester root"), "{message}");
+    assert!(stderr(&output).contains(&words), "{}", stderr(&output));
 
     let only = workspace.generation("only");
     let output = workspace.tester_build(&tester, &only, &[THIRD], future());
@@ -412,11 +404,11 @@ fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
         !output.status.success(),
         "a package other than the two was signed under a tester root"
     );
-    assert!(stderr(&output).contains(THIRD), "{}", stderr(&output));
+    assert!(stderr(&output).contains(&words), "{}", stderr(&output));
 
     assert_eq!(
-        names_in(&workspace.generations()),
-        BTreeSet::from(["two".to_owned()]),
+        signed,
+        snapshot(&workspace.generations()),
         "a refused generation left something behind"
     );
 }
@@ -549,16 +541,21 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
         stdout(&listed)
     );
 
+    let signed = snapshot(&workspace.generations());
     let unselected = workspace.generation("unselected");
     let output = workspace.tester_build(&tester, &unselected, &[], future());
     assert!(
         !output.status.success(),
         "a tester root signed every package of the repository"
     );
-    assert!(stderr(&output).contains("--package"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("a selection of packages: name them with --package"),
+        "{}",
+        stderr(&output)
+    );
     assert_eq!(
-        names_in(&workspace.generations()),
-        BTreeSet::from(["three".to_owned(), "two".to_owned()]),
+        signed,
+        snapshot(&workspace.generations()),
         "a refused generation left something behind"
     );
 }
@@ -570,7 +567,7 @@ fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     let workspace = Workspace::new();
     let signer = workspace.signer("read-keys");
     workspace.plant(&signer.identifiers);
-    let before = files_under(&workspace.base);
+    let before = snapshot(&workspace.base);
 
     let mut printed = String::new();
     for arguments in [
@@ -584,9 +581,9 @@ fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     }
 
     assert_eq!(
-        files_under(&workspace.base),
+        snapshot(&workspace.base),
         before,
-        "naming key identifiers wrote or changed a file"
+        "naming key identifiers wrote or changed a file or a folder"
     );
     for identifier in &signer.identifiers {
         assert!(printed.contains(identifier.as_str()), "{printed}");
@@ -631,7 +628,8 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         "a tester root signed under another root's name"
     );
     assert!(
-        stderr(&output).contains("intended root"),
+        stderr(&output)
+            .contains("is not the intended root: its key identifiers are not the intended root's"),
         "{}",
         stderr(&output)
     );
@@ -653,7 +651,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         "a root was signed under another version's name"
     );
     assert!(
-        stderr(&output).contains("intended root"),
+        stderr(&output).contains("its version is 1 and the intended root's is 2"),
         "{}",
         stderr(&output)
     );
@@ -699,7 +697,8 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         "a root signed under the tester root's name"
     );
     assert!(
-        stderr(&output).contains("intended root"),
+        stderr(&output)
+            .contains("is not the intended root: its key identifiers are not the intended root's"),
         "{}",
         stderr(&output)
     );
@@ -895,25 +894,98 @@ fn a_selection_holds_exactly_the_selected_packages() {
     let verified = workspace.run(&["verify", text(&two)]);
     assert!(verified.status.success(), "{}", stderr(&verified));
 
-    let missing = workspace.generation("missing");
-    let output = workspace.build(
-        &other,
-        &missing,
-        &["--package", CODEX, "--package", "kalareach/no-such-package"],
-    );
+    // The index lists only the publishers of the selected packages, and each selected package
+    // carries the qualified builds it carries in the whole generation.
+    let index_of = |generation: &Path| json(&generation.join("targets/index.json"));
+    let (whole_index, two_index) = (index_of(&whole), index_of(&two));
+    for index in [&whole_index, &two_index] {
+        let entries = index["entries"].as_array().expect("an entry list");
+        let held: BTreeSet<&str> = entries
+            .iter()
+            .map(|entry| entry["publisher_id"].as_str().expect("a publisher"))
+            .collect();
+        let listed: BTreeSet<&str> = index["publishers"]
+            .as_array()
+            .expect("a publisher list")
+            .iter()
+            .map(|publisher| publisher["id"].as_str().expect("a publisher identifier"))
+            .collect();
+        assert_eq!(
+            listed, held,
+            "the index lists a publisher that it holds no package of"
+        );
+    }
+    for package in [CODEX, CLAUDE_CODE] {
+        let entry_of = |index: &serde_json::Value| {
+            index["entries"]
+                .as_array()
+                .expect("an entry list")
+                .iter()
+                .find(|entry| entry["plugin_id"] == package)
+                .expect("the package is in the index")
+                .clone()
+        };
+        assert_eq!(
+            entry_of(&two_index)["qualification"],
+            entry_of(&whole_index)["qualification"],
+            "{package} carries other qualified builds in the selection"
+        );
+    }
     assert!(
-        !output.status.success(),
-        "a package the repository does not hold was selected"
+        !two_index["entries"]
+            .as_array()
+            .expect("an entry list")
+            .iter()
+            .find(|entry| entry["plugin_id"] == CODEX)
+            .expect("the package is in the index")["qualification"]
+            .as_array()
+            .expect("qualified builds")
+            .is_empty(),
+        "the selection carries no qualified build of {CODEX}"
     );
-    assert!(
-        stderr(&output).contains("kalareach/no-such-package"),
-        "{}",
-        stderr(&output)
-    );
+
+    // A name is a package exactly: another spelling and an unknown name refuse, and nothing is
+    // written.
+    let signed = snapshot(&workspace.generations());
+    for name in [
+        "kalareach/no-such-package",
+        "kalareach/Codex",
+        "Kalareach/codex",
+        "kalareach/codex/",
+        " kalareach/codex",
+        "codex",
+    ] {
+        let refused = workspace.generation("refused");
+        let output = workspace.build(&other, &refused, &["--package", CODEX, "--package", name]);
+        assert!(
+            !output.status.success(),
+            "{name:?} was taken for a package of the repository"
+        );
+        assert!(
+            stderr(&output).contains(&format!("{name} is not a package of this repository")),
+            "{name:?}: {}",
+            stderr(&output)
+        );
+    }
     assert_eq!(
-        names_in(&workspace.generations()),
-        BTreeSet::from(["two".to_owned(), "whole".to_owned()]),
+        signed,
+        snapshot(&workspace.generations()),
         "a refused generation left something behind"
+    );
+
+    // A name given twice keeps one package.
+    let once = workspace.generation("once");
+    let output = workspace.build(&other, &once, &["--package", CODEX, "--package", CODEX]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(packages_indexed(&once), BTreeSet::from([CODEX.to_owned()]));
+    assert_eq!(packages_shipped(&once), BTreeSet::from([CODEX.to_owned()]));
+    assert_eq!(
+        index_of(&once)["entries"]
+            .as_array()
+            .expect("an entry list")
+            .len(),
+        1,
+        "a name given twice made two entries"
     );
 }
 
