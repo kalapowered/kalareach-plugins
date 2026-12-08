@@ -29,11 +29,23 @@ const PLAIN_LABEL: &str = concat!("PRIVATE", " KEY");
 /// key script in about a second a key; a child that runs this long is hung, and the case ends it.
 const CHILD_LIMIT: Duration = Duration::from_secs(300);
 
+/// How long the output of a child may stay open after the child has ended. A process that the child
+/// started and that outlives it keeps the pipes open, and a read that waits for their end would wait
+/// as long as that process lives.
+const OUTPUT_GRACE: Duration = Duration::from_secs(30);
+
 /// Runs `command` to its end and returns what it printed, or ends the child itself and fails the
-/// case where it runs longer than [`CHILD_LIMIT`]. Only the child that this call started is ended.
+/// case where it runs longer than [`CHILD_LIMIT`], or where its output stays open longer than
+/// [`OUTPUT_GRACE`] after it ended. Only the child that this call started is ended.
 fn bounded(command: &mut Command) -> Output {
+    bounded_with(command, OUTPUT_GRACE)
+}
+
+/// [`bounded`] with the time that the output may stay open after the child ended.
+fn bounded_with(command: &mut Command, grace: Duration) -> Output {
     use std::io::Read as _;
     use std::process::Stdio;
+    use std::sync::mpsc::{self, RecvTimeoutError};
 
     let mut child = command
         .stdin(Stdio::null())
@@ -41,20 +53,28 @@ fn bounded(command: &mut Command) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the child starts");
-    let mut readers = Vec::new();
     let out = child.stdout.take().expect("the child's output is piped");
     let err = child.stderr.take().expect("the child's errors are piped");
-    for mut pipe in [
+    // Each reader hands its bytes over through a channel, so that the case waits for them with a
+    // deadline of its own and never joins a reader that a surviving process keeps reading.
+    let (sender, receiver) = mpsc::channel::<(usize, Vec<u8>)>();
+    for (index, mut pipe) in [
         Box::new(out) as Box<dyn std::io::Read + Send>,
         Box::new(err),
-    ] {
-        readers.push(std::thread::spawn(move || {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
             let mut bytes = Vec::new();
             pipe.read_to_end(&mut bytes)
                 .expect("the child's pipe reads");
-            bytes
-        }));
+            // The receiver is gone where the case has already failed.
+            let _ = sender.send((index, bytes));
+        });
     }
+    drop(sender);
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("the child is waited for") {
@@ -67,13 +87,25 @@ fn bounded(command: &mut Command) -> Output {
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let mut bytes = readers
-        .into_iter()
-        .map(|reader| reader.join().expect("the pipe's reader ends"));
+    let ended = Instant::now();
+    let (mut stdout, mut stderr) = (None, None);
+    for _ in 0..2 {
+        match receiver.recv_timeout(grace.saturating_sub(ended.elapsed())) {
+            Ok((0, bytes)) => stdout = Some(bytes),
+            Ok((_, bytes)) => stderr = Some(bytes),
+            Err(RecvTimeoutError::Timeout) => panic!(
+                "the output of a child process stayed open for {grace:?} after the child ended: \
+                 a process that it started still holds it"
+            ),
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("a reader of the child's output ended without its bytes")
+            }
+        }
+    }
     Output {
         status,
-        stdout: bytes.next().expect("the child's output"),
-        stderr: bytes.next().expect("the child's errors"),
+        stdout: stdout.expect("the child's output"),
+        stderr: stderr.expect("the child's errors"),
     }
 }
 
@@ -2693,4 +2725,45 @@ fn the_documented_renewal_leads_to_a_generation_that_follows_the_first() {
         "{}",
         stdout(&output)
     );
+}
+
+/// A child whose output a surviving process keeps open fails the case with its own words after the
+/// grace, instead of holding the case for as long as that process lives; a child that leaves
+/// nothing behind returns what it printed.
+#[test]
+fn a_child_whose_output_stays_open_fails_the_case_with_its_words() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    // A child that ends at once and leaves a process of its own that holds the output for four
+    // seconds. That process ends by itself: nothing is signalled.
+    let held = catch_unwind(AssertUnwindSafe(|| {
+        bounded_with(
+            Command::new("sh").arg("-c").arg("sleep 4 & exit 0"),
+            Duration::from_secs(1),
+        )
+    }));
+    let panic = held.expect_err("the output of a child that a process still holds was returned");
+    let words = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            panic
+                .downcast_ref::<&str>()
+                .map(|words| (*words).to_owned())
+        })
+        .unwrap_or_default();
+    assert!(
+        words.contains("the output of a child process stayed open for 1s after the child ended"),
+        "{words}"
+    );
+
+    let output = bounded_with(
+        Command::new("sh")
+            .arg("-c")
+            .arg("printf out; printf err >&2"),
+        Duration::from_secs(30),
+    );
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"out");
+    assert_eq!(output.stderr, b"err");
 }
