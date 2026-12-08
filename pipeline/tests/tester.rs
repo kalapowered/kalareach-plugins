@@ -1209,6 +1209,22 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
 #[test]
 fn a_selection_holds_exactly_the_selected_packages() {
     let workspace = Workspace::new();
+    // A publisher that no package uses stands in the repository, so that a whole generation lists
+    // it and a selection that does not narrow the publishers lists it too.
+    std::fs::write(
+        workspace.repository.join("publishers/northwind.json"),
+        concat!(
+            "{\n",
+            "  \"record_version\": 1,\n",
+            "  \"id\": \"northwind\",\n",
+            "  \"display_name\": \"Northwind\",\n",
+            "  \"homepage\": \"https://northwind.example\",\n",
+            "  \"first_party\": false,\n",
+            "  \"contact\": \"https://northwind.example/contact\"\n",
+            "}\n"
+        ),
+    )
+    .expect("the second publisher is written");
     let other = workspace.signer("other-keys");
     let repository = packages::load(&workspace.repository).expect("the repository loads");
     let every: BTreeSet<String> = repository
@@ -1246,55 +1262,84 @@ fn a_selection_holds_exactly_the_selected_packages() {
     let verified = workspace.run(&["verify", text(&two)]);
     assert!(verified.status.success(), "{}", stderr(&verified));
 
-    // The index lists only the publishers of the selected packages, and each selected package
-    // carries the qualified builds it carries in the whole generation.
+    // The whole generation lists both publishers of the repository, and the selection lists only
+    // the publisher of its packages, not the one that none of them belongs to.
     let index_of = |generation: &Path| json(&generation.join("targets/index.json"));
     let (whole_index, two_index) = (index_of(&whole), index_of(&two));
-    for index in [&whole_index, &two_index] {
-        let entries = index["entries"].as_array().expect("an entry list");
-        let held: BTreeSet<&str> = entries
-            .iter()
-            .map(|entry| entry["publisher_id"].as_str().expect("a publisher"))
-            .collect();
-        let listed: BTreeSet<&str> = index["publishers"]
+    let publishers_of = |index: &serde_json::Value| -> BTreeSet<String> {
+        index["publishers"]
             .as_array()
             .expect("a publisher list")
             .iter()
-            .map(|publisher| publisher["id"].as_str().expect("a publisher identifier"))
-            .collect();
-        assert_eq!(
-            listed, held,
-            "the index lists a publisher that it holds no package of"
-        );
-    }
-    for package in [CODEX, CLAUDE_CODE] {
-        let entry_of = |index: &serde_json::Value| {
-            index["entries"]
-                .as_array()
-                .expect("an entry list")
-                .iter()
-                .find(|entry| entry["plugin_id"] == package)
-                .expect("the package is in the index")
-                .clone()
-        };
-        assert_eq!(
-            entry_of(&two_index)["qualification"],
-            entry_of(&whole_index)["qualification"],
-            "{package} carries other qualified builds in the selection"
-        );
-    }
-    assert!(
-        !two_index["entries"]
+            .map(|publisher| {
+                publisher["id"]
+                    .as_str()
+                    .expect("a publisher identifier")
+                    .to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        publishers_of(&whole_index),
+        BTreeSet::from(["kalareach".to_owned(), "northwind".to_owned()]),
+        "the whole generation does not list the publishers of the repository"
+    );
+    assert_eq!(
+        publishers_of(&two_index),
+        BTreeSet::from(["kalareach".to_owned()]),
+        "the selection lists a publisher that none of its packages belongs to"
+    );
+
+    // Each selected package carries the builds and the qualification results that the repository's
+    // build list names for its release, in the selection and in the whole generation.
+    let entry_of = |index: &serde_json::Value, package: &str| {
+        index["entries"]
             .as_array()
             .expect("an entry list")
             .iter()
-            .find(|entry| entry["plugin_id"] == CODEX)
-            .expect("the package is in the index")["qualification"]
-            .as_array()
-            .expect("qualified builds")
-            .is_empty(),
-        "the selection carries no qualified build of {CODEX}"
-    );
+            .find(|entry| entry["plugin_id"] == package)
+            .expect("the package is in the index")
+            .clone()
+    };
+    for package in [CODEX, CLAUDE_CODE] {
+        let release = repository
+            .repository
+            .packages
+            .iter()
+            .find(|loaded| loaded.package.manifest.plugin_id().as_str() == package)
+            .expect("the repository holds the package")
+            .package
+            .manifest
+            .version
+            .to_string();
+        let builds =
+            serde_json::to_value(repository.repository.builds.for_release(package, &release))
+                .expect("the builds are written");
+        let results =
+            serde_json::to_value(repository.repository.builds.results_for(package, &release))
+                .expect("the results are written");
+        assert!(
+            !builds.as_array().expect("a build list").is_empty(),
+            "the build list names no build of {package}"
+        );
+        if package == CODEX {
+            assert!(
+                !results.as_array().expect("a result list").is_empty(),
+                "the build list carries no qualification result of {CODEX}"
+            );
+        }
+        for (name, index) in [("whole", &whole_index), ("selected", &two_index)] {
+            let entry = entry_of(index, package);
+            assert_eq!(
+                entry["builds"], builds,
+                "the {name} generation names other builds of {package}"
+            );
+            assert_eq!(
+                entry["qualification"], results,
+                "the {name} generation carries other qualification results of {package}"
+            );
+        }
+    }
 
     // A name is a package exactly: another spelling and an unknown name refuse, and nothing is
     // written.
