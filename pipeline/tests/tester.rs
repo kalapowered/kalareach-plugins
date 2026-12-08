@@ -1,0 +1,739 @@
+//! The tester root: a signing directory is a tester root by its key identifiers alone, it signs the
+//! Codex and Claude Code packages and no other, and its root and its generation expire on one date.
+//!
+//! Every case makes its own repository folder (the packages copied, a list of tester key
+//! identifiers planted) and its own throwaway keys, with the repository's key script, in a
+//! temporary folder, and runs the built command. No case reads a key from the tree, reaches a
+//! network or touches a key that signs anything real.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use jiff::Timestamp;
+use kalareach_catalogue::{packages, repository_root};
+
+const FUTURE: &str = "2046-10-01T00:00:00Z";
+const LATER: &str = "2047-03-01T00:00:00Z";
+const PAST: &str = "2020-01-01T00:00:00Z";
+const CODEX: &str = "kalareach/codex";
+const CLAUDE_CODE: &str = "kalareach/claude-code";
+const THIRD: &str = "kalareach/gemini-cli";
+
+fn real_root() -> PathBuf {
+    repository_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the repository root is above us")
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().expect("a path that is text")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the destination directory");
+    for entry in std::fs::read_dir(from).expect("the source directory reads") {
+        let entry = entry.expect("a readable entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).expect("the file copies");
+        }
+    }
+}
+
+fn json(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).expect("the file reads")).expect("the file is JSON")
+}
+
+/// The key identifiers a root file names, read from its own key list.
+fn identifiers_of(root: &Path) -> Vec<String> {
+    json(root)["signed"]["keys"]
+        .as_object()
+        .expect("a key list")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// When a metadata file says it expires.
+fn expiry(path: &Path) -> Timestamp {
+    json(path)["signed"]["expires"]
+        .as_str()
+        .expect("an expiry")
+        .parse()
+        .expect("a time")
+}
+
+/// The names in a directory.
+fn names_in(directory: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(directory)
+        .expect("the directory reads")
+        .map(|entry| {
+            entry
+                .expect("a readable entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+/// Every file under a directory, with its length, by its path below the directory.
+fn files_under(directory: &Path) -> std::collections::BTreeMap<String, u64> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).expect("the directory reads") {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let length = std::fs::metadata(&path)
+                    .expect("the file has a length")
+                    .len();
+                let name = path
+                    .strip_prefix(directory)
+                    .expect("a path below the directory");
+                files.insert(name.display().to_string(), length);
+            }
+        }
+    }
+    files
+}
+
+/// The packages a generation ships, as `publisher/name`, from its targets.
+fn packages_shipped(generation: &Path) -> BTreeSet<String> {
+    let mut shipped = BTreeSet::new();
+    let root = generation.join("targets/packages");
+    for publisher in names_in(&root) {
+        for name in names_in(&root.join(&publisher)) {
+            shipped.insert(format!("{publisher}/{name}"));
+        }
+    }
+    shipped
+}
+
+/// The packages an index lists.
+fn packages_indexed(generation: &Path) -> BTreeSet<String> {
+    json(&generation.join("targets/index.json"))["entries"]
+        .as_array()
+        .expect("an entry list")
+        .iter()
+        .map(|entry| {
+            entry["plugin_id"]
+                .as_str()
+                .expect("a package identifier")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// A signing directory of throwaway keys, its root, and a copy of that root kept for naming it as
+/// the intended one.
+struct Signer {
+    keys: PathBuf,
+    intended: PathBuf,
+    identifiers: Vec<String>,
+}
+
+/// A repository folder of a case's own beside its keys and its generations.
+struct Workspace {
+    _temporary: tempfile::TempDir,
+    base: PathBuf,
+    repository: PathBuf,
+}
+
+impl Workspace {
+    /// A copy of the packages, the publishers, the build list and the withdrawals, and a list of
+    /// tester key identifiers that holds none.
+    fn new() -> Self {
+        let temporary = tempfile::tempdir().expect("a temporary directory");
+        let base = temporary.path().to_path_buf();
+        let repository = base.join("repository");
+        for directory in ["plugins", "publishers", "fixtures", "revocations"] {
+            copy_tree(&real_root().join(directory), &repository.join(directory));
+        }
+        std::fs::create_dir_all(base.join("generations")).expect("the generations directory");
+        let workspace = Self {
+            _temporary: temporary,
+            base,
+            repository,
+        };
+        workspace.plant(&[]);
+        workspace
+    }
+
+    /// Writes the list of tester key identifiers into this case's repository.
+    fn plant(&self, identifiers: &[String]) {
+        let mut list = String::from("# key identifiers of a case's own tester root\n");
+        for identifier in identifiers {
+            list.push_str(identifier);
+            list.push('\n');
+        }
+        std::fs::write(self.repository.join("tester-roots.txt"), list).expect("the list writes");
+    }
+
+    fn generations(&self) -> PathBuf {
+        self.base.join("generations")
+    }
+
+    fn generation(&self, name: &str) -> PathBuf {
+        self.generations().join(name)
+    }
+
+    fn run(&self, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kalareach-catalogue"))
+            .env_remove("KALAREACH_SIGNING_DIR")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("CI")
+            .arg("--repository")
+            .arg(&self.repository)
+            .args(arguments)
+            .output()
+            .expect("the pipeline runs")
+    }
+
+    /// Makes four throwaway keys with the repository's key script.
+    fn keys(&self, name: &str) -> PathBuf {
+        let directory = self.base.join(name);
+        let output = Command::new("bash")
+            .arg(real_root().join("scripts/generate-development-keys.sh"))
+            .arg(&directory)
+            .output()
+            .expect("the key script runs");
+        assert!(
+            output.status.success(),
+            "the key script: {}",
+            stderr(&output)
+        );
+        directory
+    }
+
+    fn write_root(&self, keys: &Path, extra: &[&str]) -> Output {
+        self.run(&[&["root", "--signing-dir", text(keys)][..], extra].concat())
+    }
+
+    /// Throwaway keys and a root over them with the date `FUTURE`. The list of tester key
+    /// identifiers does not name them, so the root is another root until a case plants them.
+    fn signer(&self, name: &str) -> Signer {
+        let keys = self.keys(name);
+        let output = self.write_root(&keys, &["--expires-at", FUTURE]);
+        assert!(output.status.success(), "the root: {}", stderr(&output));
+        let intended = self.base.join(format!("{name}-intended-root.json"));
+        std::fs::copy(keys.join("root.json"), &intended).expect("the root copies");
+        let identifiers = identifiers_of(&intended);
+        Signer {
+            keys,
+            intended,
+            identifiers,
+        }
+    }
+
+    /// A signer whose key identifiers the list names, which makes its root a tester root.
+    fn tester(&self) -> Signer {
+        let signer = self.signer("tester-keys");
+        self.plant(&signer.identifiers);
+        signer
+    }
+
+    fn build(&self, signer: &Signer, out: &Path, extra: &[&str]) -> Output {
+        self.run(
+            &[
+                &[
+                    "build",
+                    "--signing-dir",
+                    text(&signer.keys),
+                    "--out",
+                    text(out),
+                    "--generation",
+                    "1",
+                    "--produced-at",
+                    "1760000000000",
+                ][..],
+                extra,
+            ]
+            .concat(),
+        )
+    }
+
+    /// A build of `selected` with the date `date`, held to the signer's own root.
+    fn tester_build(&self, signer: &Signer, out: &Path, selected: &[&str], date: &str) -> Output {
+        let mut extra = vec![
+            "--expires-at",
+            date,
+            "--intended-root",
+            text(&signer.intended),
+        ];
+        for package in selected {
+            extra.extend(["--package", package]);
+        }
+        self.build(signer, out, &extra)
+    }
+}
+
+/// A generation under a tester root holds the two packages and refuses every other before
+/// anything is written.
+#[test]
+fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+
+    let two = workspace.generation("two");
+    let output = workspace.tester_build(&tester, &two, &[CODEX, CLAUDE_CODE], FUTURE);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let verified = workspace.run(&["verify", text(&two)]);
+    assert!(verified.status.success(), "{}", stderr(&verified));
+
+    let three = workspace.generation("three");
+    let output = workspace.tester_build(&tester, &three, &[CODEX, CLAUDE_CODE, THIRD], FUTURE);
+    assert!(
+        !output.status.success(),
+        "a third package was signed under a tester root"
+    );
+    let message = stderr(&output);
+    assert!(message.contains(THIRD), "{message}");
+    assert!(message.contains("tester root"), "{message}");
+
+    let only = workspace.generation("only");
+    let output = workspace.tester_build(&tester, &only, &[THIRD], FUTURE);
+    assert!(
+        !output.status.success(),
+        "a package other than the two was signed under a tester root"
+    );
+    assert!(stderr(&output).contains(THIRD), "{}", stderr(&output));
+
+    assert_eq!(
+        names_in(&workspace.generations()),
+        BTreeSet::from(["two".to_owned()]),
+        "a refused generation left something behind"
+    );
+}
+
+/// A root with some of its key identifiers in the list and some not is refused, and a root whose
+/// identifiers all stand there is a tester root.
+#[test]
+fn a_root_with_some_of_its_keys_listed_is_refused() {
+    let workspace = Workspace::new();
+    let signer = workspace.signer("mixed-keys");
+    let before = std::fs::read(signer.keys.join("root.json")).expect("the root reads");
+
+    workspace.plant(&signer.identifiers[..2]);
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    assert!(
+        !output.status.success(),
+        "a root with some keys listed was named: {}",
+        stdout(&output)
+    );
+    let output = workspace.write_root(&signer.keys, &["--expires-at", FUTURE]);
+    assert!(
+        !output.status.success(),
+        "a root was written over a mixed set of keys"
+    );
+    assert!(
+        stderr(&output).contains("tester-roots.txt"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        before,
+        std::fs::read(signer.keys.join("root.json")).expect("the root reads"),
+        "a refused root was written"
+    );
+    let refused = workspace.generation("refused");
+    let output = workspace.build(
+        &signer,
+        &refused,
+        &["--package", CODEX, "--package", CLAUDE_CODE],
+    );
+    assert!(
+        !output.status.success(),
+        "a generation was signed under a mixed set of keys"
+    );
+    assert!(
+        stderr(&output).contains("tester-roots.txt"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    workspace.plant(&signer.identifiers);
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("a tester root"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// The keys decide, and nothing else: the two packages under another root need no date and no
+/// intended root, another root signs what it signed before, and a tester root with no selection is
+/// refused.
+#[test]
+fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let other = workspace.signer("other-keys");
+
+    let two = workspace.generation("two");
+    let output = workspace.build(
+        &other,
+        &two,
+        &["--package", CODEX, "--package", CLAUDE_CODE],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!stdout(&output).contains("tester"), "{}", stdout(&output));
+
+    let three = workspace.generation("three");
+    let output = workspace.build(
+        &other,
+        &three,
+        &[
+            "--package",
+            CODEX,
+            "--package",
+            CLAUDE_CODE,
+            "--package",
+            THIRD,
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        packages_indexed(&three),
+        BTreeSet::from([CODEX.to_owned(), CLAUDE_CODE.to_owned(), THIRD.to_owned()])
+    );
+
+    let listed = workspace.run(&["key-identifiers", "--signing-dir", text(&other.keys)]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert!(
+        stdout(&listed).contains("not a tester root"),
+        "{}",
+        stdout(&listed)
+    );
+    let listed = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert!(
+        stdout(&listed).contains("a tester root") && !stdout(&listed).contains("not a tester root"),
+        "{}",
+        stdout(&listed)
+    );
+
+    let unselected = workspace.generation("unselected");
+    let output = workspace.tester_build(&tester, &unselected, &[], FUTURE);
+    assert!(
+        !output.status.success(),
+        "a tester root signed every package of the repository"
+    );
+    assert!(stderr(&output).contains("--package"), "{}", stderr(&output));
+    assert_eq!(
+        names_in(&workspace.generations()),
+        BTreeSet::from(["three".to_owned(), "two".to_owned()]),
+        "a refused generation left something behind"
+    );
+}
+
+/// The command that names key identifiers prints public identifiers and the root's version and
+/// date, prints nothing of a private key, and writes no file.
+#[test]
+fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
+    let workspace = Workspace::new();
+    let signer = workspace.signer("read-keys");
+    workspace.plant(&signer.identifiers);
+    let before = files_under(&workspace.base);
+
+    let mut printed = String::new();
+    for arguments in [
+        ["--signing-dir", text(&signer.keys)],
+        ["--root", text(&signer.intended)],
+    ] {
+        let output = workspace.run(&[&["key-identifiers"][..], &arguments].concat());
+        assert!(output.status.success(), "{}", stderr(&output));
+        printed.push_str(&stdout(&output));
+        printed.push_str(&stderr(&output));
+    }
+
+    assert_eq!(
+        files_under(&workspace.base),
+        before,
+        "naming key identifiers wrote or changed a file"
+    );
+    for identifier in &signer.identifiers {
+        assert!(printed.contains(identifier.as_str()), "{printed}");
+    }
+    assert!(printed.contains("version 1"), "{printed}");
+    assert!(printed.contains(FUTURE), "{printed}");
+    assert!(printed.contains("listed"), "{printed}");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let key =
+            std::fs::read_to_string(signer.keys.join(format!("{role}.pem"))).expect("a key reads");
+        assert!(
+            !printed.contains(key.trim()),
+            "the output holds the whole {role} key"
+        );
+        for line in key.lines().map(str::trim).filter(|line| line.len() >= 16) {
+            assert!(
+                !printed.contains(line),
+                "the output holds a line of the {role} key"
+            );
+        }
+    }
+}
+
+/// A root other than the intended one signs nothing, whichever root it is.
+#[test]
+fn a_root_other_than_the_intended_one_signs_nothing() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let other = workspace.signer("other-keys");
+    let selected = [CODEX, CLAUDE_CODE];
+
+    // The intended root is another root's.
+    let wrong = Signer {
+        keys: tester.keys.clone(),
+        intended: other.intended.clone(),
+        identifiers: Vec::new(),
+    };
+    let refused = workspace.generation("wrong-keys");
+    let output = workspace.tester_build(&wrong, &refused, &selected, FUTURE);
+    assert!(
+        !output.status.success(),
+        "a tester root signed under another root's name"
+    );
+    assert!(
+        stderr(&output).contains("intended root"),
+        "{}",
+        stderr(&output)
+    );
+
+    // The intended root has the same keys under another version.
+    let mut document = json(&tester.intended);
+    document["signed"]["version"] = serde_json::json!(2);
+    let versioned = workspace.base.join("version-two-root.json");
+    std::fs::write(&versioned, document.to_string()).expect("the root writes");
+    let wrong = Signer {
+        keys: tester.keys.clone(),
+        intended: versioned,
+        identifiers: Vec::new(),
+    };
+    let refused = workspace.generation("wrong-version");
+    let output = workspace.tester_build(&wrong, &refused, &selected, FUTURE);
+    assert!(
+        !output.status.success(),
+        "a root was signed under another version's name"
+    );
+    assert!(
+        stderr(&output).contains("intended root"),
+        "{}",
+        stderr(&output)
+    );
+
+    // A tester root names its intended root.
+    let refused = workspace.generation("none-named");
+    let output = workspace.build(
+        &tester,
+        &refused,
+        &[
+            "--expires-at",
+            FUTURE,
+            "--package",
+            CODEX,
+            "--package",
+            CLAUDE_CODE,
+        ],
+    );
+    assert!(
+        !output.status.success(),
+        "a tester root signed with no intended root"
+    );
+    assert!(
+        stderr(&output).contains("--intended-root"),
+        "{}",
+        stderr(&output)
+    );
+
+    // Another root is held to the root that is intended too, when one is named.
+    let refused = workspace.generation("other-root");
+    let output = workspace.build(
+        &other,
+        &refused,
+        &[
+            "--package",
+            CODEX,
+            "--intended-root",
+            text(&tester.intended),
+        ],
+    );
+    assert!(
+        !output.status.success(),
+        "a root signed under the tester root's name"
+    );
+    assert!(
+        stderr(&output).contains("intended root"),
+        "{}",
+        stderr(&output)
+    );
+
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    // The root that is intended signs.
+    let signed = workspace.generation("intended");
+    let output = workspace.tester_build(&tester, &signed, &selected, FUTURE);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// One date stands in the root and in every role it names, and a tester root has no default
+/// length.
+#[test]
+fn the_one_date_stands_in_the_root_and_in_every_role() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let selected = [CODEX, CLAUDE_CODE];
+    let root_file = tester.keys.join("root.json");
+    let before = std::fs::read(&root_file).expect("the root reads");
+
+    // A tester root names its date, and the date has not passed.
+    let output = workspace.write_root(&tester.keys, &[]);
+    assert!(
+        !output.status.success(),
+        "a tester root was written with a default length"
+    );
+    let output = workspace.write_root(&tester.keys, &["--expires-in-days", "30"]);
+    assert!(
+        !output.status.success(),
+        "a tester root was written with a count of days"
+    );
+    let output = workspace.write_root(&tester.keys, &["--expires-at", PAST]);
+    assert!(
+        !output.status.success(),
+        "a root was written with a date in the past"
+    );
+    assert_eq!(
+        before,
+        std::fs::read(&root_file).expect("the root reads"),
+        "a refused root was written"
+    );
+
+    let output = workspace.write_root(&tester.keys, &["--expires-at", LATER]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(LATER), "{}", stdout(&output));
+    let date: Timestamp = LATER.parse().expect("a time");
+    assert_eq!(expiry(&root_file), date);
+
+    // A generation under it names the root's date, and not another, and not one that has passed.
+    let refused = workspace.generation("refused");
+    let output = workspace.build(
+        &tester,
+        &refused,
+        &[
+            "--intended-root",
+            text(&tester.intended),
+            "--package",
+            CODEX,
+        ],
+    );
+    assert!(
+        !output.status.success(),
+        "a tester generation was signed with a default length"
+    );
+    for wrong in [FUTURE, PAST] {
+        let output = workspace.tester_build(&tester, &refused, &selected, wrong);
+        assert!(
+            !output.status.success(),
+            "a tester generation was signed for {wrong}, and the root expires {LATER}"
+        );
+    }
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    let out = workspace.generation("signed");
+    let output = workspace.tester_build(&tester, &out, &selected, LATER);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(LATER), "{}", stdout(&output));
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        assert_eq!(
+            expiry(&out.join("metadata").join(format!("{role}.json"))),
+            date,
+            "the {role} role expires on another date"
+        );
+    }
+}
+
+/// A selection holds exactly the selected packages in the index and the targets, and a package the
+/// repository does not hold is refused before anything is written.
+#[test]
+fn a_selection_holds_exactly_the_selected_packages() {
+    let workspace = Workspace::new();
+    let other = workspace.signer("other-keys");
+    let repository = packages::load(&workspace.repository).expect("the repository loads");
+    let every: BTreeSet<String> = repository
+        .repository
+        .packages
+        .iter()
+        .map(|loaded| loaded.package.manifest.plugin_id().to_string())
+        .collect();
+    assert!(every.contains(CODEX) && every.contains(CLAUDE_CODE) && every.contains(THIRD));
+
+    // With no selection the generation holds every package, as it did before a selection existed.
+    let whole = workspace.generation("whole");
+    let output = workspace.build(&other, &whole, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(packages_indexed(&whole), every);
+    assert_eq!(packages_shipped(&whole), every);
+
+    let selected = BTreeSet::from([CODEX.to_owned(), CLAUDE_CODE.to_owned()]);
+    let two = workspace.generation("two");
+    let output = workspace.build(
+        &other,
+        &two,
+        &["--package", CODEX, "--package", CLAUDE_CODE],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(packages_indexed(&two), selected);
+    assert_eq!(packages_shipped(&two), selected);
+    let index = std::fs::read_to_string(two.join("targets/index.json")).expect("the index reads");
+    for left_out in every.difference(&selected) {
+        assert!(
+            !index.contains(left_out.as_str()),
+            "the index names {left_out}, which was not selected"
+        );
+    }
+    let verified = workspace.run(&["verify", text(&two)]);
+    assert!(verified.status.success(), "{}", stderr(&verified));
+
+    let missing = workspace.generation("missing");
+    let output = workspace.build(
+        &other,
+        &missing,
+        &["--package", CODEX, "--package", "kalareach/no-such-package"],
+    );
+    assert!(
+        !output.status.success(),
+        "a package the repository does not hold was selected"
+    );
+    assert!(
+        stderr(&output).contains("kalareach/no-such-package"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        names_in(&workspace.generations()),
+        BTreeSet::from(["two".to_owned(), "whole".to_owned()]),
+        "a refused generation left something behind"
+    );
+}
