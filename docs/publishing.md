@@ -227,6 +227,9 @@ action ([What the checks hold](pipeline.md#what-the-checks-hold)). The lists and
 package no power that your package lacks, and a failing test cannot be overcome by an installation
 grant: they decide what this repository signs.
 
+A tester build trusts one signing root, and that root signs the Codex and Claude Code packages and
+no others. The pipeline refuses any other package under it; see [The tester root](pipeline.md#the-tester-root).
+
 ## What a signature does not mean
 
 A signature says which publisher released these exact bytes. It does not say the package is safe,

@@ -7,6 +7,8 @@ does three things in order, and stops at the first one that fails.
 cargo run -p kalareach-catalogue -- validate
 cargo run -p kalareach-catalogue -- root --signing-dir <dir>
 cargo run -p kalareach-catalogue -- build --signing-dir <dir> --out <dir>
+cargo run -p kalareach-catalogue -- build --signing-dir <dir> --out <dir> --package <publisher/name>
+cargo run -p kalareach-catalogue -- key-identifiers --signing-dir <dir>
 cargo run -p kalareach-catalogue -- verify <generation>
 cargo run -p kalareach-catalogue -- development-root --out <dir>
 cargo run -p kalareach-catalogue -- rotate-root --development --epoch <n> --roots-dir <dir>
@@ -211,6 +213,20 @@ directory. The generation a replacement displaces is moved beside the destinatio
 there. The build prints where it went. The pipeline removes nothing it did not write, because a
 directory it checked before a build is not necessarily the same directory afterwards.
 
+`build` signs every package of the repository unless it is given a selection. `--package
+<publisher>/<name>`, once for each package, narrows the generation to the packages it names: the
+index, the targets and the qualified builds then hold those packages and no others, and the index
+lists only their publishers. A name that is not a package of this repository stops the build before anything is
+signed or written.
+
+`--expires-at <time>` sets when the targets, snapshot and timestamp metadata expire, as an RFC 3339
+time. `--expires-in-days <n>` sets a count of days instead, 30 when neither is given; the two cannot
+be given together. A time in the past is refused, here and in `root` and `rotate-root`.
+
+`--intended-root <file>` names a copy of the root the build is meant to be signed under. The build
+signs only when the signing directory's own root has that root's version and its key identifiers, in
+the key list and in each role. Otherwise nothing is signed.
+
 Before signing, every staged byte is hashed again and compared with what validation saw. Staging
 reopens the package files, and a file edited in between would otherwise be signed without ever
 having been checked.
@@ -281,8 +297,8 @@ owner adopts it out of band. If it is leaked, its holder can sign a successor ro
 at their next sync, so the owner rotates at once and a host that may have followed another root
 re-anchors out of band; the procedure is written at the key ceremony.
 
-Keys never live in this repository. Before each `build` (development or not), each `root` and each
-`rotate-root` without `--development`, the pipeline walks the working tree and refuses to run if it
+Keys never live in this repository. Before each `build` (development or not), each `root`, each
+`key-identifiers --signing-dir` and each `rotate-root` without `--development`, the pipeline walks the working tree and refuses to run if it
 finds a private key inside it; `development-root` and `rotate-root --development` sign with
 development keys that anybody can derive, and do not scan. Inside a checkout, which it recognises by finding a `.git` at
 the tree or above it, it asks Git which files could reach a commit, which is every tracked file
@@ -315,12 +331,86 @@ export KALAREACH_SIGNING_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kalareach-plu
 cargo run -p kalareach-catalogue -- root --signing-dir "$KALAREACH_SIGNING_DIR"
 ```
 
+The root is valid for 3650 days unless `--expires-in-days <n>` or `--expires-at <time>` says
+otherwise. The two cannot be given together, and a time in the past is refused.
+
 Production keys are generated in the signing environment, on the machine that will hold them, and
 never leave it. The pipeline reads each key from a file in its signing directory; the source abstraction it reads
 through is where a key store that is not a file would plug in, and none is implemented. A build reads
 all four keys from one signing directory and refuses a directory with a key file missing, the root key's
 included, so the root key is on the machine that builds a generation. Separating the roles limits what the
 leak of one key file does; it does not protect against a compromised build machine.
+
+## The tester root
+
+A tester build of KalaReach trusts one signing root, and that root signs the Codex and Claude Code
+packages and no others. The limit stops a mistake at the signing step. A host applies its own rules
+against a stolen key.
+
+The pipeline learns that a signing directory holds a tester root from the root's key identifiers
+alone, and no option says so. `tester-roots.txt` at the repository root lists the identifiers, one
+on each line as 64 lowercase hexadecimal digits; `#` starts a comment. The file holds public
+identifiers and never a key. A root whose keys all stand in the file is a tester root. A root with
+none of its keys there is not. A root with some of its keys there is refused by `root`, `build` and
+`key-identifiers`, since it is neither. A file with no identifier makes no root a tester root, and a
+repository without the file refuses those commands, because it could not tell.
+
+Under a tester root:
+
+- `build` signs a selection of packages, and each one is `kalareach/codex` or
+  `kalareach/claude-code`. Any other package, or no selection, is refused before anything is signed
+  or written, in words that name the package and the rule. The two names are one constant,
+  `TESTER_PACKAGES` in `pipeline/src/tester.rs`.
+- `root` and `build` need `--expires-at`, since a tester root has no default length, and each
+  prints the date it wrote. A generation's date has to be the root's own date, so the root and the
+  targets, snapshot and timestamp roles expire together.
+- `build` needs `--intended-root`. The first generation has no earlier generation that could show
+  its root is the right one, so the caller names the root it means to sign under.
+
+A generation of the same two packages under a root that is not a tester root is built like any
+other. The limit never widens what another root may sign, and a selection never makes a root a
+tester root.
+
+`key-identifiers --signing-dir <dir>` prints the public key identifier of each role and whether
+`tester-roots.txt` lists it, the version and expiry date of the directory's `root.json` where it
+has one, and whether the root is a tester root. `key-identifiers --root <file>` prints the same for
+a root file. It writes no file and prints nothing of a private key.
+
+### The tester root's signing
+
+The steps run in this order, on one machine. `<keys>` is the signing folder, and `<date>` is twelve
+months after the day of the first signing, as an RFC 3339 time such as `2027-12-08T00:00:00Z`.
+
+1. Make the four keys in one new folder outside every working tree: `scripts/generate-development-keys.sh <keys>`.
+   Four files in one folder on one machine are one custody, not four. The owner of the project
+   makes the only backup, one encrypted copy of the folder, and keeps it in a password manager.
+2. Read the identifiers: `cargo run -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`.
+   It prints four identifiers, each marked `not listed`, and `not a tester root`.
+3. Add the four identifiers to `tester-roots.txt`, one on each line, and commit the file. Run the
+   command of step 2 again: each identifier is `listed`, and the root is `a tester root`.
+4. Write the root with its date: `cargo run -p kalareach-catalogue -- root --signing-dir <keys> --expires-at <date>`.
+   It prints the date and `a tester root`. Copy `<keys>/root.json` to a folder outside the signing
+   folder and outside every tree. That copy is the intended root. Check it with
+   `key-identifiers --root <copy>`: version 1, the date, and `a tester root`.
+5. Sign the first generation, held to the intended root and with the same date:
+   `cargo run -p kalareach-catalogue -- build --signing-dir <keys> --intended-root <copy> --expires-at <date> --package kalareach/codex --package kalareach/claude-code --out <generation> --generation 1`.
+   Then run `verify <generation>`.
+6. Commit the generation's public files under `snapshots/tester/`, and copy them into the core
+   repository with that repository's own script for bundled plugins. Copy no key. The signing
+   folder stays where it is, and the pipeline refuses to run if a private key is inside this
+   repository.
+
+The date is the one expiry of the root and of the targets, snapshot and timestamp roles. A host
+reads the bundled generation with its expiry waived and syncs nothing under a tester root, so a date
+that has passed strands no installed tester.
+
+A renewal is a new signing at a later cut with a later date. Run steps 4 and 5 again with the new
+date and the next generation number, then step 6. The keys stay as they are.
+
+After a loss or a copy of any key file, the root is replaced, never repaired. Make new keys in a new
+folder (step 1), add their identifiers to `tester-roots.txt` and commit it (step 3), and sign a new
+cut (steps 4 to 6). The old identifiers stay in the file, so a signing under the old keys still
+meets the limit. The hosts' own rule then disables what the old root enrolled.
 
 ## Building against a local core checkout
 
@@ -462,6 +552,12 @@ Each property of a signed catalogue has a check that fails when the property is 
 | A qualification record has only the top-level members its form names, so a `capabilities` or `grant` member added at the top level is refused; what an index carries for a build is what the SDK's types allow, which core's index parse holds | `kr_req_11_18_a_record_with_an_added_capabilities_or_grant_member_is_refused` |
 | Every connector package has a qualification record for the build its table is pinned to, in good form and matching its package | `every_connector_package_has_a_qualification_record_for_its_pinned_build`, which this repository's continuous integration runs with the rest of the tests |
 | An entry carries one qualification result for each declared capability of each build it names, with the digest of the record's bytes and a statement of what the record shows, and no result without a build, nor a build without results, nor a result in a candidate generation; `build` and `verify` refuse the rest | `an_entry_carries_one_result_for_each_declared_capability_of_a_build_it_names`, `the_statement_names_the_gateway_parts_that_did_not_run_and_no_others`, `results_with_no_build_are_refused`, `a_build_with_no_result_is_refused` and `a_candidate_generation_that_carries_results_is_refused` |
+| Under a tester root a generation holds `kalareach/codex` and `kalareach/claude-code` and no other package, and a refused generation leaves nothing written | `a_tester_root_signs_the_two_packages_and_refuses_every_other` |
+| A root is a tester root through its key identifiers alone; a root with some of its keys listed is refused, and the two packages under another root are built as any generation is | `a_root_is_a_tester_root_by_its_key_identifiers_alone` and `a_root_with_some_of_its_keys_listed_is_refused` |
+| A root other than the intended one signs nothing, and a tester root signs only with an intended root named | `a_root_other_than_the_intended_one_signs_nothing` |
+| One date stands in a tester root and in its targets, snapshot and timestamp roles, and a tester root has no default length | `the_one_date_stands_in_the_root_and_in_every_role` |
+| A selection holds exactly the selected packages in the index and the targets, and a package the repository does not hold is refused before anything is written | `a_selection_holds_exactly_the_selected_packages` |
+| `key-identifiers` prints no private key and writes no file | `naming_key_identifiers_prints_no_private_key_and_writes_nothing` |
 
 That check shows that each connector package has a record that reads and matches its package. It
 does not decide that a build qualifies: a record can name a part as not run, and the index names a
