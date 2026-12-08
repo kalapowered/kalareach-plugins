@@ -3,6 +3,6 @@
 #
 # One identifier on a line of its own: 64 lowercase hexadecimal digits, the identifier a root names
 # a key by, and nothing else on the line. A line that starts with # is a comment. The catalogue
-# pipeline reads this file to decide whether a signing directory holds a tester root, and it signs
-# only the Codex and Claude Code packages under one. The file holds public identifiers and never a
-# key.
+# pipeline decides whether a signing directory holds a tester root from the label of its key files
+# and from this list together, and it signs only the Codex and Claude Code packages under one. The
+# file holds public identifiers and never a key.

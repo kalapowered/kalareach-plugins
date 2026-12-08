@@ -361,9 +361,9 @@ The pipeline learns that a signing directory holds a tester root from two things
 and no option says so. The keys carry their kind in their own files: a tester key is a private key
 under a label of its own, `KALAREACH TESTER PRIVATE KEY` in place of `PRIVATE KEY`, which the key
 script writes with its `--tester` switch. The signing library reads a private key only under the
-ordinary label, so no other tool and no checkout from before this label reads a tester key file as
-a key at all. And `tester-roots.txt` at the repository root, the one list and the public record,
-names the key identifiers of the tester roots. No folder holds a copy of it.
+ordinary label, so a checkout from before this label cannot read a tester key file. And
+`tester-roots.txt` at the repository root, the one list and the public record, names the key
+identifiers of the tester roots. No folder holds a copy of it.
 
 A signing directory is of the tester form where all four key files carry the tester label, and of
 the plain form where none does; any mix, in one folder or across the two folders of a rotation, is
@@ -446,16 +446,18 @@ is written whole. `<keys>` is the signing folder, `<generation>` is a new folder
    `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It signs
    nothing and prints four lines, each with `tester form` and `not listed`, then `kind: tester keys
    that the list does not name: they sign nothing`. Where you do not see all of that, delete the
-   folder and start again from step 1.
+   folder and the backup of step 1, and start again from step 1.
 3. Add the four identifiers to `tester-roots.txt`, one on a line of its own, and commit the file.
    Record the commit's hash with `git rev-parse HEAD`: it is `<hash>`. An empty list lets no tester
    key sign, so nothing could sign before this commit. Run the command of step 2 again: each line
-   says `listed`, and the kind is `kind: a tester root`.
+   says `listed`, and the kind is `kind: a tester root`. Where a line reads otherwise, stop.
 4. Steps 4 to 6 and every renewal run in the checkout that holds the commit of step 3, and each
    command that signs carries `--require-tester-root`. Before each of these steps, `git status
    --short -- tester-roots.txt` prints nothing and `git log -1 --format=%H -- tester-roots.txt`
    prints `<hash>`. At a refusal, stop: never change a key file, the list or an argument to get a
-   signature. Write the root with its date:
+   signature. A key file without its label is a plain key: it signs as an ordinary root wherever
+   the list does not name it, and only `--require-tester-root` refuses that. So change no key file,
+   and carry the argument on every command. Write the root with its date:
    `cargo run --locked -p kalareach-catalogue -- root --signing-dir <keys> --expires-at <date> --require-tester-root`.
    It prints `kind: a tester root`, the list it read and the date. In a checkout whose list does
    not name the keys it refuses and writes nothing, and a checkout from before this part cannot
@@ -481,12 +483,16 @@ a generation in a new folder. `root` is not run again: it always writes version 
 version 1 over the same keys breaks the chain. Each root stays under its own version, so a renewal
 is the same for every n. Run these in the checkout of step 4, with `<later date>` not past 24
 months from today, and with `<n>` the version of the root you hold now (1 before the first renewal,
-2 before the second, and so on; `key-identifiers --root <keys>/root.json` prints it):
+2 before the second, and so on; `key-identifiers --root <keys>/root.json` prints it). `<new copy>`
+is a new copy of the root, kept where `<copy>` is kept and never under the name of `<copy>` or of
+an earlier copy. `<new generation>` is a new folder, `<previous generation>` is the folder of the
+generation that you signed last, and `<next number>` is that generation's number plus one:
 
 1. Keep the root you hold as its numbered file, once. Where `<keys>/<n>.root.json` is not there,
    copy `<keys>/root.json` to it. Where it is there, `cmp <keys>/root.json <keys>/<n>.root.json`
-   prints nothing. Never copy over a numbered file: after the first renewal `rotate-root` has
-   already written `<keys>/2.root.json`, and the second renewal keeps it as it is.
+   prints nothing; where `cmp` prints a difference, stop. Never copy over a numbered file: after
+   the first renewal `rotate-root` has already written `<keys>/2.root.json`, and the second
+   renewal keeps it as it is.
 2. Rotate over the same keys:
    `cargo run --locked -p kalareach-catalogue -- rotate-root --signing-dir <keys> --next-signing-dir <keys> --roots-dir <keys> --expires-at <later date> --require-tester-root`.
    It writes `<keys>/<n+1>.root.json` and `<keys>/root.json`, signed under the keys that signed

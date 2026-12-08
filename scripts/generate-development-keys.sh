@@ -10,11 +10,11 @@
 # timestamp key lets an attacker hold a client on an old generation, and nothing more.
 #
 # With --tester the keys are tester keys: each file is a private key under a label of its own,
-# which the signing library and every other tool refuse to read as a key, and which the pipeline
-# reads as a tester key. The key goes from OpenSSL to its file through a pipe that changes the
-# label on the way, so no key is ever on the disk under the ordinary label, not even for an
-# instant, and the script fails where any part of the pipe fails. The script then checks the label
-# of every file.
+# which the pipeline reads as a tester key. The signing library reads a private key only under the
+# ordinary label, so a checkout from before this label cannot read these files. The key goes from
+# OpenSSL to its file through a pipe that changes the label on the way, so no key is ever on the
+# disk under the ordinary label, not even for an instant, and the script fails where any part of
+# the pipe fails. The script then checks the label of every file.
 #
 # The keys are written outside this repository and the script refuses to write inside it. A key
 # that reaches a commit has to be rotated, so the safest place for one is somewhere a commit cannot

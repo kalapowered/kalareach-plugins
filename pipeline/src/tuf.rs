@@ -131,6 +131,9 @@ pub fn stage_targets(
 
 /// Builds and signs one generation into `out_dir`.
 ///
+/// This signs what it is given and decides nothing about the kind of the root: the decision lives in
+/// the commands, so a caller decides the kind first ([`crate::tester::TesterRoots::decide`]).
+///
 /// # Errors
 ///
 /// Returns an error when an entry names builds an index may not carry, an entry's qualification

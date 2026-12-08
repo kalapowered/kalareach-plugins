@@ -40,8 +40,8 @@ pub const ROOT_FILE: &str = "root.json";
 /// a key to the scan.
 const PLAIN_LABEL: &str = concat!("PRIVATE", " KEY");
 
-/// The label of a tester private key. The signing library reads a key only under its own label,
-/// so no other tool and no checkout from before this label reads a file under it as a key.
+/// The label of a tester private key. The signing library reads a private key only under the
+/// ordinary label, so a checkout from before this label cannot read a file under this one.
 pub const TESTER_LABEL: &str = concat!("KALAREACH TESTER PRIVATE", " KEY");
 
 /// The form of a key file: the label it carries.
@@ -650,6 +650,9 @@ impl SigningDirectory {
 /// Each role gets its own key and a threshold of one. A production root raises the root threshold
 /// and holds its keys offline; this builds the object either way, and the caller supplies the keys.
 ///
+/// This signs what it is given and decides nothing about the kind of the root: the decision lives in
+/// the commands, so a caller decides the kind first ([`crate::tester::TesterRoots::decide`]).
+///
 /// # Errors
 ///
 /// Returns an error when a key cannot be read or the root cannot be signed.
@@ -861,6 +864,9 @@ pub fn check_role_keys(root: &Root) -> Result<()> {
 /// A host that trusts `previous` follows the chain only when the new root carries a threshold of
 /// `previous`'s own root keys, and the new root carries a threshold of its own, so the signatures
 /// of both are in the file. They are written in key identifier order.
+///
+/// This signs what it is given and decides nothing about the kind of the root: the decision lives in
+/// the commands, so a caller decides the kind first ([`crate::tester::TesterRoots::decide`]).
 ///
 /// # Errors
 ///
