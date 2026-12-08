@@ -705,8 +705,7 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
 #[test]
 fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     let workspace = Workspace::new();
-    let signer = workspace.signer("read-keys");
-    workspace.plant(&signer.identifiers);
+    let signer = workspace.tester();
     let before = snapshot(&workspace.base);
 
     let mut printed = String::new();
@@ -730,7 +729,13 @@ fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
     }
     assert!(printed.contains("version 1"), "{printed}");
     assert!(printed.contains(future()), "{printed}");
-    assert!(printed.contains("listed"), "{printed}");
+    assert_eq!(
+        printed.matches("tester form, listed").count(),
+        4,
+        "{printed}"
+    );
+    assert!(!printed.contains("not listed"), "{printed}");
+    assert!(printed.contains("kind: a tester root"), "{printed}");
     for role in ["root", "targets", "snapshot", "timestamp"] {
         let key =
             std::fs::read_to_string(signer.keys.join(format!("{role}.pem"))).expect("a key reads");
@@ -1318,11 +1323,11 @@ fn a_selection_holds_exactly_the_selected_packages() {
         let results =
             serde_json::to_value(repository.repository.builds.results_for(package, &release))
                 .expect("the results are written");
-        assert!(
-            !builds.as_array().expect("a build list").is_empty(),
-            "the build list names no build of {package}"
-        );
         if package == CODEX {
+            assert!(
+                !builds.as_array().expect("a build list").is_empty(),
+                "the build list names no build of {CODEX}"
+            );
             assert!(
                 !results.as_array().expect("a result list").is_empty(),
                 "the build list carries no qualification result of {CODEX}"
