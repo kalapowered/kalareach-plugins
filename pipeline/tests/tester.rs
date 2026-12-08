@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use kalareach_catalogue::keys::TESTER_LABEL;
@@ -23,6 +24,58 @@ const THIRD: &str = "kalareach/gemini-cli";
 
 /// The label of an ordinary private key, joined here so that this file holds no key header.
 const PLAIN_LABEL: &str = concat!("PRIVATE", " KEY");
+
+/// How long a child process of a case may run. The pipeline answers in a second or two and the
+/// key script in about a second a key; a child that runs this long is hung, and the case ends it.
+const CHILD_LIMIT: Duration = Duration::from_secs(300);
+
+/// Runs `command` to its end and returns what it printed, or ends the child itself and fails the
+/// case where it runs longer than [`CHILD_LIMIT`]. Only the child that this call started is ended.
+fn bounded(command: &mut Command) -> Output {
+    use std::io::Read as _;
+    use std::process::Stdio;
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the child starts");
+    let mut readers = Vec::new();
+    let out = child.stdout.take().expect("the child's output is piped");
+    let err = child.stderr.take().expect("the child's errors are piped");
+    for mut pipe in [
+        Box::new(out) as Box<dyn std::io::Read + Send>,
+        Box::new(err),
+    ] {
+        readers.push(std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes)
+                .expect("the child's pipe reads");
+            bytes
+        }));
+    }
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child is waited for") {
+            break status;
+        }
+        if started.elapsed() > CHILD_LIMIT {
+            child.kill().expect("the hung child ends");
+            child.wait().expect("the hung child is waited for");
+            panic!("a child process ran longer than {CHILD_LIMIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut bytes = readers
+        .into_iter()
+        .map(|reader| reader.join().expect("the pipe's reader ends"));
+    Output {
+        status,
+        stdout: bytes.next().expect("the child's output"),
+        stderr: bytes.next().expect("the child's errors"),
+    }
+}
 
 /// Changes the label of the one key block in `path` from `from` to `to`.
 fn relabel(path: &Path, from: &str, to: &str) {
@@ -259,19 +312,19 @@ impl Workspace {
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_kalareach-catalogue"))
-            .env_remove("KALAREACH_SIGNING_DIR")
-            .env_remove("GITHUB_ACTIONS")
-            .env_remove("CI")
-            .env("TMPDIR", &self.scratch)
-            .env("TMP", &self.scratch)
-            .env("TEMP", &self.scratch)
-            .current_dir(&self.scratch)
-            .arg("--repository")
-            .arg(&self.repository)
-            .args(arguments)
-            .output()
-            .expect("the pipeline runs")
+        bounded(
+            Command::new(env!("CARGO_BIN_EXE_kalareach-catalogue"))
+                .env_remove("KALAREACH_SIGNING_DIR")
+                .env_remove("GITHUB_ACTIONS")
+                .env_remove("CI")
+                .env("TMPDIR", &self.scratch)
+                .env("TMP", &self.scratch)
+                .env("TEMP", &self.scratch)
+                .current_dir(&self.scratch)
+                .arg("--repository")
+                .arg(&self.repository)
+                .args(arguments),
+        )
     }
 
     /// Makes four throwaway keys with the repository's key script.
@@ -297,16 +350,16 @@ impl Workspace {
 
     fn make_keys(&self, name: &str, switch: &[&str]) -> PathBuf {
         let directory = self.base.join(name);
-        let output = Command::new("bash")
-            .arg(real_root().join("scripts/generate-development-keys.sh"))
-            .args(switch)
-            .arg(&directory)
-            .env("TMPDIR", &self.scratch)
-            .env("TMP", &self.scratch)
-            .env("TEMP", &self.scratch)
-            .current_dir(&self.scratch)
-            .output()
-            .expect("the key script runs");
+        let output = bounded(
+            Command::new("bash")
+                .arg(real_root().join("scripts/generate-development-keys.sh"))
+                .args(switch)
+                .arg(&directory)
+                .env("TMPDIR", &self.scratch)
+                .env("TMP", &self.scratch)
+                .env("TEMP", &self.scratch)
+                .current_dir(&self.scratch),
+        );
         assert!(
             output.status.success(),
             "the key script: {}",
@@ -1290,6 +1343,7 @@ fn a_selection_holds_exactly_the_selected_packages() {
 fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
     let workspace = Workspace::new();
     let signer = workspace.tester();
+    let keys_before = snapshot(&signer.keys);
     let good = signer.identifiers[0].clone();
     let short = "a".repeat(63);
     let long = "a".repeat(65);
@@ -1368,6 +1422,16 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
         assert!(
             !output.status.success(),
             "a root was written under a list with {form}"
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains("tester-roots.txt line") && message.contains(words),
+            "{form}: {message}"
+        );
+        assert_eq!(
+            keys_before,
+            snapshot(&signer.keys),
+            "{form}: a refused root wrote into the signing folder"
         );
     }
 
@@ -1639,8 +1703,8 @@ fn the_argument_that_requires_a_tester_root_refuses_ordinary_keys() {
     );
 }
 
-/// A list is read only from a regular file: a link at the repository's path refuses every command
-/// that reads it, and nothing is written.
+/// A list is read only from a regular file: a link, a folder or a named pipe at the repository's
+/// path refuses every command that reads it, and nothing is written.
 #[cfg(unix)]
 #[test]
 fn a_list_at_a_link_is_refused() {
@@ -1658,35 +1722,51 @@ fn a_list_at_a_link_is_refused() {
     std::fs::remove_file(&list).expect("the list goes");
     std::os::unix::fs::symlink(&outside, &list).expect("the link is made");
     let before = snapshot(&signer.keys);
-    for arguments in [
-        vec!["key-identifiers", "--root", text(&signer.intended)],
-        vec!["key-identifiers", "--signing-dir", text(&signer.keys)],
-        vec![
-            "root",
-            "--signing-dir",
-            text(&signer.keys),
-            "--expires-at",
-            future(),
-        ],
-    ] {
-        let output = workspace.run(&arguments);
-        assert!(
-            !output.status.success(),
-            "{arguments:?} read a list through a link"
+    // Every command that reads the list refuses what stands at its path, in these words.
+    let refuses = |what: &str, words: &str| {
+        for arguments in [
+            vec!["key-identifiers", "--root", text(&signer.intended)],
+            vec!["key-identifiers", "--signing-dir", text(&signer.keys)],
+            vec![
+                "root",
+                "--signing-dir",
+                text(&signer.keys),
+                "--expires-at",
+                future(),
+            ],
+        ] {
+            let output = workspace.run(&arguments);
+            assert!(
+                !output.status.success(),
+                "{arguments:?} read a list through {what}"
+            );
+            assert!(
+                stderr(&output).contains(words),
+                "{what}, {arguments:?}: {}",
+                stderr(&output)
+            );
+        }
+        assert_eq!(
+            before,
+            snapshot(&signer.keys),
+            "a refused command wrote into the signing folder"
         );
-        assert!(
-            stderr(&output).contains(
-                "is a link: a list of tester key identifiers is read only from a regular file"
-            ),
-            "{arguments:?}: {}",
-            stderr(&output)
-        );
-    }
-    assert_eq!(
-        before,
-        snapshot(&signer.keys),
-        "a refused command wrote into the signing folder"
+    };
+    refuses(
+        "a link",
+        "is a link: a list of tester key identifiers is read only from a regular file",
     );
+
+    // A folder and a named pipe at the list's path are no regular file, and neither is opened.
+    let words = "is not a regular file: a list of tester key identifiers is read only from a \
+                 regular file";
+    std::fs::remove_file(&list).expect("the link goes");
+    std::fs::create_dir(&list).expect("a folder is made at the list's path");
+    refuses("a folder", words);
+    std::fs::remove_dir(&list).expect("the folder goes");
+    let made = bounded(Command::new("mkfifo").arg(&list));
+    assert!(made.status.success(), "{}", stderr(&made));
+    refuses("a named pipe", words);
 }
 
 /// A rotation is classified as a build is: by the keys, the next keys, every root of its folders
