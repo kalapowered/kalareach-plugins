@@ -5,16 +5,18 @@
 //! This limit stops a mistake at the signing step; a host's own rules against a stolen key are the
 //! design's too.
 //!
-//! The pipeline knows a tester root by the root's own key identifiers, as a host does, and by
-//! nothing a caller says. The repository commits those identifiers in one file, [`TESTER_ROOTS_FILE`].
-//! A signing directory whose root names only identifiers that stand there holds a tester root; one
-//! that names none of them does not; one that names some of them is refused, since a root that is
-//! half a tester root is neither. The file holds public identifiers alone.
+//! The pipeline knows a tester root by two things that must agree, and by nothing a caller says.
+//! The keys carry their kind in their own files: a tester key is a private key under a label of
+//! its own ([`crate::keys::TESTER_LABEL`]), which the signing library does not read, so no other
+//! tool and no checkout from before that label reads such a file as a key. The repository commits
+//! the key identifiers of its tester roots in one file, [`TESTER_ROOTS_FILE`], which holds public
+//! identifiers alone and is the one list and the public record.
 //!
-//! The list is not read from the repository alone. `root` writes a public copy of the identifiers
-//! into the signing directory of a tester root, and every command that decides what a root is joins
-//! that copy with the repository's list. A checkout can add to the limit and never remove it, so a
-//! checkout from before the identifiers were listed cannot turn a tester root into an ordinary one.
+//! [`TesterRoots::decide`] is the one decision. Keys of the tester form sign as a tester root only
+//! where the list names every one of their key identifiers; keys of the plain form sign as an
+//! ordinary root only where the list names none; every other state is refused. So tester keys never
+//! read as ordinary in a checkout that has this code, and the list alone never makes a plain key a
+//! tester key.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,7 +26,7 @@ use tough::schema::key::Key;
 use tough::schema::{Root, Signed};
 
 use crate::development;
-use crate::keys::{SigningDirectory, SigningMaterial};
+use crate::keys::{KeyForm, SigningDirectory, SigningMaterial};
 use crate::{Error, Result, read};
 
 /// How many epochs of the development keys a list is checked against. Anybody can derive those
@@ -42,12 +44,12 @@ pub const TESTER_ROOTS_FILE: &str = "tester-roots.txt";
 /// owner's word for the tester builds, and no other package is signed under a tester root.
 pub const TESTER_PACKAGES: [&str; 2] = ["kalareach/codex", "kalareach/claude-code"];
 
-/// Whether a root is a tester root.
+/// Whether keys make a tester root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootKind {
-    /// Every key identifier of the root stands in the lists.
+    /// The keys are of the tester form and the list names every one of their key identifiers.
     Tester,
-    /// None does.
+    /// The keys are of the plain form and the list names none of them.
     Other,
 }
 
@@ -62,26 +64,24 @@ impl RootKind {
     }
 }
 
-/// The key identifiers the lists name, and where each list was read.
+/// The key identifiers the repository's list names, and where it was read.
 #[derive(Clone, Debug, Default)]
 pub struct TesterRoots {
     listed: BTreeSet<String>,
-    read: Vec<PathBuf>,
+    path: PathBuf,
 }
 
 impl TesterRoots {
-    /// Reads the repository's list and joins it with the copy that each of `folders` holds, where
-    /// it holds one.
+    /// Reads the repository's list.
     ///
-    /// A list is read only from a regular file whose real path lies inside the folder it belongs
-    /// to; a link at its path refuses. A list that names an identifier of the development keys
-    /// refuses, since those keys must never read as a tester root.
+    /// The list is read only from a regular file whose real path lies inside the repository; a link
+    /// at its path refuses. A list that names an identifier of the development keys refuses, since
+    /// those keys must never read as a tester root.
     ///
     /// # Errors
     ///
-    /// Returns an error when the repository's list is missing, when a list is not read whole, or
-    /// when a list names a development key.
-    pub async fn open(repository_root: &Path, folders: &[&Path]) -> Result<Self> {
+    /// Returns an error when the list is missing, is not read whole, or names a development key.
+    pub async fn open(repository_root: &Path) -> Result<Self> {
         let development = development_identifiers().await?;
         let path = repository_root.join(TESTER_ROOTS_FILE);
         let Some((real, bytes)) = read_regular(&path, repository_root)? else {
@@ -93,18 +93,7 @@ impl TesterRoots {
                 ),
             });
         };
-        let mut lists = Self::default();
-        lists.join(&real, &bytes, &development)?;
-        for folder in folders {
-            if let Some((real, bytes)) = read_regular(&folder.join(TESTER_ROOTS_FILE), folder)? {
-                lists.join(&real, &bytes, &development)?;
-            }
-        }
-        Ok(lists)
-    }
-
-    fn join(&mut self, real: &Path, bytes: &[u8], development: &BTreeSet<String>) -> Result<()> {
-        let list = Self::parse(bytes, &real.display().to_string())?;
+        let mut list = Self::parse(&bytes, &real.display().to_string())?;
         if list
             .listed
             .iter()
@@ -118,41 +107,14 @@ impl TesterRoots {
                 ),
             });
         }
-        self.listed.extend(list.listed);
-        self.read.push(real.to_path_buf());
-        Ok(())
+        list.path = real;
+        Ok(list)
     }
 
-    /// The absolute path of each list that was read, the repository's first.
+    /// The absolute path of the list that was read.
     #[must_use]
-    pub fn paths_read(&self) -> &[PathBuf] {
-        &self.read
-    }
-
-    /// Writes into `folder` a public copy of `identifiers`, joined with the identifiers that its
-    /// copy already holds. The copy is a list of the same form, read by the same reader.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the copy that is there is not read whole, or is a link, or cannot be
-    /// written.
-    pub fn write_copy(folder: &Path, identifiers: &BTreeSet<String>) -> Result<()> {
-        let path = folder.join(TESTER_ROOTS_FILE);
-        let mut all = match read_regular(&path, folder)? {
-            Some((real, bytes)) => Self::parse(&bytes, &real.display().to_string())?.listed,
-            None => BTreeSet::new(),
-        };
-        all.extend(identifiers.iter().cloned());
-        let mut text = String::from(
-            "# A copy of the tester key identifiers of this signing folder: public identifiers,\n\
-             # never a key. Every command that decides what a root is joins it with the\n\
-             # repository's own list.\n",
-        );
-        for identifier in &all {
-            text.push_str(identifier);
-            text.push('\n');
-        }
-        crate::write(&path, text.as_bytes())
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Reads the identifiers from the bytes of the file `name`.
@@ -225,7 +187,7 @@ impl TesterRoots {
         }
         Ok(Self {
             listed,
-            read: Vec::new(),
+            path: PathBuf::new(),
         })
     }
 
@@ -235,32 +197,41 @@ impl TesterRoots {
         self.listed.contains(identifier)
     }
 
-    /// Decides what a root with the key identifiers `identifiers` is.
+    /// Decides what keys of `form`, whose root key identifiers are `identifiers`, make. Every
+    /// command that signs asks this one question.
+    ///
+    /// Keys of the tester form make a tester root where the list names every identifier. Keys of
+    /// the plain form make an ordinary root where the list names none. Every other state is
+    /// refused, with words that say which of the keys and the list disagrees.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Signing`] when some of the identifiers are listed and some are not.
-    pub fn kind_of(&self, identifiers: &BTreeSet<String>) -> Result<RootKind> {
-        let unlisted: Vec<&String> = identifiers
+    /// Returns [`Error::Signing`] for tester keys that the list does not name in full, and for
+    /// plain keys that the list names in part or in full.
+    pub fn decide(&self, form: KeyForm, identifiers: &BTreeSet<String>) -> Result<RootKind> {
+        let listed = identifiers
             .iter()
-            .filter(|identifier| !self.listed.contains(*identifier))
-            .collect();
-        if unlisted.len() == identifiers.len() {
-            return Ok(RootKind::Other);
+            .filter(|identifier| self.listed.contains(*identifier))
+            .count();
+        let total = identifiers.len();
+        let state = format!("the list names {listed} of the {total} key identifiers of these keys");
+        match form {
+            KeyForm::Tester if listed == total => Ok(RootKind::Tester),
+            KeyForm::Tester => Err(Error::Signing {
+                detail: format!(
+                    "these keys are of the tester form, and {state}: tester keys sign only where \
+                     this checkout's list names all of their key identifiers, and never as an \
+                     ordinary root, so nothing is signed or written"
+                ),
+            }),
+            KeyForm::Plain if listed == 0 => Ok(RootKind::Other),
+            KeyForm::Plain => Err(Error::Signing {
+                detail: format!(
+                    "these keys are of the plain form, and {state}: a key that the list names is a \
+                     tester key and carries the tester label, so nothing is signed or written"
+                ),
+            }),
         }
-        if unlisted.is_empty() {
-            return Ok(RootKind::Tester);
-        }
-        Err(Error::Signing {
-            detail: format!(
-                "{} of the {} key identifiers of this root stand in the lists of tester key \
-                 identifiers and {} do not; a root is a tester root through all its keys or \
-                 through none, so nothing is signed",
-                identifiers.len() - unlisted.len(),
-                identifiers.len(),
-                unlisted.len()
-            ),
-        })
     }
 }
 

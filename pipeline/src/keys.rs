@@ -14,10 +14,12 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use aws_lc_rs::rand::SystemRandom;
+use tough::async_trait;
 use tough::editor::signed::SignedRole;
-use tough::key_source::{KeySource, LocalKeySource};
+use tough::key_source::KeySource;
 use tough::schema::key::Key;
 use tough::schema::{KeyHolder, RoleKeys, RoleType, Root};
+use tough::sign::{Sign, parse_keypair};
 
 use crate::{Error, Result};
 
@@ -31,6 +33,109 @@ pub const ROLE_KEY_FILES: &[(RoleType, &str)] = &[
 
 /// The file name of the trust root inside the signing directory.
 pub const ROOT_FILE: &str = "root.json";
+
+/// The label of an ordinary private key, the one label the signing library reads.
+///
+/// The labels are joined at compile time, as the scan's header is, so this file does not look like
+/// a key to the scan.
+const PLAIN_LABEL: &str = concat!("PRIVATE", " KEY");
+
+/// The label of a tester private key. The signing library reads a key only under its own label,
+/// so no other tool and no checkout from before this label reads a file under it as a key.
+pub const TESTER_LABEL: &str = concat!("KALAREACH TESTER PRIVATE", " KEY");
+
+/// The form of a key file: the label it carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyForm {
+    /// An ordinary private key.
+    Plain,
+    /// A key under [`TESTER_LABEL`].
+    Tester,
+}
+
+impl KeyForm {
+    /// What the form is called in what the commands print.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Plain => "plain form",
+            Self::Tester => "tester form",
+        }
+    }
+
+    /// The form of the bytes of a key file. A file that holds the tester label anywhere is of the
+    /// tester form, so a key under that label is never read as a plain one.
+    #[must_use]
+    pub fn of_bytes(bytes: &[u8]) -> Self {
+        if contains(bytes, TESTER_LABEL.as_bytes()) {
+            Self::Tester
+        } else {
+            Self::Plain
+        }
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// The bytes of a key under the tester label as the signing library reads them, under its own
+/// label, or nothing where the file is not exactly one block under the tester label.
+fn plain_from_tester(bytes: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let opening = format!("-----BEGIN {TESTER_LABEL}-----\n");
+    let closing = format!("-----END {TESTER_LABEL}-----");
+    let rest = text.strip_prefix(&opening)?;
+    let body = rest
+        .strip_suffix('\n')
+        .unwrap_or(rest)
+        .strip_suffix(&closing)?;
+    if body.contains("-----") {
+        return None;
+    }
+    Some(format!("-----BEGIN {PLAIN_LABEL}-----\n{body}-----END {PLAIN_LABEL}-----\n").into_bytes())
+}
+
+/// A key file as the pipeline reads it: a plain key as the signing library reads it, and a key
+/// under the tester label as the library reads the same key under its own label. The label is
+/// swapped in memory; no file is written.
+#[derive(Debug)]
+pub struct PemKeySource {
+    /// The key file.
+    pub path: PathBuf,
+}
+
+#[async_trait]
+impl KeySource for PemKeySource {
+    async fn as_sign(
+        &self,
+    ) -> std::result::Result<Box<dyn Sign>, Box<dyn std::error::Error + Send + Sync + 'static>>
+    {
+        let data = std::fs::read(&self.path)?;
+        let readable = match KeyForm::of_bytes(&data) {
+            KeyForm::Plain => data,
+            KeyForm::Tester => plain_from_tester(&data).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "a file under the tester label is not exactly one block under it",
+                )
+            })?,
+        };
+        Ok(Box::new(parse_keypair(&readable)?))
+    }
+
+    async fn write(
+        &self,
+        _value: &str,
+        _key_id_hex: &str,
+    ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+        Err(Box::new(std::io::Error::other(
+            "the pipeline never writes a key",
+        )))
+    }
+}
 
 /// Directories the fallback walk does not descend into.
 ///
@@ -345,9 +450,79 @@ impl SigningDirectory {
                     detail: format!("{} is missing", path.display()),
                 });
             }
-            sources.push(Box::new(LocalKeySource { path }));
+            sources.push(Box::new(PemKeySource { path }));
         }
         Ok(sources)
+    }
+
+    /// The form of each key file, with its role and its place, in the order the roles are listed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the first key that is missing or cannot be read.
+    pub fn forms(&self) -> Result<Vec<(RoleType, PathBuf, KeyForm)>> {
+        let mut forms = Vec::new();
+        for (role, _) in ROLE_KEY_FILES {
+            let path = self.key_path(*role);
+            if !path.is_file() {
+                return Err(Error::Signing {
+                    detail: format!("{} is missing", path.display()),
+                });
+            }
+            let bytes = crate::read(&path)?;
+            forms.push((*role, path, KeyForm::of_bytes(&bytes)));
+        }
+        Ok(forms)
+    }
+
+    /// The form of the folder: the tester form where every key file carries the tester label, the
+    /// plain form where none does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Signing`] naming the files of each form where the folder holds both, and
+    /// the first key that is missing or cannot be read.
+    pub fn form(&self) -> Result<KeyForm> {
+        common_form(
+            self.forms()?
+                .into_iter()
+                .map(|(_, path, form)| (path, form)),
+            "this signing folder",
+        )
+    }
+}
+
+/// The form that every one of `files` is in, or a refusal that names the files of each form where
+/// they differ. `whole` says what the files make, for the words of the refusal.
+///
+/// # Errors
+///
+/// Returns [`Error::Signing`] when the files are not all of one form.
+pub fn common_form(
+    files: impl IntoIterator<Item = (PathBuf, KeyForm)>,
+    whole: &str,
+) -> Result<KeyForm> {
+    let (tester, plain): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|(_, form)| *form == KeyForm::Tester);
+    let names = |files: &[(PathBuf, KeyForm)]| {
+        files
+            .iter()
+            .map(|(path, _)| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match (tester.is_empty(), plain.is_empty()) {
+        (false, true) => Ok(KeyForm::Tester),
+        (true, _) => Ok(KeyForm::Plain),
+        (false, false) => Err(Error::Signing {
+            detail: format!(
+                "the key files of {whole} are not of one form, so nothing is signed; under the \
+                 tester label: {}; not under it: {}",
+                names(&tester),
+                names(&plain)
+            ),
+        }),
     }
 }
 
@@ -374,6 +549,14 @@ pub trait SigningMaterial {
     /// a key that cannot be read is named without a word of what the file held.
     fn key_places(&self) -> Vec<String>;
 
+    /// The form of the key files: the tester form where every one carries the tester label, the
+    /// plain form where none does. Derived keys are of the plain form.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error where the files are not all of one form or a key cannot be read.
+    fn key_form(&self) -> Result<KeyForm>;
+
     /// Returns every root a generation ships, as the files they are written as, from version 1 to
     /// the highest. The last is the root the generation is signed under.
     ///
@@ -393,6 +576,10 @@ impl SigningMaterial for SigningDirectory {
             .iter()
             .map(|(role, _)| self.key_path(*role).display().to_string())
             .collect()
+    }
+
+    fn key_form(&self) -> Result<KeyForm> {
+        self.form()
     }
 
     /// The roots in the directory: `1.root.json` to the highest where the directory holds them,
@@ -448,7 +635,7 @@ impl SigningDirectory {
             .map(|(role, _)| {
                 (
                     *role,
-                    Box::new(LocalKeySource {
+                    Box::new(PemKeySource {
                         path: self.key_path(*role),
                     }) as Box<dyn KeySource>,
                 )

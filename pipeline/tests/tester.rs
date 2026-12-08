@@ -12,12 +12,32 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use jiff::Timestamp;
+use kalareach_catalogue::keys::TESTER_LABEL;
 use kalareach_catalogue::{packages, repository_root};
 
 const PAST: &str = "2020-01-01T00:00:00Z";
 const CODEX: &str = "kalareach/codex";
 const CLAUDE_CODE: &str = "kalareach/claude-code";
 const THIRD: &str = "kalareach/gemini-cli";
+
+/// The label of an ordinary private key, joined here so that this file holds no key header.
+const PLAIN_LABEL: &str = concat!("PRIVATE", " KEY");
+
+/// Changes the label of the one key block in `path` from `from` to `to`.
+fn relabel(path: &Path, from: &str, to: &str) {
+    let key = std::fs::read_to_string(path).expect("the key reads");
+    let swapped = key
+        .replace(
+            &format!("-----BEGIN {from}-----"),
+            &format!("-----BEGIN {to}-----"),
+        )
+        .replace(
+            &format!("-----END {from}-----"),
+            &format!("-----END {to}-----"),
+        );
+    assert_ne!(key, swapped, "the label was not there");
+    std::fs::write(path, swapped).expect("the key writes");
+}
 
 /// The start of the day `months` months from now, as an RFC 3339 time.
 fn months_ahead(months: i64) -> String {
@@ -265,9 +285,30 @@ impl Workspace {
 
     /// Makes four throwaway keys with the repository's key script.
     fn keys(&self, name: &str) -> PathBuf {
+        self.make_keys(name, &[])
+    }
+
+    /// Makes four throwaway tester keys with the key script's tester switch, and reads their
+    /// identifiers with `key-identifiers`. Nothing lists or signs them yet.
+    fn tester_keys(&self, name: &str) -> (PathBuf, Vec<String>) {
+        let directory = self.make_keys(name, &["--tester"]);
+        let output = self.run(&["key-identifiers", "--signing-dir", text(&directory)]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let identifiers: Vec<String> = stdout(&output)
+            .lines()
+            .filter_map(|line| line.split(' ').nth(1))
+            .filter(|word| word.len() == 64)
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(identifiers.len(), 4, "{}", stdout(&output));
+        (directory, identifiers)
+    }
+
+    fn make_keys(&self, name: &str, switch: &[&str]) -> PathBuf {
         let directory = self.base.join(name);
         let output = Command::new("bash")
             .arg(real_root().join("scripts/generate-development-keys.sh"))
+            .args(switch)
             .arg(&directory)
             .env("TMPDIR", &self.scratch)
             .env("TMP", &self.scratch)
@@ -315,12 +356,17 @@ impl Workspace {
         self.run(&[&["root", "--signing-dir", text(keys)][..], extra].concat())
     }
 
-    /// Throwaway keys and a root over them with the date `future()`. The list of tester key
-    /// identifiers does not name them, so the root is another root until a case plants them.
+    /// Throwaway plain keys and an ordinary root over them with the date `future()`. The list of
+    /// tester key identifiers names none of them.
     fn signer(&self, name: &str) -> Signer {
         let keys = self.keys(name);
         let output = self.write_root(&keys, &["--expires-at", future()]);
         assert!(output.status.success(), "the root: {}", stderr(&output));
+        self.copy_intended(keys, name)
+    }
+
+    /// A copy of the root in `keys` that names the root a build is meant to sign under.
+    fn copy_intended(&self, keys: PathBuf, name: &str) -> Signer {
         let intended = self.base.join(format!("{name}-intended-root.json"));
         std::fs::copy(keys.join("root.json"), &intended).expect("the root copies");
         let identifiers = identifiers_of(&intended);
@@ -331,11 +377,19 @@ impl Workspace {
         }
     }
 
-    /// A signer whose key identifiers the list names, which makes its root a tester root.
+    /// Tester keys that the list names, and a root over them with the date `future()`, written as
+    /// the procedure writes it: the keys first, then their identifiers in the list, then the root.
     fn tester(&self) -> Signer {
-        let signer = self.signer("tester-keys");
-        self.plant(&signer.identifiers);
-        signer
+        let (keys, identifiers) = self.tester_keys("tester-keys");
+        self.plant(&identifiers);
+        self.tester_root(keys, "tester-keys")
+    }
+
+    /// The root over tester keys that the list already names.
+    fn tester_root(&self, keys: PathBuf, name: &str) -> Signer {
+        let output = self.write_root(&keys, &["--expires-at", future(), "--require-tester-root"]);
+        assert!(output.status.success(), "the root: {}", stderr(&output));
+        self.copy_intended(keys, name)
     }
 
     fn build(&self, signer: &Signer, out: &Path, extra: &[&str]) -> Output {
@@ -418,65 +472,96 @@ fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
     );
 }
 
-/// A root with some of its key identifiers in the list and some not is refused, and a root whose
-/// identifiers all stand there is a tester root.
+/// Plain keys that the list names, in part or in full, sign nothing: a key that the list names is a
+/// tester key and carries the tester label. A holder who takes the label off by hand gets the same
+/// refusal where the list names the keys.
 #[test]
-fn a_root_with_some_of_its_keys_listed_is_refused() {
+fn plain_keys_that_the_list_names_sign_nothing() {
     let workspace = Workspace::new();
-    let signer = workspace.signer("mixed-keys");
-    let before = std::fs::read(signer.keys.join("root.json")).expect("the root reads");
+    let signer = workspace.signer("plain-keys");
+    let before = snapshot(&signer.keys);
+    let rotated = workspace.roots_folder("plain-roots", &signer.intended);
+    let next = workspace.keys("plain-next-keys");
 
-    workspace.plant(&signer.identifiers[..2]);
-    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+    for (listed, words) in [
+        (
+            &signer.identifiers[..2],
+            "these keys are of the plain form, and the list names 2 of the 4 key identifiers",
+        ),
+        (
+            &signer.identifiers[..],
+            "these keys are of the plain form, and the list names 4 of the 4 key identifiers",
+        ),
+    ] {
+        workspace.plant(listed);
+        let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
+        assert!(
+            !output.status.success(),
+            "plain keys that the list names were named as a kind: {}",
+            stdout(&output)
+        );
+        assert!(stderr(&output).contains(words), "{}", stderr(&output));
+        let output = workspace.write_root(&signer.keys, &["--expires-at", future()]);
+        assert!(
+            !output.status.success(),
+            "a root was written over plain keys that the list names"
+        );
+        assert!(stderr(&output).contains(words), "{}", stderr(&output));
+        let refused = workspace.generation("refused");
+        let output = workspace.build(&signer, &refused, &["--package", CODEX]);
+        assert!(
+            !output.status.success(),
+            "a generation was signed under plain keys that the list names"
+        );
+        assert!(stderr(&output).contains(words), "{}", stderr(&output));
+        let output = workspace.rotate(&signer.keys, &next, &rotated, &["--expires-at", future()]);
+        assert!(
+            !output.status.success(),
+            "plain keys that the list names were rotated"
+        );
+        assert!(
+            stderr(&output).contains("these keys are of the plain form"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(
+            before,
+            snapshot(&signer.keys),
+            "a refused command wrote into the signing folder"
+        );
+        assert!(
+            snapshot(&workspace.generations()).is_empty(),
+            "a refused generation left something behind"
+        );
+    }
+
+    // Tester keys whose label a holder took off by hand are plain keys, which the list names.
+    let (keys, identifiers) = workspace.tester_keys("relabelled-keys");
+    workspace.plant(&identifiers);
+    let signed = workspace.tester_root(keys, "relabelled-keys");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        relabel(
+            &signed.keys.join(format!("{role}.pem")),
+            TESTER_LABEL,
+            PLAIN_LABEL,
+        );
+    }
+    let refused = workspace.generation("relabelled");
+    let output = workspace.tester_build(&signed, &refused, &[CODEX, CLAUDE_CODE], future());
     assert!(
         !output.status.success(),
-        "a root with some keys listed was named: {}",
-        stdout(&output)
-    );
-    let output = workspace.write_root(&signer.keys, &["--expires-at", future()]);
-    assert!(
-        !output.status.success(),
-        "a root was written over a mixed set of keys"
+        "a generation was signed under tester keys whose label was taken off"
     );
     assert!(
-        stderr(&output).contains("2 of the 4 key identifiers of this root stand in the lists")
-            && stderr(&output).contains("through all its keys or through none"),
-        "{}",
-        stderr(&output)
-    );
-    assert_eq!(
-        before,
-        std::fs::read(signer.keys.join("root.json")).expect("the root reads"),
-        "a refused root was written"
-    );
-    let refused = workspace.generation("refused");
-    let output = workspace.build(
-        &signer,
-        &refused,
-        &["--package", CODEX, "--package", CLAUDE_CODE],
-    );
-    assert!(
-        !output.status.success(),
-        "a generation was signed under a mixed set of keys"
-    );
-    assert!(
-        stderr(&output).contains("2 of the 4 key identifiers of this root stand in the lists")
-            && stderr(&output).contains("through all its keys or through none"),
+        stderr(&output).contains(
+            "these keys are of the plain form, and the list names 4 of the 4 key identifiers"
+        ),
         "{}",
         stderr(&output)
     );
     assert!(
         snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
-    );
-
-    workspace.plant(&signer.identifiers);
-    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert!(
-        stdout(&output).contains("kind: a tester root"),
-        "{}",
-        stdout(&output)
     );
 }
 
@@ -1122,86 +1207,101 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
     );
 }
 
-/// A checkout cannot remove the limit. `root` over tester keys leaves a public copy of their
-/// identifiers in the signing folder, and every command joins it with the repository's list, so a
-/// checkout whose list names none of them still reads the keys as a tester root. A command told to
-/// require a tester root refuses where the keys make an ordinary root, before it writes or signs;
-/// without the argument an ordinary root is written as it was.
+/// Tester keys that the list does not name sign nothing, as a checkout whose list lacks them sees
+/// them: they never read as ordinary keys. The three commands that sign refuse before they write,
+/// where the list names none of the keys and where it names some.
 #[test]
-fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
+fn tester_keys_that_the_list_does_not_name_sign_nothing() {
     let workspace = Workspace::new();
-    let tester = workspace.signer("tester-keys");
-    workspace.plant(&tester.identifiers);
+    let tester = workspace.tester();
+    let roots = workspace.roots_folder("tester-roots", &tester.intended);
+    let (next, _) = workspace.tester_keys("tester-next-keys");
+    let state = || (snapshot(&tester.keys), snapshot(&next), snapshot(&roots));
+    let before = state();
 
-    // The root of a tester root, with the argument that can only refuse, leaves its copy.
-    let output = workspace.write_root(
-        &tester.keys,
-        &["--expires-at", future(), "--require-tester-root"],
-    );
-    assert!(output.status.success(), "{}", stderr(&output));
-    std::fs::copy(tester.keys.join("root.json"), &tester.intended).expect("the root copies");
-    let copy = tester.keys.join("tester-roots.txt");
-    assert_eq!(
-        listed_in(&copy),
-        tester.identifiers.iter().cloned().collect::<BTreeSet<_>>(),
-        "the copy does not hold the identifiers of the keys"
-    );
-    let printed = stdout(&output);
-    assert!(printed.contains("kind: a tester root"), "{printed}");
-    assert!(
-        printed.contains(&format!(
-            "list read: {}",
-            real_path(&workspace.repository.join("tester-roots.txt")).display()
-        )),
-        "{printed}"
-    );
+    for (listed, count) in [(&[][..], 0), (&tester.identifiers[..2], 2)] {
+        workspace.plant(listed);
+        let words = format!(
+            "these keys are of the tester form, and the list names {count} of the 4 key \
+             identifiers of these keys: tester keys sign only where this checkout's list names \
+             all of their key identifiers, and never as an ordinary root"
+        );
+        let output = workspace.write_root(&tester.keys, &["--expires-at", future()]);
+        assert!(
+            !output.status.success(),
+            "a root was written over tester keys that the list does not name"
+        );
+        assert!(stderr(&output).contains(&words), "{}", stderr(&output));
+        let refused = workspace.generation("refused");
+        let output = workspace.tester_build(&tester, &refused, &[CODEX, CLAUDE_CODE], future());
+        assert!(
+            !output.status.success(),
+            "a generation was signed under tester keys that the list does not name"
+        );
+        assert!(stderr(&output).contains(&words), "{}", stderr(&output));
+        let output = workspace.run(&[
+            "build",
+            "--signing-dir",
+            text(&tester.keys),
+            "--package",
+            CODEX,
+            "--package",
+            CLAUDE_CODE,
+            "--out",
+            text(&refused),
+        ]);
+        assert!(
+            !output.status.success(),
+            "a generation was signed as an ordinary root over tester keys"
+        );
+        assert!(stderr(&output).contains(&words), "{}", stderr(&output));
+        let output = workspace.rotate(&tester.keys, &next, &roots, &["--expires-at", later()]);
+        assert!(
+            !output.status.success(),
+            "tester keys that the list does not name were rotated"
+        );
+        assert!(
+            stderr(&output).contains("these keys are of the tester form"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(before, state(), "a refused command wrote");
+        assert!(
+            snapshot(&workspace.generations()).is_empty(),
+            "a refused generation left something behind"
+        );
+    }
 
-    // A checkout from before the identifiers were listed names none of them.
+    // The command that signs nothing still names them, so that their identifiers can be listed.
     workspace.plant(&[]);
-    let refused = workspace.generation("refused");
-    let output = workspace.tester_build(&tester, &refused, &[CODEX, CLAUDE_CODE, THIRD], future());
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
+    assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        !output.status.success(),
-        "a third package was signed in a checkout that lacks the list"
-    );
-    assert!(
-        stderr(&output).contains(&format!("{THIRD} is not signed under a tester root")),
-        "{}",
-        stderr(&output)
-    );
-    assert!(
-        stdout(&output).contains("kind: a tester root"),
+        stdout(&output)
+            .contains("kind: tester keys that the list does not name: they sign nothing"),
         "{}",
         stdout(&output)
     );
-    for list in [workspace.repository.join("tester-roots.txt"), copy.clone()] {
-        assert!(
-            stdout(&output).contains(&format!("list read: {}", real_path(&list).display())),
-            "{}",
-            stdout(&output)
-        );
-    }
-    let output = workspace.tester_build(&tester, &refused, &[], future());
+    workspace.plant(&tester.identifiers[..2]);
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
     assert!(
         !output.status.success(),
-        "a generation of every package was signed in a checkout that lacks the list"
+        "tester keys that the list names in part were named as a kind"
     );
-    assert!(
-        stderr(&output).contains("a selection of packages: name them with --package"),
-        "{}",
-        stderr(&output)
-    );
-    let named = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
-    assert!(named.status.success(), "{}", stderr(&named));
-    assert!(
-        stdout(&named).contains("kind: a tester root"),
-        "{}",
-        stdout(&named)
-    );
-    assert!(
-        snapshot(&workspace.generations()).is_empty(),
-        "a refused generation left something behind"
-    );
+
+    // Where the list names them all, the same commands sign.
+    workspace.plant(&tester.identifiers);
+    let signed = workspace.generation("signed");
+    let output = workspace.tester_build(&tester, &signed, &[CODEX, CLAUDE_CODE], future());
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// A command told to require a tester root refuses where the keys make an ordinary root, before it
+/// writes or signs; without the argument an ordinary root is written as it was.
+#[test]
+fn the_argument_that_requires_a_tester_root_refuses_ordinary_keys() {
+    let workspace = Workspace::new();
+    let refused = workspace.generation("refused");
 
     // Keys that no list names make an ordinary root, and the argument refuses before it writes.
     let fresh = workspace.keys("fresh-keys");

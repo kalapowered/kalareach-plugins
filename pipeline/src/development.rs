@@ -19,7 +19,7 @@ use tough::key_source::KeySource;
 use tough::schema::RoleType;
 use tough::sign::Sign;
 
-use crate::keys::ROLE_KEY_FILES;
+use crate::keys::{KeyForm, ROLE_KEY_FILES};
 
 /// The phrase every development seed starts with.
 pub const KEY_PHRASE: &str = "kalareach-plugins development key ";
@@ -148,6 +148,10 @@ impl crate::keys::SigningMaterial for DevelopmentSigning {
             .iter()
             .map(|(role, _)| format!("the development {role} key"))
             .collect()
+    }
+
+    fn key_form(&self) -> crate::Result<KeyForm> {
+        Ok(KeyForm::Plain)
     }
 
     fn roots(&self) -> crate::Result<Vec<Vec<u8>>> {
