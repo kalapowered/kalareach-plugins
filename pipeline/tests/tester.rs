@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use kalareach_catalogue::keys::TESTER_LABEL;
-use kalareach_catalogue::{packages, repository_root};
+use kalareach_catalogue::{development, packages, repository_root, tester};
 
 const PAST: &str = "2020-01-01T00:00:00Z";
 const CODEX: &str = "kalareach/codex";
@@ -2026,6 +2026,104 @@ fn a_list_that_names_a_development_key_refuses_every_command() {
         ),
         "a refused command wrote into a folder"
     );
+}
+
+/// The development keys are those of the 64 epochs 0 to 63: a list that names the key of the last
+/// epoch refuses a command, and no key of epoch 64 is derived, so a command that takes an epoch
+/// refuses it and says which epochs there are.
+#[tokio::test]
+async fn the_development_keys_are_those_of_the_64_epochs() {
+    let workspace = Workspace::new();
+    let last = development::key_sources(63).expect("epoch 63 is a development epoch");
+    let identifier = tester::identifier_of_source(last[0].as_ref(), "a development key")
+        .await
+        .expect("a development key has an identifier");
+    workspace.plant(&[identifier]);
+    let out = workspace.generation("last-epoch");
+    let output = workspace.run(&[
+        "build",
+        "--development",
+        "--package",
+        CODEX,
+        "--out",
+        text(&out),
+    ]);
+    assert!(
+        !output.status.success(),
+        "a list that names the key of epoch 63 was read"
+    );
+    assert!(
+        stderr(&output).contains("names the identifier of a development key"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!out.exists(), "a refused build wrote a generation");
+
+    // No key of epoch 64 is derived, and each command that takes an epoch says which there are.
+    workspace.plant(&[]);
+    let error = development::key_sources(64).expect_err("epoch 64 is refused");
+    assert!(
+        error.to_string().contains("the 64 epochs 0 to 63"),
+        "{error}"
+    );
+    let roots = workspace.base.join("epoch-roots");
+    let output = workspace.run(&["development-root", "--out", text(&roots)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let words =
+        "is not a development epoch: the development keys are those of the 64 epochs 0 to 63";
+    for (what, arguments) in [
+        (
+            "rotate-root --epoch 64",
+            vec![
+                "rotate-root",
+                "--development",
+                "--epoch",
+                "64",
+                "--roots-dir",
+                text(&roots),
+            ],
+        ),
+        (
+            "rotate-root --epoch 63",
+            vec![
+                "rotate-root",
+                "--development",
+                "--epoch",
+                "63",
+                "--roots-dir",
+                text(&roots),
+            ],
+        ),
+        (
+            "build --epoch 64",
+            vec![
+                "build",
+                "--development",
+                "--epoch",
+                "64",
+                "--roots-dir",
+                text(&roots),
+                "--package",
+                CODEX,
+                "--out",
+                text(&out),
+            ],
+        ),
+    ] {
+        let before = snapshot(&roots);
+        let output = workspace.run(&arguments);
+        assert!(
+            !output.status.success(),
+            "{what} took a development epoch that is not one"
+        );
+        assert!(
+            stderr(&output).contains(words),
+            "{what}: {}",
+            stderr(&output)
+        );
+        assert_eq!(before, snapshot(&roots), "{what} wrote");
+    }
+    assert!(!out.exists(), "a refused build wrote a generation");
 }
 
 /// A date of a tester root, of a generation under one and of a rotation of one lies within 24

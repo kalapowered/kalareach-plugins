@@ -28,12 +28,39 @@ pub const KEY_PHRASE: &str = "kalareach-plugins development key ";
 /// never trusts a development root without the owner in a release, so a long life costs nothing.
 pub const ROOT_EXPIRES: &str = "2046-10-01T00:00:00Z";
 
+/// How many epochs of development keys there are: epochs 0 to 63. A list of tester key
+/// identifiers may name no key of these, and no key of another epoch is derived.
+pub const EPOCHS: u32 = 64;
+
+/// Refuses an epoch that is not one of the development epochs, in words that say which are.
+fn check_epoch(epoch: u32) -> crate::Result<()> {
+    if epoch >= EPOCHS {
+        return Err(crate::Error::Signing {
+            detail: format!(
+                "{epoch} is not a development epoch: the development keys are those of the \
+                 {EPOCHS} epochs 0 to {}",
+                EPOCHS - 1
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Returns the seed of one role's key in one epoch.
 ///
 /// Epoch 0 is `SHA-256(KEY_PHRASE || role)`. A later epoch adds ` rotation <epoch>` after the
 /// role's name.
+///
+/// # Panics
+///
+/// Panics when `epoch` is not one of the development epochs. A caller that takes an epoch from
+/// outside asks [`role_sources`] or [`key_sources`], which refuse it with an error.
 #[must_use]
 pub fn seed(role: RoleType, epoch: u32) -> [u8; 32] {
+    assert!(
+        epoch < EPOCHS,
+        "{epoch} is not one of the {EPOCHS} development epochs"
+    );
     let mut hasher = Sha256::new();
     hasher.update(KEY_PHRASE.as_bytes());
     hasher.update(role.to_string().as_bytes());
@@ -51,6 +78,10 @@ pub struct DerivedKeySource {
 
 impl DerivedKeySource {
     /// The key for one role in one epoch.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `epoch` is not one of the development epochs, as [`seed`] does.
     #[must_use]
     pub fn new(role: RoleType, epoch: u32) -> Self {
         Self {
@@ -78,9 +109,13 @@ impl KeySource for DerivedKeySource {
 }
 
 /// The four role keys of one epoch, in the order the pipeline's roles are listed.
-#[must_use]
-pub fn role_sources(epoch: u32) -> Vec<(RoleType, Box<dyn KeySource>)> {
-    ROLE_KEY_FILES
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Signing`] naming the epochs there are, where `epoch` is not one of them.
+pub fn role_sources(epoch: u32) -> crate::Result<Vec<(RoleType, Box<dyn KeySource>)>> {
+    check_epoch(epoch)?;
+    Ok(ROLE_KEY_FILES
         .iter()
         .map(|(role, _)| {
             (
@@ -88,16 +123,19 @@ pub fn role_sources(epoch: u32) -> Vec<(RoleType, Box<dyn KeySource>)> {
                 Box::new(DerivedKeySource::new(*role, epoch)) as Box<dyn KeySource>,
             )
         })
-        .collect()
+        .collect())
 }
 
 /// The four role keys of one epoch, as the editor signs with them.
-#[must_use]
-pub fn key_sources(epoch: u32) -> Vec<Box<dyn KeySource>> {
-    role_sources(epoch)
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Signing`] naming the epochs there are, where `epoch` is not one of them.
+pub fn key_sources(epoch: u32) -> crate::Result<Vec<Box<dyn KeySource>>> {
+    Ok(role_sources(epoch)?
         .into_iter()
         .map(|(_, source)| source)
-        .collect()
+        .collect())
 }
 
 /// The signing material of the development lineage: derived keys, and the roots a generation
@@ -127,8 +165,9 @@ impl DevelopmentSigning {
     ///
     /// # Errors
     ///
-    /// Returns an error when the roots cannot be read.
+    /// Returns an error when `epoch` is not a development epoch or the roots cannot be read.
     pub fn from_directory(epoch: u32, directory: &std::path::Path) -> crate::Result<Self> {
+        check_epoch(epoch)?;
         Ok(Self {
             epoch,
             roots: crate::lineage::numbered_roots(directory)?
@@ -140,7 +179,7 @@ impl DevelopmentSigning {
 
 impl crate::keys::SigningMaterial for DevelopmentSigning {
     fn key_sources(&self) -> crate::Result<Vec<Box<dyn KeySource>>> {
-        Ok(key_sources(self.epoch))
+        key_sources(self.epoch)
     }
 
     fn key_places(&self) -> Vec<String> {
@@ -170,7 +209,7 @@ pub async fn version_one_root_bytes() -> crate::Result<Vec<u8>> {
         detail: format!("the development root's expiry is not a time: {error}"),
     })?;
     let signed = crate::keys::build_root_from(
-        role_sources(0),
+        role_sources(0)?,
         std::num::NonZeroU64::new(1).expect("one is not zero"),
         expires,
     )

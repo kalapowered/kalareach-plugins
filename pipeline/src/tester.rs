@@ -29,10 +29,6 @@ use crate::development;
 use crate::keys::{KeyForm, SigningDirectory, SigningMaterial};
 use crate::{Error, Result, read};
 
-/// How many epochs of the development keys a list is checked against. Anybody can derive those
-/// keys, so no list may name one of them.
-const DEVELOPMENT_EPOCHS: u32 = 64;
-
 /// The file, at the repository root, that lists the key identifiers of the tester roots.
 ///
 /// One identifier on a line of its own, as 64 lowercase hexadecimal digits and nothing else; a line
@@ -280,11 +276,12 @@ fn read_regular(path: &Path, inside: &Path) -> Result<Option<(PathBuf, Vec<u8>)>
     Ok(Some((real, bytes)))
 }
 
-/// The identifiers of the development keys of the first epochs, which anybody can derive.
+/// The identifiers of the development keys of every development epoch, which anybody can derive, so
+/// that no list may name one of them.
 async fn development_identifiers() -> Result<BTreeSet<String>> {
     let mut identifiers = BTreeSet::new();
-    for epoch in 0..DEVELOPMENT_EPOCHS {
-        for source in development::key_sources(epoch) {
+    for epoch in 0..development::EPOCHS {
+        for source in development::key_sources(epoch)? {
             identifiers.insert(identifier_of_source(source.as_ref(), "a development key").await?);
         }
     }

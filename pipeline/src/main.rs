@@ -628,8 +628,8 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
             detail: "--epoch names the keys of the root being replaced".to_owned(),
         })?;
         (
-            kalareach_catalogue::development::key_sources(epoch),
-            kalareach_catalogue::development::role_sources(epoch + 1),
+            kalareach_catalogue::development::key_sources(epoch)?,
+            kalareach_catalogue::development::role_sources(epoch.saturating_add(1))?,
         )
     } else {
         keys::refuse_keys_in_tree(root)?;

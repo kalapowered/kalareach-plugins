@@ -71,8 +71,8 @@ async fn chain(epochs: u32) -> Vec<Vec<u8>> {
             serde_json::from_slice(roots.last().expect("a root")).expect("the root before parses");
         let next = keys::rotate_root(
             &previous,
-            &development::key_sources(epoch),
-            development::role_sources(epoch + 1),
+            &development::key_sources(epoch).expect("a development epoch"),
+            development::role_sources(epoch + 1).expect("a development epoch"),
             expires(),
         )
         .await
@@ -333,7 +333,7 @@ async fn a_rotation_without_the_signature_of_either_root_is_refused() {
 
     // Signed by its own keys alone: a host that trusts the root before would not follow it.
     let own_only = keys::build_root_from(
-        development::role_sources(1),
+        development::role_sources(1).expect("a development epoch"),
         std::num::NonZeroU64::new(2).expect("two"),
         expires(),
     )
@@ -362,7 +362,7 @@ async fn a_rotation_without_the_signature_of_either_root_is_refused() {
     let under_previous = tough::editor::signed::SignedRole::new(
         next_root,
         &tough::schema::KeyHolder::Root(previous.signed.clone()),
-        &development::key_sources(0),
+        &development::key_sources(0).expect("a development epoch"),
         &aws_lc_rs::rand::SystemRandom::new(),
     )
     .await
@@ -398,7 +398,7 @@ async fn a_middle_root_without_its_own_signature_is_refused() {
     let under_previous = tough::editor::signed::SignedRole::new(
         middle.signed,
         &tough::schema::KeyHolder::Root(first_root.signed),
-        &development::key_sources(0),
+        &development::key_sources(0).expect("a development epoch"),
         &aws_lc_rs::rand::SystemRandom::new(),
     )
     .await
@@ -448,7 +448,7 @@ async fn a_generation_that_rewrites_an_earlier_root_is_refused() {
     let first = generation(temporary.path(), "one", 1, &signing(0, roots)).await;
     // Another lineage entirely, from its own first root.
     let other = keys::build_root_from(
-        development::role_sources(5),
+        development::role_sources(5).expect("a development epoch"),
         std::num::NonZeroU64::new(1).expect("one"),
         expires(),
     )
@@ -469,7 +469,7 @@ async fn the_break_is_accepted_from_its_predecessor_and_to_the_derived_root_only
     let temporary = tempfile::tempdir().expect("a temporary directory");
     // A predecessor of another lineage, whose digest this test names as the one to break from.
     let before = keys::build_root_from(
-        development::role_sources(7),
+        development::role_sources(7).expect("a development epoch"),
         std::num::NonZeroU64::new(1).expect("one"),
         expires(),
     )
@@ -515,7 +515,7 @@ async fn the_break_is_accepted_from_its_predecessor_and_to_the_derived_root_only
     );
     // And to nothing but the derived root.
     let elsewhere = keys::build_root_from(
-        development::role_sources(8),
+        development::role_sources(8).expect("a development epoch"),
         std::num::NonZeroU64::new(1).expect("one"),
         expires(),
     )
@@ -756,8 +756,8 @@ async fn a_shared_key_in_an_earlier_root_stops_the_build() {
     let first: Signed<Root> = serde_json::from_slice(&shared).expect("the root parses");
     let next = keys::rotate_root(
         &first,
-        &development::key_sources(0),
-        development::role_sources(1),
+        &development::key_sources(0).expect("a development epoch"),
+        development::role_sources(1).expect("a development epoch"),
         expires(),
     )
     .await

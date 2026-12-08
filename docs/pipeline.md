@@ -370,8 +370,9 @@ A list holds printable ASCII, tabs and line feeds, and a carriage return only di
 line feed. A line is blank, or a comment (the first character that is not white space is `#`), or
 exactly one identifier of 64 lowercase hexadecimal digits with nothing else on the line. Any other
 byte or line refuses the whole run and names its line and column, so a list that cannot be read
-never reads as a list of fewer roots. A list that names an identifier of a development key, which
-anybody can derive, refuses every command that reads it. The lists hold public identifiers and never
+never reads as a list of fewer roots. A list that names an identifier of a development key of the 64
+development epochs (0 to 63), which anybody can derive, refuses every command that reads it, and
+the derivation of a key refuses any other epoch. The lists hold public identifiers and never
 a key.
 
 A root whose keys all stand in the joined lists is a tester root. A root with none of its keys
