@@ -1362,3 +1362,84 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
         "a refused generation left something behind"
     );
 }
+
+/// A root file or a key file that does not read is refused with its path and its place, never with
+/// a piece of what it held: a marker planted in a member of a root, or in a key file, is nowhere in
+/// the output.
+#[test]
+fn a_file_that_does_not_read_is_named_by_its_place_and_never_quoted() {
+    const MARKER: &str = "MARKER-0d5c7e-NOT-A-KEY";
+    let workspace = Workspace::new();
+    let signer = workspace.signer("quoted-keys");
+
+    let mut documents: Vec<(&str, String)> = Vec::new();
+    for member in ["keys", "version", "expires", "roles"] {
+        let mut document = json(&signer.intended);
+        document["signed"][member] = serde_json::json!(MARKER);
+        documents.push((member, document.to_string()));
+    }
+    documents.push(("syntax", format!("{{\"signed\": {MARKER}}}")));
+
+    for (member, text_of_root) in documents {
+        let broken = workspace.base.join(format!("broken-{member}-root.json"));
+        std::fs::write(&broken, text_of_root).expect("the root writes");
+        let named = broken.display().to_string();
+        let refused = workspace.generation("refused");
+        for (what, output) in [
+            (
+                "key-identifiers --root",
+                workspace.run(&["key-identifiers", "--root", text(&broken)]),
+            ),
+            (
+                "build --intended-root",
+                workspace.build(
+                    &signer,
+                    &refused,
+                    &["--package", CODEX, "--intended-root", text(&broken)],
+                ),
+            ),
+        ] {
+            assert!(
+                !output.status.success(),
+                "{what} read a root with {member} spoilt"
+            );
+            let printed = format!("{}{}", stdout(&output), stderr(&output));
+            assert!(
+                stderr(&output).contains(&format!(
+                    "{named} is not a root document: it does not read at line"
+                )),
+                "{what}, {member}: {printed}"
+            );
+            assert!(
+                stderr(&output).contains(" column "),
+                "{what}, {member}: {printed}"
+            );
+            assert!(
+                !printed.contains("MARKER") && !printed.contains(&MARKER[..8]),
+                "{what}, {member}: the output holds a piece of the root: {printed}"
+            );
+        }
+    }
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    // A key file with the marker in it is named by its place and not read out.
+    let bad = workspace.keys("bad-key");
+    std::fs::write(bad.join("timestamp.pem"), format!("{MARKER}\n")).expect("the key writes");
+    let output = workspace.run(&["key-identifiers", "--signing-dir", text(&bad)]);
+    assert!(
+        !output.status.success(),
+        "a key file that is not a key was read"
+    );
+    let printed = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stderr(&output).contains("timestamp.pem cannot be read as a signing key"),
+        "{printed}"
+    );
+    assert!(
+        !printed.contains("MARKER") && !printed.contains(&MARKER[..8]),
+        "the output holds a piece of the key file: {printed}"
+    );
+}

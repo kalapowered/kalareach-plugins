@@ -617,11 +617,10 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
     let (&highest, bytes) = roots.iter().next_back().ok_or_else(|| Error::Layout {
         detail: format!("{} holds no numbered root", args.roots_dir.display()),
     })?;
-    let previous: tough::schema::Signed<tough::schema::Root> = serde_json::from_slice(bytes)
-        .map_err(|source| Error::Json {
-            path: format!("{highest}.root.json").into(),
-            source,
-        })?;
+    let previous = tester::parse_root(
+        bytes,
+        &format!("{highest}.root.json of {}", args.roots_dir.display()),
+    )?;
     // The folders whose lists take part: where the keys are kept, as they are named.
     let mut folders: Vec<SigningDirectory> = Vec::new();
     let (previous_sources, next) = if args.development {

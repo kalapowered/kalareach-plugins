@@ -369,6 +369,23 @@ pub async fn collect(signing: &SigningDirectory) -> Result<BTreeSet<String>> {
     keys_of(signing).await
 }
 
+/// Reads a root document, or says where it does not read.
+///
+/// # Errors
+///
+/// Returns [`Error::Layout`] naming `name`, the line and the column. The parser's own words are
+/// not used, since they can quote the member that failed, and a root file that was a key file or a
+/// secret pasted by mistake would then be printed.
+pub fn parse_root(bytes: &[u8], name: &str) -> Result<Signed<Root>> {
+    serde_json::from_slice(bytes).map_err(|error| Error::Layout {
+        detail: format!(
+            "{name} is not a root document: it does not read at line {} column {}",
+            error.line(),
+            error.column()
+        ),
+    })
+}
+
 /// What a root says of its keys: the facts that make it the root a caller intends.
 #[derive(Clone, Debug)]
 pub struct RootIdentity {
@@ -390,10 +407,7 @@ impl RootIdentity {
     /// Returns an error when the document is not a root, or when it names a key under an
     /// identifier that is not the key's own.
     pub fn parse(bytes: &[u8], name: &str) -> Result<Self> {
-        let signed: Signed<Root> = serde_json::from_slice(bytes).map_err(|source| Error::Json {
-            path: name.into(),
-            source,
-        })?;
+        let signed = parse_root(bytes, name)?;
         let root = &signed.signed;
         let mut keys = BTreeSet::new();
         for (declared, key) in &root.keys {
