@@ -357,32 +357,41 @@ In the design, a tester build of KalaReach trusts one signing root, and that roo
 and Claude Code packages and no others. The pipeline stops a mistake at the signing step. A host's
 own rules against a stolen key are the design's too.
 
-The pipeline learns that a signing directory holds a tester root from the root's key identifiers
-alone, and no option says so. Two lists name the identifiers, and every command that decides what a
-root is joins them: `tester-roots.txt` at the repository root, and a public copy of the identifiers
-that `root` writes into the signing folder as `tester-roots.txt`, beside the keys. A checkout can
-add to the limit and can never remove it: a checkout from before the identifiers were listed, a
-copy of the repository or an old worktree reads the folder's copy all the same. A list is read only
-from a regular file, so a link at its path refuses, and the repository's list must lie inside the
-repository by real paths.
+The pipeline learns that a signing directory holds a tester root from two things that must agree,
+and no option says so. The keys carry their kind in their own files: a tester key is a private key
+under a label of its own, `KALAREACH TESTER PRIVATE KEY` in place of `PRIVATE KEY`, which the key
+script writes with its `--tester` switch. The signing library reads a private key only under the
+ordinary label, so no other tool and no checkout from before this label reads a tester key file as
+a key at all. And `tester-roots.txt` at the repository root, the one list and the public record,
+names the key identifiers of the tester roots. No folder holds a copy of it.
+
+A signing directory is of the tester form where all four key files carry the tester label, and of
+the plain form where none does; any mix, in one folder or across the two folders of a rotation, is
+refused. `root`, `build` and `rotate-root` all decide with the one rule that follows, so tester keys
+never read as an ordinary root in a checkout that has this code, with or without an argument. A list
+is read only from a regular file, so a link, a folder or a named pipe at its path refuses, and the
+repository's list must lie inside the repository by real paths.
 
 A list holds printable ASCII, tabs and line feeds, and a carriage return only directly before a
 line feed. A line is blank, or a comment (the first character that is not white space is `#`), or
 exactly one identifier of 64 lowercase hexadecimal digits with nothing else on the line. Any other
 byte refuses the whole run and names its line and column, and any other line refuses it and names
-the line, so a list that cannot be read never reads as a list of fewer roots. A list that names an identifier of a development key of the 64
-development epochs (0 to 63), which anybody can derive, refuses every command that reads it, and
-the derivation of a key refuses any other epoch. The lists hold public identifiers and never
-a key.
+the line, so a list that cannot be read never reads as a list of fewer roots. A list that names an
+identifier of a development key of the 64 development epochs (0 to 63), which anybody can derive,
+refuses every command that reads it, and the derivation of a key refuses any other epoch. The list
+holds public identifiers and never a key.
 
-A root whose keys all stand in the joined lists is a tester root. A root with none of its keys
-there is an ordinary root. A root with some of its keys there is refused, since it is neither.
-Empty lists make no root a tester root, and a repository without its list refuses, because it could
-not tell. `root`, `build` and `rotate-root` print the kind (`kind: a tester root` or `kind: an
-ordinary root`) and the absolute path of each list they read, before they sign. They take
-`--require-tester-root`, an argument that can only refuse: the command stops, before it signs or
-writes, unless the keys make a tester root. It never makes a root a tester root, because the keys
-decide.
+The rule has four outcomes. Keys of the tester form, whose key identifiers the list names all, make
+a tester root. Keys of the plain form, whose key identifiers the list names none, make an ordinary
+root. Every other state is refused before anything is signed or written, in words that say which of
+the two disagrees: tester keys that this checkout's list does not name in full, plain keys that the
+list names in part or in full, or key files of two forms. An empty list lets no tester key sign, and
+a repository without its list refuses, because it could not tell. `root`, `build` and `rotate-root`
+print the kind (`kind: a tester root` or `kind: an ordinary root`) and the absolute path of the
+list they read, before they sign. They take `--require-tester-root`, an argument that can only
+refuse: the command stops, before it signs or writes, unless the keys make a tester root. It never
+makes a root a tester root, because the keys and the list decide. No argument names the kind of an
+ordinary command, so the commands of the ordinary pipeline and of CI stay as they are.
 
 Under a tester root:
 
@@ -392,56 +401,67 @@ Under a tester root:
   `TESTER_PACKAGES` in `pipeline/src/tester.rs`.
 - `root`, `rotate-root` and `build` need `--expires-at`, since a tester root has no default length,
   and a date more than 24 months ahead is refused as a slip of the year. Each prints the date it
-  wrote. A generation's date has to be the root's own date, so the root and the targets, snapshot
+  wrote (`root` and `rotate-root` in `wrote <file> (expires <date>)`). A generation's date has to be the root's own date, so the root and the targets, snapshot
   and timestamp roles expire together.
 - `build` needs `--intended-root`. The first generation has no earlier generation that could show
   its root is the right one, so the caller names the root it means to sign under, and the pipeline
   compares the whole file.
-- `rotate-root` classifies as `build` does: by the keys, the next keys, every root of the folders
-  and both lists. It refuses a mixed set and any next key that no list names, and afterwards the
-  folders' copies hold the next identifiers too.
+- `rotate-root` decides as `build` does: by the form of the key files of both folders, and by the
+  keys, the next keys and every root of the folders against the list. It refuses key files of two
+  forms and any next key that the list does not name, and it writes into the roots folder alone.
 
 A generation of the same two packages under a root that is not a tester root is built like any
 other. The limit never widens what another root may sign, and a selection never makes a root a
 tester root.
 
-`key-identifiers --signing-dir <dir>` prints the public key identifier of each role and whether the
-lists name it, the version and expiry date of the directory's `root.json` where it has one, and the
-kind. It decides the kind as `build` does: where the folder holds a root, from the key files and
-every root it ships, and before a root exists from the key files. `key-identifiers --root <file>`
-prints the same for a root file. It writes no file and prints nothing of a private key. A root
-file, a list or a key file that does not read is refused, and the message gives its path and its
-place and quotes nothing that it held.
+`key-identifiers --signing-dir <dir>` prints, for each key file, its role, its public key
+identifier, its form (`tester form` or `plain form`) and whether the list names it (`listed` or
+`not listed`), the version and expiry date of the directory's `root.json` where it has one, and the
+kind. It decides the kind with the rule above, over the key files and every root the folder ships.
+It refuses a state that the rule refuses, with one difference: tester keys that the list names not
+at all print `kind: tester keys that the list does not name: they sign nothing` and succeed, since
+the first enrolment must read the identifiers before the list can name them. `key-identifiers
+--root <file>` prints each role's identifier and whether the list names it, then how many of the
+root's identifiers the list names, and says that a root file cannot show the form of the key files.
+It writes no file and prints nothing of a private key. A root file, a list or a key file that does
+not read is refused, and the message gives its path and its place and quotes nothing that it held.
 
 ### The tester root's signing
 
 You are the person who runs the signing. The steps run in this order, on one machine. Each command
 is written whole. `<keys>` is the signing folder, `<generation>` is a new folder for one generation,
-`<copy>` is a copy of the root that is kept outside the signing folder and outside every tree, and
+`<copy>` is a copy of the root that is kept outside the signing folder and outside every tree,
 `<date>` is twelve months after the day of the first signing, as an RFC 3339 time such as
-`2027-12-08T00:00:00Z`.
+`2027-12-08T00:00:00Z`, and `<hash>` is the commit hash that step 3 records.
 
-1. Make the four keys in one new folder outside every working tree:
-   `bash scripts/generate-development-keys.sh <keys>`. **Do not run the two commands that the
-   script prints at its end.** They write an ordinary root with a long life and sign every package.
-   Nothing signs with these keys before the commit of step 3, and no plain copy of the keys is made
-   before the encrypted backup. Four files in one folder on one machine make one custody. The owner
-   of the project makes the only backup, one encrypted copy of the folder, and keeps it in a
-   password manager.
+1. Make the four keys with the tester switch, in one new folder outside every working tree:
+   `bash scripts/generate-development-keys.sh --tester <keys>`. The key goes from OpenSSL to its
+   file through a pipe that changes the label on the way, so no key is on the disk under the
+   ordinary label, not even for an instant. Do not make tester keys without the switch. The script
+   prints no root command, and nothing signs with these keys before the commit of step 3. Four
+   files in one folder on one machine make one custody. The owner of the project makes the only
+   backup, one encrypted copy of the folder, and keeps it in a password manager. Make it now: it
+   holds the labels, so a restored backup is of the tester form too.
 2. Read the identifiers:
-   `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It prints
-   four identifiers, each marked `not listed`, and `kind: an ordinary root`.
+   `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It signs
+   nothing and prints four lines, each with `tester form` and `not listed`, then `kind: tester keys
+   that the list does not name: they sign nothing`. Where you do not see all of that, delete the
+   folder and start again from step 1.
 3. Add the four identifiers to `tester-roots.txt`, one on a line of its own, and commit the file.
-   Run the command of step 2 again: each identifier is `listed`, and the kind is `kind: a tester
-   root`.
-4. Steps 4 to 6 run in the checkout that holds the commit of step 3; show it with
-   `git log -1 --format=%H -- tester-roots.txt`. Write the root with its date:
+   Record the commit's hash with `git rev-parse HEAD`: it is `<hash>`. An empty list lets no tester
+   key sign, so nothing could sign before this commit. Run the command of step 2 again: each line
+   says `listed`, and the kind is `kind: a tester root`.
+4. Steps 4 to 6 and every renewal run in the checkout that holds the commit of step 3, and each
+   command that signs carries `--require-tester-root`. Before each of these steps, `git status
+   --short -- tester-roots.txt` prints nothing and `git log -1 --format=%H -- tester-roots.txt`
+   prints `<hash>`. At a refusal, stop: never change a key file, the list or an argument to get a
+   signature. Write the root with its date:
    `cargo run --locked -p kalareach-catalogue -- root --signing-dir <keys> --expires-at <date> --require-tester-root`.
-   It prints `kind: a tester root`, the lists it read and the date, and leaves a public copy of the
-   identifiers in `<keys>/tester-roots.txt`. In a checkout from before step 3 it refuses and
-   writes nothing. Copy `<keys>/root.json` to `<copy>`. That copy is the intended root. Check it
-   with `cargo run --locked -p kalareach-catalogue -- key-identifiers --root <copy>`: version 1,
-   the date, and `kind: a tester root`.
+   It prints `kind: a tester root`, the list it read and the date. In a checkout whose list does
+   not name the keys it refuses and writes nothing, and a checkout from before this part cannot
+   read the key files at all. Copy `<keys>/root.json` to `<copy>`. That copy is the intended root.
+   Check it with `cargo run --locked -p kalareach-catalogue -- key-identifiers --root <copy>`:
+   version 1, the date, and each identifier `listed`.
 5. Sign the first generation, held to the intended root and with the same date:
    `cargo run --locked -p kalareach-catalogue -- build --signing-dir <keys> --intended-root <copy> --expires-at <date> --package kalareach/codex --package kalareach/claude-code --out <generation> --generation 1 --require-tester-root`.
    Then run `cargo run --locked -p kalareach-catalogue -- verify <generation>`.
@@ -458,19 +478,26 @@ root, so a date that has passed strands no installed tester; the host's own part
 
 A renewal is a rotation of the root to its next version over the same keys, with a later date, and
 a generation in a new folder. `root` is not run again: it always writes version 1, and a second
-version 1 over the same keys breaks the chain. Run these in the checkout of step 4, with
-`<later date>` not past 24 months from today:
+version 1 over the same keys breaks the chain. Each root stays under its own version, so a renewal
+is the same for every n. Run these in the checkout of step 4, with `<later date>` not past 24
+months from today, and with `<n>` the version of the root you hold now (1 before the first renewal,
+2 before the second, and so on; `key-identifiers --root <keys>/root.json` prints it):
 
-1. Keep the root as its numbered file: copy `<keys>/root.json` to `<keys>/1.root.json`.
+1. Keep the root you hold as its numbered file, once. Where `<keys>/<n>.root.json` is not there,
+   copy `<keys>/root.json` to it. Where it is there, `cmp <keys>/root.json <keys>/<n>.root.json`
+   prints nothing. Never copy over a numbered file: after the first renewal `rotate-root` has
+   already written `<keys>/2.root.json`, and the second renewal keeps it as it is.
 2. Rotate over the same keys:
    `cargo run --locked -p kalareach-catalogue -- rotate-root --signing-dir <keys> --next-signing-dir <keys> --roots-dir <keys> --expires-at <later date> --require-tester-root`.
-   It writes `<keys>/2.root.json` and `<keys>/root.json`, signed under the keys that signed version
-   1.
+   It writes `<keys>/<n+1>.root.json` and `<keys>/root.json`, signed under the keys that signed
+   version `<n>`.
 3. Copy `<keys>/root.json` to `<new copy>`. That copy is the intended root now.
 4. Sign the next generation into a new folder:
    `cargo run --locked -p kalareach-catalogue -- build --signing-dir <keys> --intended-root <new copy> --expires-at <later date> --package kalareach/codex --package kalareach/claude-code --out <new generation> --generation <next number> --require-tester-root`.
 5. Run `cargo run --locked -p kalareach-catalogue -- verify <new generation>` and
-   `cargo run --locked -p kalareach-catalogue -- check-generation <new generation> --previous <generation>`.
+   `cargo run --locked -p kalareach-catalogue -- check-generation <new generation> --previous <previous generation>`.
+   A host that holds the first root follows the chain to the newest one, so the check holds at
+   every renewal.
 
 After a loss or a copy of any key file, replace the root and do not repair it. Make new keys in a
 new folder (step 1), add their identifiers to `tester-roots.txt` and commit it (step 3), and sign a new
@@ -619,7 +646,8 @@ Each property of a signed catalogue has a check that fails when the property is 
 | Every connector package has a qualification record for the build its table is pinned to, in good form and matching its package | `every_connector_package_has_a_qualification_record_for_its_pinned_build`, which this repository's continuous integration runs with the rest of the tests |
 | An entry carries one qualification result for each declared capability of each build it names, with the digest of the record's bytes and a statement of what the record shows, and no result without a build, nor a build without results, nor a result in a candidate generation; `build` and `verify` refuse the rest | `an_entry_carries_one_result_for_each_declared_capability_of_a_build_it_names`, `the_statement_names_the_gateway_parts_that_did_not_run_and_no_others`, `results_with_no_build_are_refused`, `a_build_with_no_result_is_refused` and `a_candidate_generation_that_carries_results_is_refused` |
 | Under a tester root a generation holds `kalareach/codex` and `kalareach/claude-code` and no other package, and a refused generation leaves nothing written | `a_tester_root_signs_the_two_packages_and_refuses_every_other` |
-| A root is a tester root through its key identifiers alone; a root with some of its keys listed is refused, and the two packages under another root are built as any generation is | `a_root_is_a_tester_root_by_its_key_identifiers_alone` and `a_root_with_some_of_its_keys_listed_is_refused` |
+| A root is a tester root through the label of its key files and its key identifiers in the list, and the two packages under another root are built as any generation is | `a_root_is_a_tester_root_by_its_key_identifiers_alone`, `a_key_file_shows_its_form_by_its_label` and `the_signing_library_reads_no_key_under_the_tester_label` |
+| Tester keys that the list does not name, plain keys that the list names and key files of two forms sign nothing | `tester_keys_that_the_list_does_not_name_sign_nothing`, `plain_keys_that_the_list_names_sign_nothing` and `key_files_of_two_forms_sign_nothing` |
 | A root other than the intended one signs nothing, and a tester root signs only with an intended root named | `a_root_other_than_the_intended_one_signs_nothing` |
 | One date stands in a tester root and in its targets, snapshot and timestamp roles, and a tester root has no default length | `the_one_date_stands_in_the_root_and_in_every_role` |
 | A selection holds exactly the selected packages in the index and the targets, and a package the repository does not hold is refused before anything is written | `a_selection_holds_exactly_the_selected_packages` |

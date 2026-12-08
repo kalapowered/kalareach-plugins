@@ -117,6 +117,12 @@ fn later() -> &'static str {
     DATE.get_or_init(|| months_ahead(14)).as_str()
 }
 
+/// A third date, two months after [`later`], which a tester root takes as a second renewal's.
+fn latest() -> &'static str {
+    static DATE: OnceLock<String> = OnceLock::new();
+    DATE.get_or_init(|| months_ahead(16)).as_str()
+}
+
 /// A date more than 24 months from now, which a tester root refuses.
 fn far() -> &'static str {
     static DATE: OnceLock<String> = OnceLock::new();
@@ -2432,95 +2438,159 @@ fn a_tester_date_lies_within_24_months_and_a_count_of_days_is_one_or_more() {
     );
 }
 
-/// The renewal the documents give is a rotation to the next version over the same keys, and it
-/// leads to a generation that follows the first: the root is kept as its numbered file, the
-/// rotation is made in the same folder with a later date, a new folder holds the generation built
-/// under a copy of the new root with the new date, and `check-generation` accepts it.
+/// The signing the document gives, and two renewals of it, lead to generations that follow one
+/// another. The case starts as the document's first signing does: keys in the tester form, the list
+/// that names them, then each command with the arguments the document prints, `--require-tester-root`
+/// among them. Each renewal keeps the root it holds under its own version, rotates over the same
+/// keys with a later date, and builds into a new folder under a copy of the new root. At the end
+/// the first root is as it was written, and the third generation follows the first.
 #[test]
 fn the_documented_renewal_leads_to_a_generation_that_follows_the_first() {
     let workspace = Workspace::new();
-    let tester = workspace.tester();
-    let selected = [CODEX, CLAUDE_CODE];
+    let (keys, identifiers) = workspace.tester_keys("walk-keys");
+    let package_arguments = ["--package", CODEX, "--package", CLAUDE_CODE];
 
-    // The first signing: the root with its date, a copy of it as the intended root, a generation.
-    let output = workspace.write_root(
-        &tester.keys,
-        &["--expires-at", future(), "--require-tester-root"],
+    // Nothing signs before the list names the keys: an empty list lets no tester key sign.
+    let output = workspace.write_root(&keys, &["--expires-at", future(), "--require-tester-root"]);
+    assert!(
+        !output.status.success() && !keys.join("root.json").exists(),
+        "a root was written before the list named the keys"
     );
-    assert!(output.status.success(), "{}", stderr(&output));
-    std::fs::copy(tester.keys.join("root.json"), &tester.intended).expect("the root copies");
-    let first = workspace.generation("first");
-    let output = workspace.tester_build(&tester, &first, &selected, future());
-    assert!(output.status.success(), "{}", stderr(&output));
-    let output = workspace.run(&["verify", text(&first)]);
-    assert!(output.status.success(), "{}", stderr(&output));
+    workspace.plant(&identifiers);
 
-    // The renewal: keep the root as its numbered file, rotate to the next version over the same
-    // keys with a later date, and copy the new root as the root now intended.
-    std::fs::copy(
-        tester.keys.join("root.json"),
-        tester.keys.join("1.root.json"),
-    )
-    .expect("the root is kept");
-    let output = workspace.rotate(
-        &tester.keys,
-        &tester.keys,
-        &tester.keys,
-        &["--expires-at", later(), "--require-tester-root"],
-    );
+    // The first signing, as the document's steps 4 and 5 give it.
+    let output = workspace.write_root(&keys, &["--expires-at", future(), "--require-tester-root"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
         stdout(&output).contains("kind: a tester root"),
         "{}",
         stdout(&output)
     );
-    assert_eq!(
-        json(&tester.keys.join("root.json"))["signed"]["version"],
-        2,
-        "the rotation did not write version 2"
+    let first_copy = workspace.base.join("walk-copy-1.json");
+    std::fs::copy(keys.join("root.json"), &first_copy).expect("the root copies");
+    let output = workspace.run(&["key-identifiers", "--root", text(&first_copy)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(
+        printed.contains("version 1") && printed.contains(future()),
+        "{printed}"
     );
-    let renewed = Signer {
-        keys: tester.keys.clone(),
-        intended: workspace.base.join("renewed-intended-root.json"),
-        identifiers: tester.identifiers.clone(),
-    };
-    std::fs::copy(tester.keys.join("root.json"), &renewed.intended).expect("the root copies");
-
-    // A generation into a new folder, held to the new root and dated as it is, and the check.
-    let second = workspace.generation("second");
-    let mut extra = vec![
-        "--expires-at",
-        later(),
+    assert!(
+        !printed.contains("not listed") && printed.contains("names 4 of the 4 key identifiers"),
+        "{printed}"
+    );
+    let first = workspace.generation("walk-1");
+    let mut build = vec![
         "--intended-root",
-        text(&renewed.intended),
-        "--require-tester-root",
+        text(&first_copy),
+        "--expires-at",
+        future(),
     ];
-    for package in selected {
-        extra.extend(["--package", package]);
+    build.extend(package_arguments);
+    build.push("--require-tester-root");
+    let signer = |copy: &Path| Signer {
+        keys: keys.clone(),
+        intended: copy.to_path_buf(),
+        identifiers: identifiers.clone(),
+    };
+    let output = workspace.build_numbered(&signer(&first_copy), &first, "1", &build);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = workspace.run(&["verify", text(&first)]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // Two renewals, as the document gives them, for the version n that is held: keep the root as
+    // its numbered file once, rotate over the same keys, copy the new root, build, verify, check.
+    let mut previous = first.clone();
+    for (held, date) in [(1_u64, later()), (2, latest())] {
+        let numbered = keys.join(format!("{held}.root.json"));
+        if numbered.exists() {
+            assert_eq!(
+                std::fs::read(&numbered).expect("the numbered root reads"),
+                std::fs::read(keys.join("root.json")).expect("the root reads"),
+                "the numbered root of version {held} is not the root that is held"
+            );
+        } else {
+            std::fs::copy(keys.join("root.json"), &numbered).expect("the root is kept");
+        }
+        let output = workspace.rotate(
+            &keys,
+            &keys,
+            &keys,
+            &["--expires-at", date, "--require-tester-root"],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains("kind: a tester root")
+                && stdout(&output).contains(&format!("(expires {date})")),
+            "{}",
+            stdout(&output)
+        );
+        let version = held + 1;
+        assert_eq!(
+            json(&keys.join("root.json"))["signed"]["version"],
+            version,
+            "the rotation did not write version {version}"
+        );
+        assert_eq!(
+            std::fs::read(keys.join(format!("{version}.root.json"))).expect("the root reads"),
+            std::fs::read(keys.join("root.json")).expect("the root reads"),
+        );
+        let copy = workspace.base.join(format!("walk-copy-{version}.json"));
+        std::fs::copy(keys.join("root.json"), &copy).expect("the root copies");
+        let generation = workspace.generation(&format!("walk-{version}"));
+        let mut build = vec!["--intended-root", text(&copy), "--expires-at", date];
+        build.extend(package_arguments);
+        build.push("--require-tester-root");
+        let output =
+            workspace.build_numbered(&signer(&copy), &generation, &version.to_string(), &build);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let output = workspace.run(&["verify", text(&generation)]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let output = workspace.run(&[
+            "check-generation",
+            text(&generation),
+            "--previous",
+            text(&previous),
+        ]);
+        assert!(
+            output.status.success(),
+            "renewal {held} does not lead to a generation that follows the last: {} {}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert!(
+            stdout(&output).contains(&format!("the roots go on from version {held} to {version}")),
+            "{}",
+            stdout(&output)
+        );
+        assert_eq!(
+            expiry(&generation.join("metadata/root.json")),
+            date.parse::<Timestamp>().expect("a time")
+        );
+        previous = generation;
     }
-    let output = workspace.build_numbered(&renewed, &second, "2", &extra);
-    assert!(output.status.success(), "{}", stderr(&output));
-    let output = workspace.run(&["verify", text(&second)]);
-    assert!(output.status.success(), "{}", stderr(&output));
+
+    // The first root is as it was written, and a host that holds it follows the chain to the third.
+    assert_eq!(
+        std::fs::read(keys.join("1.root.json")).expect("the first root reads"),
+        std::fs::read(&first_copy).expect("the first copy reads"),
+        "a renewal overwrote the first root"
+    );
     let output = workspace.run(&[
         "check-generation",
-        text(&second),
+        text(&previous),
         "--previous",
         text(&first),
     ]);
     assert!(
         output.status.success(),
-        "the renewal does not lead to a generation that follows the first: {} {}",
+        "a host that holds the first root does not follow the chain to the third: {} {}",
         stdout(&output),
         stderr(&output)
     );
     assert!(
-        stdout(&output).contains("the roots go on from version 1 to 2"),
+        stdout(&output).contains("the roots go on from version 1 to 3"),
         "{}",
         stdout(&output)
-    );
-    assert_eq!(
-        expiry(&second.join("metadata/root.json")),
-        later().parse::<Timestamp>().expect("a time")
     );
 }
