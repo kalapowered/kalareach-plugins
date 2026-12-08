@@ -723,7 +723,7 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
     )?;
     write(&args.roots_dir.join("root.json"), &rendered)?;
     println!(
-        "wrote {}",
+        "wrote {} (expires {expires})",
         args.roots_dir
             .join(format!("{version}.root.json"))
             .display()

@@ -18,8 +18,7 @@ version control.
 
 `development/` is the exception. It is a complete, really signed generation committed as a fixture,
 so the core repository's catalogue sync has something to verify against without a signing
-environment. A tester generation, signed under a tester root, is committed beside it under
-`tester/` at the signing ceremony; see [The tester root](../docs/pipeline.md#the-tester-root).
+environment.
 
 Its keys are development keys, and nothing else about it should be read as a release:
 
@@ -31,6 +30,10 @@ Its keys are development keys, and nothing else about it should be read as a rel
   attack.
 - Its index carries a fixed `produced_at`, and each signed role is written in a fixed order, so
   rebuilding it from the same packages produces the same bytes.
+
+A tester generation, signed under a tester root and not under these keys, is committed beside it
+under `tester/` at the signing ceremony; see
+[The tester root](../docs/pipeline.md#the-tester-root).
 
 Rebuild it after changing a package, under the next generation number. A number names one index: a
 host that has accepted a number refuses different bytes under it, so a rebuild never reuses the
