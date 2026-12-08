@@ -1,8 +1,9 @@
 //! The tester root.
 //!
-//! A tester build of KalaReach trusts one signing root, and that root signs the Codex and Claude
-//! Code packages and nothing else. This limit stops a mistake at the signing step; a host holds its
-//! own rules against a stolen key.
+//! In the design, a tester build of KalaReach trusts one signing root, and that root signs the
+//! Codex and Claude Code packages and nothing else; the host's own part builds what a host does.
+//! This limit stops a mistake at the signing step; a host's own rules against a stolen key are the
+//! design's too.
 //!
 //! The pipeline knows a tester root by the root's own key identifiers, as a host does, and by
 //! nothing a caller says. The repository commits those identifiers in one file, [`TESTER_ROOTS_FILE`].

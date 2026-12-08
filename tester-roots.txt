@@ -1,4 +1,5 @@
-# Key identifiers of the signing roots that tester builds of KalaReach trust.
+# Key identifiers of the signing roots of the tester builds of KalaReach. What a host trusts under
+# one is the design's; the host's own part builds it.
 #
 # One identifier on a line of its own: 64 lowercase hexadecimal digits, the identifier a root names
 # a key by, and nothing else on the line. A line that starts with # is a comment. The catalogue

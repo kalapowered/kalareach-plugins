@@ -18,7 +18,8 @@ version control.
 
 `development/` is the exception. It is a complete, really signed generation committed as a fixture,
 so the core repository's catalogue sync has something to verify against without a signing
-environment.
+environment. A tester generation, signed under a tester root, is committed beside it under
+`tester/` at the signing ceremony; see [The tester root](../docs/pipeline.md#the-tester-root).
 
 Its keys are development keys, and nothing else about it should be read as a release:
 
