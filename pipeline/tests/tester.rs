@@ -232,9 +232,60 @@ fn real_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).expect("the path resolves")
 }
 
-/// Every entry under a directory by its path below it: a folder as `None` (an empty one too), a
-/// file with all its bytes.
-fn snapshot(directory: &Path) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+/// One entry of a [`snapshot`]: what a refused command must leave as it was.
+#[derive(PartialEq, Eq)]
+enum Entry {
+    /// A folder (an empty one too) with its mode.
+    Folder(u32),
+    /// A file with its mode and all its bytes.
+    File(u32, Vec<u8>),
+    /// A link with the place it points to; a link is never read through.
+    Link(PathBuf),
+    /// Something that is no file, folder or link, such as a named pipe: its mode alone, never read.
+    Other(u32),
+}
+
+/// What a failed comparison prints of an entry: never the bytes of a file, so that a key does not
+/// reach a log, but their count and a hash of them, which differ where the bytes do.
+impl std::fmt::Debug for Entry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
+        match self {
+            Self::Folder(mode) => write!(formatter, "a folder of mode {mode:o}"),
+            Self::File(mode, bytes) => {
+                let mut hasher = DefaultHasher::new();
+                bytes.hash(&mut hasher);
+                write!(
+                    formatter,
+                    "a file of mode {mode:o} with {} bytes, hash {:x}",
+                    bytes.len(),
+                    hasher.finish()
+                )
+            }
+            Self::Link(target) => write!(formatter, "a link to {}", target.display()),
+            Self::Other(mode) => write!(formatter, "a special file of mode {mode:o}"),
+        }
+    }
+}
+
+/// The permission bits of an entry, or 0 where the system has none.
+fn mode_of(metadata: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        metadata.permissions().mode() & 0o7777
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        0
+    }
+}
+
+/// Every entry under a directory by its path below it: a folder with its mode (an empty one too), a
+/// file with its mode and all its bytes, a link with its target.
+fn snapshot(directory: &Path) -> std::collections::BTreeMap<String, Entry> {
     let mut entries = std::collections::BTreeMap::new();
     let mut pending = vec![directory.to_path_buf()];
     while let Some(next) = pending.pop() {
@@ -245,14 +296,19 @@ fn snapshot(directory: &Path) -> std::collections::BTreeMap<String, Option<Vec<u
                 .expect("a path below the directory")
                 .display()
                 .to_string();
-            let kind = std::fs::symlink_metadata(&path)
-                .expect("an entry has metadata")
-                .file_type();
-            if kind.is_dir() {
-                entries.insert(name, None);
+            let metadata = std::fs::symlink_metadata(&path).expect("an entry has metadata");
+            let kind = metadata.file_type();
+            if kind.is_symlink() {
+                let target = std::fs::read_link(&path).expect("the link reads");
+                entries.insert(name, Entry::Link(target));
+            } else if kind.is_dir() {
+                entries.insert(name, Entry::Folder(mode_of(&metadata)));
                 pending.push(path);
+            } else if kind.is_file() {
+                let bytes = std::fs::read(&path).expect("the file reads");
+                entries.insert(name, Entry::File(mode_of(&metadata), bytes));
             } else {
-                entries.insert(name, Some(std::fs::read(&path).expect("the file reads")));
+                entries.insert(name, Entry::Other(mode_of(&metadata)));
             }
         }
     }
