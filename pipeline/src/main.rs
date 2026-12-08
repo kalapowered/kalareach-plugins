@@ -335,6 +335,9 @@ async fn write_root(root: &std::path::Path, args: &RootArgs) -> Result<()> {
         }
         (None, days) => expires_in(days.unwrap_or(3650))?,
     };
+    if kind == RootKind::Tester {
+        refuse_a_far_date(expires)?;
+    }
     let signed = keys::build_root(&signing, expires).await?;
     if kind == RootKind::Tester {
         TesterRoots::write_copy(&signing.path, &identifiers)?;
@@ -462,6 +465,7 @@ fn hold_to_the_tester_limit(
         .map(|loaded| loaded.package.manifest.plugin_id().to_string())
         .collect();
     tester::refuse_other_packages(&packages)?;
+    refuse_a_far_date(expires)?;
     if expires != root.expires {
         return Err(Error::Signing {
             detail: format!(
@@ -691,6 +695,9 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
         }
         (None, RootKind::Other) => parse_time(kalareach_catalogue::development::ROOT_EXPIRES)?,
     };
+    if kind == RootKind::Tester {
+        refuse_a_far_date(expires)?;
+    }
     let signed = keys::rotate_root(&previous, &previous_sources, next, expires).await?;
     if kind == RootKind::Tester {
         for folder in &folders {
@@ -850,7 +857,33 @@ fn bench(root: &std::path::Path, args: &BenchArgs) -> Result<()> {
     Ok(())
 }
 
+/// How far ahead a tester root, or a generation under one, may expire: twenty-four months. A date
+/// further off is read as a slip of the year, and refused.
+fn refuse_a_far_date(expires: Timestamp) -> Result<()> {
+    let limit = Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .checked_add(Span::new().months(24))
+        .map_err(|error| Error::Layout {
+            detail: format!("the latest date of a tester root cannot be worked out: {error}"),
+        })?
+        .timestamp();
+    if expires > limit {
+        return Err(Error::Layout {
+            detail: format!(
+                "{expires} is more than 24 months ahead: a tester root's date lies within 24 \
+                 months, so a date further off is taken for a slip of the year"
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn expires_in(days: i64) -> Result<Timestamp> {
+    if days < 1 {
+        return Err(Error::Layout {
+            detail: format!("{days} days is not an expiry: a count of days is 1 or more"),
+        });
+    }
     // A timestamp carries no calendar, so an expiry is expressed in hours.
     Timestamp::now()
         .checked_add(Span::new().hours(days.saturating_mul(24)))

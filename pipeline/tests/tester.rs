@@ -9,16 +9,45 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use kalareach_catalogue::{packages, repository_root};
 
-const FUTURE: &str = "2046-10-01T00:00:00Z";
-const LATER: &str = "2047-03-01T00:00:00Z";
 const PAST: &str = "2020-01-01T00:00:00Z";
 const CODEX: &str = "kalareach/codex";
 const CLAUDE_CODE: &str = "kalareach/claude-code";
 const THIRD: &str = "kalareach/gemini-cli";
+
+/// The start of the day `months` months from now, as an RFC 3339 time.
+fn months_ahead(months: i64) -> String {
+    Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .checked_add(jiff::Span::new().months(months))
+        .expect("a date months ahead")
+        .start_of_day()
+        .expect("the start of a day")
+        .timestamp()
+        .to_string()
+}
+
+/// A date a tester root may name: twelve months from now.
+fn future() -> &'static str {
+    static DATE: OnceLock<String> = OnceLock::new();
+    DATE.get_or_init(|| months_ahead(12)).as_str()
+}
+
+/// Another such date, two months after [`future`].
+fn later() -> &'static str {
+    static DATE: OnceLock<String> = OnceLock::new();
+    DATE.get_or_init(|| months_ahead(14)).as_str()
+}
+
+/// A date more than 24 months from now, which a tester root refuses.
+fn far() -> &'static str {
+    static DATE: OnceLock<String> = OnceLock::new();
+    DATE.get_or_init(|| months_ahead(26)).as_str()
+}
 
 fn real_root() -> PathBuf {
     repository_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the repository root is above us")
@@ -296,11 +325,11 @@ impl Workspace {
         self.run(&[&["root", "--signing-dir", text(keys)][..], extra].concat())
     }
 
-    /// Throwaway keys and a root over them with the date `FUTURE`. The list of tester key
+    /// Throwaway keys and a root over them with the date `future()`. The list of tester key
     /// identifiers does not name them, so the root is another root until a case plants them.
     fn signer(&self, name: &str) -> Signer {
         let keys = self.keys(name);
-        let output = self.write_root(&keys, &["--expires-at", FUTURE]);
+        let output = self.write_root(&keys, &["--expires-at", future()]);
         assert!(output.status.success(), "the root: {}", stderr(&output));
         let intended = self.base.join(format!("{name}-intended-root.json"));
         std::fs::copy(keys.join("root.json"), &intended).expect("the root copies");
@@ -362,13 +391,13 @@ fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
     let tester = workspace.tester();
 
     let two = workspace.generation("two");
-    let output = workspace.tester_build(&tester, &two, &[CODEX, CLAUDE_CODE], FUTURE);
+    let output = workspace.tester_build(&tester, &two, &[CODEX, CLAUDE_CODE], future());
     assert!(output.status.success(), "{}", stderr(&output));
     let verified = workspace.run(&["verify", text(&two)]);
     assert!(verified.status.success(), "{}", stderr(&verified));
 
     let three = workspace.generation("three");
-    let output = workspace.tester_build(&tester, &three, &[CODEX, CLAUDE_CODE, THIRD], FUTURE);
+    let output = workspace.tester_build(&tester, &three, &[CODEX, CLAUDE_CODE, THIRD], future());
     assert!(
         !output.status.success(),
         "a third package was signed under a tester root"
@@ -378,7 +407,7 @@ fn a_tester_root_signs_the_two_packages_and_refuses_every_other() {
     assert!(message.contains("tester root"), "{message}");
 
     let only = workspace.generation("only");
-    let output = workspace.tester_build(&tester, &only, &[THIRD], FUTURE);
+    let output = workspace.tester_build(&tester, &only, &[THIRD], future());
     assert!(
         !output.status.success(),
         "a package other than the two was signed under a tester root"
@@ -407,7 +436,7 @@ fn a_root_with_some_of_its_keys_listed_is_refused() {
         "a root with some keys listed was named: {}",
         stdout(&output)
     );
-    let output = workspace.write_root(&signer.keys, &["--expires-at", FUTURE]);
+    let output = workspace.write_root(&signer.keys, &["--expires-at", future()]);
     assert!(
         !output.status.success(),
         "a root was written over a mixed set of keys"
@@ -521,7 +550,7 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
     );
 
     let unselected = workspace.generation("unselected");
-    let output = workspace.tester_build(&tester, &unselected, &[], FUTURE);
+    let output = workspace.tester_build(&tester, &unselected, &[], future());
     assert!(
         !output.status.success(),
         "a tester root signed every package of the repository"
@@ -563,7 +592,7 @@ fn naming_key_identifiers_prints_no_private_key_and_writes_nothing() {
         assert!(printed.contains(identifier.as_str()), "{printed}");
     }
     assert!(printed.contains("version 1"), "{printed}");
-    assert!(printed.contains(FUTURE), "{printed}");
+    assert!(printed.contains(future()), "{printed}");
     assert!(printed.contains("listed"), "{printed}");
     for role in ["root", "targets", "snapshot", "timestamp"] {
         let key =
@@ -596,7 +625,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         identifiers: Vec::new(),
     };
     let refused = workspace.generation("wrong-keys");
-    let output = workspace.tester_build(&wrong, &refused, &selected, FUTURE);
+    let output = workspace.tester_build(&wrong, &refused, &selected, future());
     assert!(
         !output.status.success(),
         "a tester root signed under another root's name"
@@ -618,7 +647,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         identifiers: Vec::new(),
     };
     let refused = workspace.generation("wrong-version");
-    let output = workspace.tester_build(&wrong, &refused, &selected, FUTURE);
+    let output = workspace.tester_build(&wrong, &refused, &selected, future());
     assert!(
         !output.status.success(),
         "a root was signed under another version's name"
@@ -636,7 +665,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
         &refused,
         &[
             "--expires-at",
-            FUTURE,
+            future(),
             "--package",
             CODEX,
             "--package",
@@ -682,7 +711,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
 
     // The root that is intended signs.
     let signed = workspace.generation("intended");
-    let output = workspace.tester_build(&tester, &signed, &selected, FUTURE);
+    let output = workspace.tester_build(&tester, &signed, &selected, future());
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
@@ -728,16 +757,16 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
         "a refused root wrote into the signing folder"
     );
 
-    let output = workspace.write_root(&tester.keys, &["--expires-at", LATER]);
+    let output = workspace.write_root(&tester.keys, &["--expires-at", later()]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains(LATER), "{}", stdout(&output));
-    let date: Timestamp = LATER.parse().expect("a time");
+    assert!(stdout(&output).contains(later()), "{}", stdout(&output));
+    let date: Timestamp = later().parse().expect("a time");
     assert_eq!(expiry(&root_file), date);
 
     // The copy that was made for the first date is not this root: its date is another, and the
     // generation is refused although the keys and the version are the same.
     let refused = workspace.generation("refused");
-    let output = workspace.tester_build(&tester, &refused, &selected, LATER);
+    let output = workspace.tester_build(&tester, &refused, &selected, later());
     assert!(
         !output.status.success(),
         "a generation was signed with a stale copy of the root"
@@ -757,7 +786,7 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
         intended: tampered,
         identifiers: Vec::new(),
     };
-    let output = workspace.tester_build(&wrong, &refused, &selected, LATER);
+    let output = workspace.tester_build(&wrong, &refused, &selected, later());
     assert!(
         !output.status.success(),
         "a generation was signed under a root that differs in its signatures"
@@ -791,13 +820,14 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
         stderr(&output)
     );
     for (wrong, words) in [
-        (FUTURE, "a tester root has one date"),
+        (future(), "a tester root has one date"),
         (PAST, "is in the past"),
     ] {
         let output = workspace.tester_build(&tester, &refused, &selected, wrong);
         assert!(
             !output.status.success(),
-            "a tester generation was signed for {wrong}, and the root expires {LATER}"
+            "a tester generation was signed for {wrong}, and the root expires {}",
+            later()
         );
         assert!(
             stderr(&output).contains(words),
@@ -811,9 +841,9 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
     );
 
     let out = workspace.generation("signed");
-    let output = workspace.tester_build(&tester, &out, &selected, LATER);
+    let output = workspace.tester_build(&tester, &out, &selected, later());
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains(LATER), "{}", stdout(&output));
+    assert!(stdout(&output).contains(later()), "{}", stdout(&output));
     for role in ["root", "targets", "snapshot", "timestamp"] {
         assert_eq!(
             expiry(&out.join("metadata").join(format!("{role}.json"))),
@@ -969,7 +999,7 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
             !message.contains(&good) && !message.contains(&short) && !message.contains(&upper),
             "{form}: the refusal holds a piece of the list: {message}"
         );
-        let output = workspace.write_root(&signer.keys, &["--expires-at", FUTURE]);
+        let output = workspace.write_root(&signer.keys, &["--expires-at", future()]);
         assert!(
             !output.status.success(),
             "a root was written under a list with {form}"
@@ -1029,7 +1059,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
     // The root of a tester root, with the argument that can only refuse, leaves its copy.
     let output = workspace.write_root(
         &tester.keys,
-        &["--expires-at", FUTURE, "--require-tester-root"],
+        &["--expires-at", future(), "--require-tester-root"],
     );
     assert!(output.status.success(), "{}", stderr(&output));
     std::fs::copy(tester.keys.join("root.json"), &tester.intended).expect("the root copies");
@@ -1052,7 +1082,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
     // A checkout from before the identifiers were listed names none of them.
     workspace.plant(&[]);
     let refused = workspace.generation("refused");
-    let output = workspace.tester_build(&tester, &refused, &[CODEX, CLAUDE_CODE, THIRD], FUTURE);
+    let output = workspace.tester_build(&tester, &refused, &[CODEX, CLAUDE_CODE, THIRD], future());
     assert!(
         !output.status.success(),
         "a third package was signed in a checkout that lacks the list"
@@ -1074,7 +1104,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
             stdout(&output)
         );
     }
-    let output = workspace.tester_build(&tester, &refused, &[], FUTURE);
+    let output = workspace.tester_build(&tester, &refused, &[], future());
     assert!(
         !output.status.success(),
         "a generation of every package was signed in a checkout that lacks the list"
@@ -1099,7 +1129,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
     // Keys that no list names make an ordinary root, and the argument refuses before it writes.
     let fresh = workspace.keys("fresh-keys");
     let before = snapshot(&fresh);
-    let output = workspace.write_root(&fresh, &["--expires-at", FUTURE, "--require-tester-root"]);
+    let output = workspace.write_root(&fresh, &["--expires-at", future(), "--require-tester-root"]);
     assert!(
         !output.status.success(),
         "a root was written over keys that make an ordinary root"
@@ -1175,7 +1205,7 @@ fn a_list_at_a_link_is_refused() {
             "--signing-dir",
             text(&signer.keys),
             "--expires-at",
-            FUTURE,
+            future(),
         ],
     ] {
         let output = workspace.run(&arguments);
@@ -1210,7 +1240,7 @@ fn a_list_at_a_link_is_refused() {
             "--signing-dir",
             text(&signer.keys),
             "--expires-at",
-            FUTURE,
+            future(),
         ],
     ] {
         let output = workspace.run(&arguments);
@@ -1243,7 +1273,7 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
     let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
     let unlisted = workspace.signer("unlisted-next-keys");
     let next = workspace.signer("listed-next-keys");
-    let arguments = ["--expires-at", LATER, "--require-tester-root"];
+    let arguments = ["--expires-at", later(), "--require-tester-root"];
     let state = || {
         (
             snapshot(&tester.keys),
@@ -1297,7 +1327,7 @@ fn a_rotation_under_a_tester_root_is_held_to_the_limit() {
         "{}",
         stdout(&output)
     );
-    let date: Timestamp = LATER.parse().expect("a time");
+    let date: Timestamp = later().parse().expect("a time");
     assert_eq!(expiry(&roots.join("2.root.json")), date);
     assert_eq!(
         std::fs::read(roots.join("2.root.json")).expect("the root reads"),
@@ -1322,7 +1352,7 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
     let second = workspace.keys("chain-second-keys");
     let roots = workspace.roots_folder("chain-roots", &first.keys.join("root.json"));
     // While no list names either set, the rotation is that of an ordinary root.
-    let output = workspace.rotate(&first.keys, &second, &roots, &["--expires-at", LATER]);
+    let output = workspace.rotate(&first.keys, &second, &roots, &["--expires-at", later()]);
     assert!(output.status.success(), "{}", stderr(&output));
 
     // A signing folder made by hand: the second keys and the whole chain.
@@ -1346,7 +1376,7 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
         identifiers: Vec::new(),
     };
     let out = workspace.generation("chain");
-    let output = workspace.tester_build(&signer, &out, &[CODEX, CLAUDE_CODE], LATER);
+    let output = workspace.tester_build(&signer, &out, &[CODEX, CLAUDE_CODE], later());
     assert!(
         !output.status.success(),
         "a generation was signed over a chain that rotated to keys no list names"
@@ -1498,7 +1528,7 @@ fn naming_the_identifiers_of_a_folder_classifies_as_a_build_does() {
         &mixed,
         &workspace.generation("mixed"),
         &[CODEX, CLAUDE_CODE],
-        FUTURE,
+        future(),
     );
     for (what, output) in [("key-identifiers", named), ("build", built)] {
         assert!(
@@ -1561,7 +1591,7 @@ fn a_list_that_names_a_development_key_refuses_every_command() {
                 "--signing-dir",
                 text(&fresh),
                 "--expires-at",
-                FUTURE,
+                future(),
             ],
         ),
         (
@@ -1645,4 +1675,91 @@ fn a_list_that_names_a_development_key_refuses_every_command() {
         "a copy that names a development key was read"
     );
     assert!(stderr(&output).contains(words), "{}", stderr(&output));
+}
+
+/// A date of a tester root, of a generation under one and of a rotation of one lies within 24
+/// months, so a slip of the year is refused; another root takes a far date as before. A count of
+/// days below one is refused for every root.
+#[test]
+fn a_tester_date_lies_within_24_months_and_a_count_of_days_is_one_or_more() {
+    let workspace = Workspace::new();
+    let tester = workspace.tester();
+    let next = workspace.signer("next-keys");
+    let other = workspace.signer("other-keys");
+    let roots = workspace.roots_folder("roots", &tester.keys.join("root.json"));
+    let all: Vec<String> = tester
+        .identifiers
+        .iter()
+        .chain(&next.identifiers)
+        .cloned()
+        .collect();
+    workspace.plant(&all);
+    let far_words = "is more than 24 months ahead";
+
+    let before = (
+        snapshot(&tester.keys),
+        snapshot(&next.keys),
+        snapshot(&roots),
+    );
+    let output = workspace.write_root(&tester.keys, &["--expires-at", far()]);
+    assert!(
+        !output.status.success(),
+        "a tester root was written for a far date"
+    );
+    assert!(stderr(&output).contains(far_words), "{}", stderr(&output));
+    let out = workspace.generation("far");
+    let output = workspace.tester_build(&tester, &out, &[CODEX, CLAUDE_CODE], far());
+    assert!(
+        !output.status.success(),
+        "a tester generation was signed for a far date"
+    );
+    assert!(stderr(&output).contains(far_words), "{}", stderr(&output));
+    let output = workspace.rotate(&tester.keys, &next.keys, &roots, &["--expires-at", far()]);
+    assert!(
+        !output.status.success(),
+        "a tester root was rotated to a far date"
+    );
+    assert!(stderr(&output).contains(far_words), "{}", stderr(&output));
+    assert_eq!(
+        before,
+        (
+            snapshot(&tester.keys),
+            snapshot(&next.keys),
+            snapshot(&roots)
+        ),
+        "a refused command wrote"
+    );
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    // Another root takes the date as it did.
+    let output = workspace.write_root(&other.keys, &["--expires-at", far()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // A count of days below one is no expiry, for any root.
+    for days in ["--expires-in-days=0", "--expires-in-days=-3"] {
+        let output = workspace.write_root(&other.keys, &[days]);
+        assert!(!output.status.success(), "a root was written for {days}");
+        assert!(
+            stderr(&output).contains("a count of days is 1 or more"),
+            "{days}: {}",
+            stderr(&output)
+        );
+        let output = workspace.build(&other, &out, &["--package", CODEX, days]);
+        assert!(
+            !output.status.success(),
+            "a generation was signed for {days}"
+        );
+        assert!(
+            stderr(&output).contains("a count of days is 1 or more"),
+            "{days}: {}",
+            stderr(&output)
+        );
+    }
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
 }
