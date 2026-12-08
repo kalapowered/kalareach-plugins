@@ -111,6 +111,45 @@ pub struct Repository {
     pub builds: crate::builds::Builds,
 }
 
+impl Repository {
+    /// Narrows the repository to the packages `wanted` names, each as `publisher/name`, and to the
+    /// publishers those packages belong to, so a generation built from it holds exactly them. An
+    /// empty list leaves the repository whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Layout`] naming the first package the repository does not hold. Nothing is
+    /// removed then.
+    pub fn select(&mut self, wanted: &[String]) -> Result<()> {
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        for name in wanted {
+            let held = self
+                .packages
+                .iter()
+                .any(|loaded| loaded.package.manifest.plugin_id().as_str() == name.as_str());
+            if !held {
+                return Err(Error::Layout {
+                    detail: format!("{name} is not a package of this repository"),
+                });
+            }
+        }
+        self.packages.retain(|loaded| {
+            wanted
+                .iter()
+                .any(|name| loaded.package.manifest.plugin_id().as_str() == name.as_str())
+        });
+        let publishers: Vec<String> = self
+            .packages
+            .iter()
+            .map(|loaded| loaded.package.manifest.publisher_id.to_string())
+            .collect();
+        self.publishers.retain(|id, _| publishers.contains(id));
+        Ok(())
+    }
+}
+
 /// One package that did not validate.
 #[derive(Debug)]
 pub struct Rejected {
