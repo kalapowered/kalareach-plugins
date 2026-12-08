@@ -1999,6 +1999,65 @@ fn a_file_that_does_not_read_is_named_by_its_place_and_never_quoted() {
     );
 }
 
+/// An error about a root or a key names the real path of its file, and for a numbered root the
+/// version, and a rotation names a bad key by its path.
+#[test]
+fn an_error_names_the_real_path_of_a_root_and_of_a_key() {
+    const MARKER: &str = "MARKER-3b91f2-NOT-A-KEY";
+    let workspace = Workspace::new();
+    let signer = workspace.signer("named-keys");
+
+    // A folder that holds a good version 1 and a version 2 that does not read.
+    let hand = workspace.base.join("named-hand");
+    std::fs::create_dir_all(&hand).expect("the folder");
+    for role in ["root", "targets", "snapshot", "timestamp"] {
+        let name = format!("{role}.pem");
+        std::fs::copy(signer.keys.join(&name), hand.join(&name)).expect("the key copies");
+    }
+    std::fs::copy(&signer.intended, hand.join("1.root.json")).expect("the root copies");
+    for name in ["2.root.json", "root.json"] {
+        std::fs::write(hand.join(name), format!("{{\"signed\": {MARKER}}}")).expect("a root");
+    }
+    let mixed = Signer {
+        keys: hand.clone(),
+        intended: signer.intended.clone(),
+        identifiers: Vec::new(),
+    };
+    let out = workspace.generation("named");
+    let output = workspace.build(&mixed, &out, &["--package", CODEX]);
+    assert!(
+        !output.status.success(),
+        "a root that does not read was read"
+    );
+    let named = real_path(&hand).join("2.root.json");
+    assert!(
+        stderr(&output).contains(&format!(
+            "{} is not a root document: it does not read at line",
+            named.display()
+        )) && !stderr(&output).contains("MARKER"),
+        "{}",
+        stderr(&output)
+    );
+
+    // A rotation names a next key that does not read by the path of its file.
+    let next = workspace.keys("named-next-keys");
+    std::fs::write(next.join("timestamp.pem"), format!("{MARKER}\n")).expect("the key writes");
+    let roots = workspace.roots_folder("named-roots", &signer.intended);
+    let output = workspace.rotate(&signer.keys, &next, &roots, &["--expires-at", later()]);
+    assert!(
+        !output.status.success(),
+        "a key that does not read was read"
+    );
+    assert!(
+        stderr(&output).contains(&format!(
+            "{} cannot be read as a signing key",
+            real_path(&next).join("timestamp.pem").display()
+        )) && !stderr(&output).contains("MARKER"),
+        "{}",
+        stderr(&output)
+    );
+}
+
 /// Naming the identifiers of a signing folder classifies as a build does: where the folder holds a
 /// root, the key files and every root decide, and keys beside a root over other keys are a mixed
 /// set that is refused in the same words; before a root exists the key files decide, which is what

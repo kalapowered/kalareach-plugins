@@ -620,19 +620,30 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
     let (&highest, bytes) = roots.iter().next_back().ok_or_else(|| Error::Layout {
         detail: format!("{} holds no numbered root", args.roots_dir.display()),
     })?;
-    let previous = tester::parse_root(
-        bytes,
-        &format!("{highest}.root.json of {}", args.roots_dir.display()),
-    )?;
-    // The folders that hold the keys, as they are named.
+    let root_place = |version: u64| {
+        args.roots_dir
+            .join(format!("{version}.root.json"))
+            .display()
+            .to_string()
+    };
+    let previous = tester::parse_root(bytes, &root_place(highest))?;
+    // The folders that hold the keys, as they are named, and where each key is kept.
     let mut folders: Vec<SigningDirectory> = Vec::new();
-    let (previous_sources, next) = if args.development {
+    let (previous_sources, previous_places, next, next_places) = if args.development {
         let epoch = args.epoch.ok_or_else(|| Error::Signing {
             detail: "--epoch names the keys of the root being replaced".to_owned(),
         })?;
+        let places = |epoch: u32| -> Vec<String> {
+            keys::ROLE_KEY_FILES
+                .iter()
+                .map(|(role, _)| format!("the development {role} key of epoch {epoch}"))
+                .collect()
+        };
         (
             kalareach_catalogue::development::key_sources(epoch)?,
+            places(epoch),
             kalareach_catalogue::development::role_sources(epoch.saturating_add(1))?,
+            places(epoch.saturating_add(1)),
         )
     } else {
         keys::refuse_keys_in_tree(root)?;
@@ -647,7 +658,16 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
             })?;
         folders.push(SigningDirectory::open(current, root)?);
         folders.push(SigningDirectory::open(next, root)?);
-        (folders[0].key_sources()?, folders[1].role_sources())
+        let next_places = keys::ROLE_KEY_FILES
+            .iter()
+            .map(|(role, _)| folders[1].key_path(*role).display().to_string())
+            .collect();
+        (
+            folders[0].key_sources()?,
+            folders[0].key_places(),
+            folders[1].role_sources(),
+            next_places,
+        )
     };
 
     // What the rotation classifies: the keys, the next keys and every root of the roots folder and
@@ -661,22 +681,18 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
     }
     let form = keys::common_form(files, "the signing folders of a rotation")?;
     let mut identifiers = BTreeSet::new();
-    for (index, source) in previous_sources.iter().enumerate() {
-        let place = format!("the key {} of the root being replaced", index + 1);
-        identifiers.insert(tester::identifier_of_source(source.as_ref(), &place).await?);
+    for (source, place) in previous_sources.iter().zip(&previous_places) {
+        identifiers.insert(tester::identifier_of_source(source.as_ref(), place).await?);
     }
-    for (role, source) in &next {
-        let place = format!("the next {role} key");
-        identifiers.insert(tester::identifier_of_source(source.as_ref(), &place).await?);
+    for ((_, source), place) in next.iter().zip(&next_places) {
+        identifiers.insert(tester::identifier_of_source(source.as_ref(), place).await?);
     }
     for (version, bytes) in &roots {
-        let name = format!("{version}.root.json of {}", args.roots_dir.display());
-        identifiers.extend(RootIdentity::parse(bytes, &name)?.identifiers());
+        identifiers.extend(RootIdentity::parse(bytes, &root_place(*version))?.identifiers());
     }
     for folder in &folders {
         if folder.root_path().is_file() {
-            for bytes in folder.roots()? {
-                let name = format!("a root of {}", folder.path.display());
+            for (name, bytes) in folder.roots()? {
                 identifiers.extend(RootIdentity::parse(&bytes, &name)?.identifiers());
             }
         }

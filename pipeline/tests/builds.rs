@@ -1743,7 +1743,7 @@ async fn signed_without_checks(
         .roots()
         .expect("the roots read")
         .last()
-        .cloned()
+        .map(|(_, bytes)| bytes.clone())
         .expect("the signing material holds a root");
     std::fs::write(out.join("root.json"), &root_bytes).expect("the trust root writes");
     let version = std::num::NonZeroU64::new(1).expect("one is not zero");

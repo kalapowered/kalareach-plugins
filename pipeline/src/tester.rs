@@ -481,8 +481,8 @@ pub struct Held {
 pub async fn hold(signing: &dyn SigningMaterial) -> Result<Held> {
     let mut identifiers = keys_of(signing).await?;
     let mut highest = None;
-    for bytes in signing.roots()? {
-        let identity = RootIdentity::parse(&bytes, "root.json")?;
+    for (name, bytes) in signing.roots()? {
+        let identity = RootIdentity::parse(&bytes, &name)?;
         identifiers.extend(identity.identifiers());
         highest = Some(identity);
     }

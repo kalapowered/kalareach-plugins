@@ -163,7 +163,11 @@ pub async fn build(
         });
     }
     let key_sources = signing.key_sources()?;
-    let roots = signing.roots()?;
+    let roots: Vec<Vec<u8>> = signing
+        .roots()?
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .collect();
     let root_bytes = roots.last().cloned().ok_or_else(|| Error::Layout {
         detail: "the signing material holds no root".to_owned(),
     })?;

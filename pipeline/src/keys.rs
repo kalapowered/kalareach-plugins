@@ -558,12 +558,13 @@ pub trait SigningMaterial {
     fn key_form(&self) -> Result<KeyForm>;
 
     /// Returns every root a generation ships, as the files they are written as, from version 1 to
-    /// the highest. The last is the root the generation is signed under.
+    /// the highest, each with the name of where it is kept (a file's path, which carries the
+    /// version of a numbered root). The last is the root the generation is signed under.
     ///
     /// # Errors
     ///
     /// Returns an error when a root cannot be read.
-    fn roots(&self) -> Result<Vec<Vec<u8>>>;
+    fn roots(&self) -> Result<Vec<(String, Vec<u8>)>>;
 }
 
 impl SigningMaterial for SigningDirectory {
@@ -584,7 +585,7 @@ impl SigningMaterial for SigningDirectory {
 
     /// The roots in the directory: `1.root.json` to the highest where the directory holds them,
     /// and `root.json` alone where it holds one root. `root.json` is the highest in either case.
-    fn roots(&self) -> Result<Vec<Vec<u8>>> {
+    fn roots(&self) -> Result<Vec<(String, Vec<u8>)>> {
         let current = crate::read(&self.root_path())?;
         let mut numbered: Vec<(u64, PathBuf)> = Vec::new();
         for entry in std::fs::read_dir(&self.path).map_err(|source| Error::Io {
@@ -607,14 +608,14 @@ impl SigningMaterial for SigningDirectory {
             }
         }
         if numbered.is_empty() {
-            return Ok(vec![current]);
+            return Ok(vec![(self.root_path().display().to_string(), current)]);
         }
         numbered.sort();
         let mut roots = Vec::new();
         for (_, path) in &numbered {
-            roots.push(crate::read(path)?);
+            roots.push((path.display().to_string(), crate::read(path)?));
         }
-        if roots.last() != Some(&current) {
+        if roots.last().map(|(_, bytes)| bytes) != Some(&current) {
             return Err(Error::Signing {
                 detail: format!(
                     "{} is not the highest of the numbered roots beside it",

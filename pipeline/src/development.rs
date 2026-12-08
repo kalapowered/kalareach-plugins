@@ -193,8 +193,18 @@ impl crate::keys::SigningMaterial for DevelopmentSigning {
         Ok(KeyForm::Plain)
     }
 
-    fn roots(&self) -> crate::Result<Vec<Vec<u8>>> {
-        Ok(self.roots.clone())
+    fn roots(&self) -> crate::Result<Vec<(String, Vec<u8>)>> {
+        Ok(self
+            .roots
+            .iter()
+            .enumerate()
+            .map(|(index, bytes)| {
+                (
+                    format!("the development root of version {}", index + 1),
+                    bytes.clone(),
+                )
+            })
+            .collect())
     }
 }
 
