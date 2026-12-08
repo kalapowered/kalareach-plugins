@@ -469,7 +469,7 @@ fn a_root_with_some_of_its_keys_listed_is_refused() {
         stderr(&output)
     );
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -705,7 +705,7 @@ fn a_root_other_than_the_intended_one_signs_nothing() {
     );
 
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -836,7 +836,7 @@ fn the_one_date_stands_in_the_root_and_in_every_role() {
         );
     }
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -1122,7 +1122,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
         stdout(&named)
     );
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -1160,7 +1160,7 @@ fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
         stderr(&output)
     );
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -1388,7 +1388,7 @@ fn a_chain_rotated_to_unlisted_keys_reads_as_mixed_and_build_refuses() {
         stderr(&output)
     );
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 }
@@ -1451,7 +1451,7 @@ fn a_file_that_does_not_read_is_named_by_its_place_and_never_quoted() {
         }
     }
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -1730,7 +1730,7 @@ fn a_tester_date_lies_within_24_months_and_a_count_of_days_is_one_or_more() {
         "a refused command wrote"
     );
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 
@@ -1759,7 +1759,7 @@ fn a_tester_date_lies_within_24_months_and_a_count_of_days_is_one_or_more() {
         );
     }
     assert!(
-        names_in(&workspace.generations()).is_empty(),
+        snapshot(&workspace.generations()).is_empty(),
         "a refused generation left something behind"
     );
 }
