@@ -109,6 +109,48 @@ fn files_under(directory: &Path) -> std::collections::BTreeMap<String, u64> {
     files
 }
 
+/// The path with every link resolved, which is how the command names a list it read.
+fn real_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).expect("the path resolves")
+}
+
+/// Every entry under a directory by its path below it: a folder as `None` (an empty one too), a
+/// file with all its bytes.
+fn snapshot(directory: &Path) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+    let mut entries = std::collections::BTreeMap::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).expect("the directory reads") {
+            let path = entry.expect("a readable entry").path();
+            let name = path
+                .strip_prefix(directory)
+                .expect("a path below the directory")
+                .display()
+                .to_string();
+            let kind = std::fs::symlink_metadata(&path)
+                .expect("an entry has metadata")
+                .file_type();
+            if kind.is_dir() {
+                entries.insert(name, None);
+                pending.push(path);
+            } else {
+                entries.insert(name, Some(std::fs::read(&path).expect("the file reads")));
+            }
+        }
+    }
+    entries
+}
+
+/// The identifiers a list names: its lines that are not comments or blank.
+fn listed_in(path: &Path) -> BTreeSet<String> {
+    std::fs::read_to_string(path)
+        .expect("the list reads")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The packages a generation ships, as `publisher/name`, from its targets.
 fn packages_shipped(generation: &Path) -> BTreeSet<String> {
     let mut shipped = BTreeSet::new();
@@ -343,7 +385,8 @@ fn a_root_with_some_of_its_keys_listed_is_refused() {
         "a root was written over a mixed set of keys"
     );
     assert!(
-        stderr(&output).contains("tester-roots.txt"),
+        stderr(&output).contains("2 of the 4 key identifiers of this root stand in the lists")
+            && stderr(&output).contains("through all its keys or through none"),
         "{}",
         stderr(&output)
     );
@@ -363,7 +406,8 @@ fn a_root_with_some_of_its_keys_listed_is_refused() {
         "a generation was signed under a mixed set of keys"
     );
     assert!(
-        stderr(&output).contains("tester-roots.txt"),
+        stderr(&output).contains("2 of the 4 key identifiers of this root stand in the lists")
+            && stderr(&output).contains("through all its keys or through none"),
         "{}",
         stderr(&output)
     );
@@ -376,7 +420,7 @@ fn a_root_with_some_of_its_keys_listed_is_refused() {
     let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("a tester root"),
+        stdout(&output).contains("kind: a tester root"),
         "{}",
         stdout(&output)
     );
@@ -398,7 +442,20 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
         &["--package", CODEX, "--package", CLAUDE_CODE],
     );
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(!stdout(&output).contains("tester"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("kind: an ordinary root")
+            && !stdout(&output).contains("a tester root"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stdout(&output).contains(&format!(
+            "list read: {}",
+            real_path(&workspace.repository.join("tester-roots.txt")).display()
+        )),
+        "{}",
+        stdout(&output)
+    );
 
     let three = workspace.generation("three");
     let output = workspace.build(
@@ -422,14 +479,15 @@ fn a_root_is_a_tester_root_by_its_key_identifiers_alone() {
     let listed = workspace.run(&["key-identifiers", "--signing-dir", text(&other.keys)]);
     assert!(listed.status.success(), "{}", stderr(&listed));
     assert!(
-        stdout(&listed).contains("not a tester root"),
+        stdout(&listed).contains("kind: an ordinary root"),
         "{}",
         stdout(&listed)
     );
     let listed = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
     assert!(listed.status.success(), "{}", stderr(&listed));
     assert!(
-        stdout(&listed).contains("a tester root") && !stdout(&listed).contains("not a tester root"),
+        stdout(&listed).contains("kind: a tester root")
+            && !stdout(&listed).contains("an ordinary root"),
         "{}",
         stdout(&listed)
     );
@@ -841,7 +899,7 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
     let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("a tester root") && !stdout(&output).contains("not a tester root"),
+        stdout(&output).contains("kind: a tester root"),
         "{}",
         stdout(&output)
     );
@@ -852,7 +910,7 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
         let output = workspace.run(&["key-identifiers", "--signing-dir", text(&signer.keys)]);
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(
-            stdout(&output).contains("not a tester root"),
+            stdout(&output).contains("kind: an ordinary root"),
             "{}",
             stdout(&output)
         );
@@ -868,5 +926,215 @@ fn a_list_that_cannot_be_read_whole_is_refused_with_its_place() {
         stderr(&output).contains("tester-roots.txt"),
         "{}",
         stderr(&output)
+    );
+}
+
+/// A checkout cannot remove the limit. `root` over tester keys leaves a public copy of their
+/// identifiers in the signing folder, and every command joins it with the repository's list, so a
+/// checkout whose list names none of them still reads the keys as a tester root. A command told to
+/// require a tester root refuses where the keys make an ordinary root, before it writes or signs;
+/// without the argument an ordinary root is written as it was.
+#[test]
+fn a_checkout_that_lacks_the_list_cannot_remove_the_limit() {
+    let workspace = Workspace::new();
+    let tester = workspace.signer("tester-keys");
+    workspace.plant(&tester.identifiers);
+
+    // The root of a tester root, with the argument that can only refuse, leaves its copy.
+    let output = workspace.write_root(
+        &tester.keys,
+        &["--expires-at", FUTURE, "--require-tester-root"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    std::fs::copy(tester.keys.join("root.json"), &tester.intended).expect("the root copies");
+    let copy = tester.keys.join("tester-roots.txt");
+    assert_eq!(
+        listed_in(&copy),
+        tester.identifiers.iter().cloned().collect::<BTreeSet<_>>(),
+        "the copy does not hold the identifiers of the keys"
+    );
+    let printed = stdout(&output);
+    assert!(printed.contains("kind: a tester root"), "{printed}");
+    for list in [workspace.repository.join("tester-roots.txt"), copy.clone()] {
+        assert!(
+            printed.contains(&format!("list read: {}", real_path(&list).display())),
+            "{printed}"
+        );
+    }
+
+    // A checkout from before the identifiers were listed names none of them.
+    workspace.plant(&[]);
+    let refused = workspace.generation("refused");
+    let output = workspace.tester_build(&tester, &refused, &[CODEX, CLAUDE_CODE, THIRD], FUTURE);
+    assert!(
+        !output.status.success(),
+        "a third package was signed in a checkout that lacks the list"
+    );
+    assert!(
+        stderr(&output).contains(&format!("{THIRD} is not signed under a tester root")),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains("kind: a tester root"),
+        "{}",
+        stdout(&output)
+    );
+    let output = workspace.tester_build(&tester, &refused, &[], FUTURE);
+    assert!(
+        !output.status.success(),
+        "a generation of every package was signed in a checkout that lacks the list"
+    );
+    assert!(
+        stderr(&output).contains("a selection of packages: name them with --package"),
+        "{}",
+        stderr(&output)
+    );
+    let named = workspace.run(&["key-identifiers", "--signing-dir", text(&tester.keys)]);
+    assert!(named.status.success(), "{}", stderr(&named));
+    assert!(
+        stdout(&named).contains("kind: a tester root"),
+        "{}",
+        stdout(&named)
+    );
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    // Keys that no list names make an ordinary root, and the argument refuses before it writes.
+    let fresh = workspace.keys("fresh-keys");
+    let before = snapshot(&fresh);
+    let output = workspace.write_root(&fresh, &["--expires-at", FUTURE, "--require-tester-root"]);
+    assert!(
+        !output.status.success(),
+        "a root was written over keys that make an ordinary root"
+    );
+    assert!(
+        stderr(&output).contains("--require-tester-root: these keys make an ordinary root"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        before,
+        snapshot(&fresh),
+        "a refused root wrote into the signing folder"
+    );
+    let other = workspace.signer("other-keys");
+    let output = workspace.build(
+        &other,
+        &refused,
+        &["--package", CODEX, "--require-tester-root"],
+    );
+    assert!(
+        !output.status.success(),
+        "a generation was signed under an ordinary root that was required to be a tester root"
+    );
+    assert!(
+        stderr(&output).contains("--require-tester-root: these keys make an ordinary root"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        names_in(&workspace.generations()).is_empty(),
+        "a refused generation left something behind"
+    );
+
+    // Without the argument an ordinary root is written as before, with no copy.
+    let output = workspace.write_root(&fresh, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("kind: an ordinary root"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        fresh.join("root.json").is_file() && !fresh.join("tester-roots.txt").exists(),
+        "an ordinary root wrote a copy of a list"
+    );
+}
+
+/// A list is read only from a regular file: a link at the repository's path, or at the signing
+/// folder's copy, refuses every command that reads it, and nothing is written.
+#[cfg(unix)]
+#[test]
+fn a_list_at_a_link_is_refused() {
+    let workspace = Workspace::new();
+    let signer = workspace.signer("link-keys");
+    let outside = workspace.base.join("outside-list.txt");
+    std::fs::write(
+        &outside,
+        "# a list outside the repository that names nothing\n",
+    )
+    .expect("the outside list writes");
+
+    // The repository's list is a link to a file outside it.
+    let list = workspace.repository.join("tester-roots.txt");
+    std::fs::remove_file(&list).expect("the list goes");
+    std::os::unix::fs::symlink(&outside, &list).expect("the link is made");
+    let before = snapshot(&signer.keys);
+    for arguments in [
+        vec!["key-identifiers", "--root", text(&signer.intended)],
+        vec!["key-identifiers", "--signing-dir", text(&signer.keys)],
+        vec![
+            "root",
+            "--signing-dir",
+            text(&signer.keys),
+            "--expires-at",
+            FUTURE,
+        ],
+    ] {
+        let output = workspace.run(&arguments);
+        assert!(
+            !output.status.success(),
+            "{arguments:?} read a list through a link"
+        );
+        assert!(
+            stderr(&output).contains(
+                "is a link: a list of tester key identifiers is read only from a regular file"
+            ),
+            "{arguments:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(
+        before,
+        snapshot(&signer.keys),
+        "a refused command wrote into the signing folder"
+    );
+
+    // The signing folder's copy is a link.
+    std::fs::remove_file(&list).expect("the link goes");
+    workspace.plant(&signer.identifiers);
+    let copy = signer.keys.join("tester-roots.txt");
+    std::os::unix::fs::symlink(&outside, &copy).expect("the link is made");
+    let before = snapshot(&signer.keys);
+    for arguments in [
+        vec!["key-identifiers", "--signing-dir", text(&signer.keys)],
+        vec![
+            "root",
+            "--signing-dir",
+            text(&signer.keys),
+            "--expires-at",
+            FUTURE,
+        ],
+    ] {
+        let output = workspace.run(&arguments);
+        assert!(
+            !output.status.success(),
+            "{arguments:?} read a copy through a link"
+        );
+        assert!(
+            stderr(&output).contains(
+                "is a link: a list of tester key identifiers is read only from a regular file"
+            ),
+            "{arguments:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(
+        before,
+        snapshot(&signer.keys),
+        "a refused command wrote into the signing folder"
     );
 }

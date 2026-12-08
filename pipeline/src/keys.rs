@@ -370,6 +370,10 @@ pub trait SigningMaterial {
     /// Returns [`Error::Signing`] when a key is missing.
     fn key_sources(&self) -> Result<Vec<Box<dyn KeySource>>>;
 
+    /// Names where each key of [`SigningMaterial::key_sources`] is kept, in the same order, so that
+    /// a key that cannot be read is named without a word of what the file held.
+    fn key_places(&self) -> Vec<String>;
+
     /// Returns every root a generation ships, as the files they are written as, from version 1 to
     /// the highest. The last is the root the generation is signed under.
     ///
@@ -382,6 +386,13 @@ pub trait SigningMaterial {
 impl SigningMaterial for SigningDirectory {
     fn key_sources(&self) -> Result<Vec<Box<dyn KeySource>>> {
         Self::key_sources(self)
+    }
+
+    fn key_places(&self) -> Vec<String> {
+        ROLE_KEY_FILES
+            .iter()
+            .map(|(role, _)| self.key_path(*role).display().to_string())
+            .collect()
     }
 
     /// The roots in the directory: `1.root.json` to the highest where the directory holds them,

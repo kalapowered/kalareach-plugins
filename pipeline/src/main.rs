@@ -87,6 +87,10 @@ struct RootArgs {
     /// How many days the trust root is valid for (3650 when no date is given).
     #[arg(long)]
     expires_in_days: Option<i64>,
+    /// Refuse, before anything is signed or written, unless the keys make a tester root. It never
+    /// makes a root a tester root: the keys decide, and no option says so.
+    #[arg(long)]
+    require_tester_root: bool,
 }
 
 #[derive(Debug, Args)]
@@ -128,9 +132,14 @@ struct RotateArgs {
     /// The directory holding the numbered roots; the new root is written into it.
     #[arg(long, value_name = "DIR")]
     roots_dir: PathBuf,
-    /// When the new root expires, as an RFC 3339 time.
+    /// When the new root expires, as an RFC 3339 time. A tester root, which the lists of tester key
+    /// identifiers decide, has no default length and needs this date.
     #[arg(long, value_name = "TIME")]
     expires_at: Option<String>,
+    /// Refuse, before anything is signed or written, unless the keys make a tester root. It never
+    /// makes a root a tester root: the keys decide, and no option says so.
+    #[arg(long)]
+    require_tester_root: bool,
 }
 
 #[derive(Debug, Args)]
@@ -193,6 +202,10 @@ struct BuildArgs {
     /// Replace a generation that is already in the output directory.
     #[arg(long)]
     replace: bool,
+    /// Refuse, before anything is signed or written, unless the keys make a tester root. It never
+    /// makes a root a tester root: the keys decide, and no option says so.
+    #[arg(long)]
+    require_tester_root: bool,
     /// Name every pinned build with a `native` or `child` launch, without reading a qualification
     /// record, for one run on this machine. The signed metadata says the generation is a
     /// candidate. It is signed with the development keys only, and never made where CI or
@@ -305,12 +318,11 @@ fn validate(root: &std::path::Path) -> Result<Repository> {
 async fn write_root(root: &std::path::Path, args: &RootArgs) -> Result<()> {
     keys::refuse_keys_in_tree(root)?;
     let signing = SigningDirectory::open(&args.signing.signing_dir, root)?;
-    let testers = TesterRoots::load(root)?;
-    let mut identifiers = BTreeSet::new();
-    for source in signing.key_sources()? {
-        identifiers.insert(tester::identifier_of_source(source.as_ref()).await?);
-    }
-    let kind = testers.kind_of(&identifiers)?;
+    let lists = TesterRoots::open(root, &[signing.path.as_path()]).await?;
+    let identifiers = tester::keys_of(&signing).await?;
+    let kind = lists.kind_of(&identifiers)?;
+    say_kind(&lists, kind);
+    require_kind(&lists, kind, args.require_tester_root)?;
     let expires = match (&args.expires_at, args.expires_in_days) {
         (Some(time), _) => parse_future(time)?,
         (None, _) if kind == RootKind::Tester => {
@@ -322,16 +334,40 @@ async fn write_root(root: &std::path::Path, args: &RootArgs) -> Result<()> {
         (None, days) => expires_in(days.unwrap_or(3650))?,
     };
     let signed = keys::build_root(&signing, expires).await?;
+    if kind == RootKind::Tester {
+        TesterRoots::write_copy(&signing.path, &identifiers)?;
+    }
     write(&signing.root_path(), signed.buffer())?;
     println!(
         "wrote {} (expires {expires})",
         signing.root_path().display()
     );
-    if kind == RootKind::Tester {
-        println!(
-            "a tester root: its keys stand in {}",
-            tester::TESTER_ROOTS_FILE
-        );
+    Ok(())
+}
+
+/// Says what the keys make and which lists decided it, before anything is signed.
+fn say_kind(lists: &TesterRoots, kind: RootKind) {
+    println!("kind: {}", kind.phrase());
+    for path in lists.paths_read() {
+        println!("list read: {}", path.display());
+    }
+}
+
+/// Refuses, when `required`, unless the keys make a tester root.
+fn require_kind(lists: &TesterRoots, kind: RootKind, required: bool) -> Result<()> {
+    if required && kind != RootKind::Tester {
+        let read: Vec<String> = lists
+            .paths_read()
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        return Err(Error::Signing {
+            detail: format!(
+                "--require-tester-root: these keys make an ordinary root, since no list names all \
+                 of their identifiers (lists read: {}); nothing is signed or written",
+                read.join(", ")
+            ),
+        });
     }
     Ok(())
 }
@@ -458,21 +494,26 @@ async fn build(root: &std::path::Path, args: &BuildArgs) -> Result<()> {
         repository.builds =
             kalareach_catalogue::builds::load_candidate(root, &repository.packages)?;
     }
-    let signing: Box<dyn SigningMaterial> = if args.development {
-        Box::new(match &args.roots_dir {
+    let (signing, lists): (Box<dyn SigningMaterial>, TesterRoots) = if args.development {
+        let lists = TesterRoots::open(root, &[]).await?;
+        let signing = match &args.roots_dir {
             Some(directory) => DevelopmentSigning::from_directory(args.epoch, directory)?,
             None => DevelopmentSigning::first().await?,
-        })
+        };
+        (Box::new(signing), lists)
     } else {
         let directory = args.signing_dir.as_ref().ok_or_else(|| Error::Signing {
             detail: "--signing-dir or --development names what signs".to_owned(),
         })?;
-        Box::new(SigningDirectory::open(directory, root)?)
+        let directory = SigningDirectory::open(directory, root)?;
+        let lists = TesterRoots::open(root, &[directory.path.as_path()]).await?;
+        (Box::new(directory), lists)
     };
 
-    let testers = TesterRoots::load(root)?;
     let held = tester::hold(signing.as_ref()).await?;
-    let kind = testers.kind_of(&held.identifiers)?;
+    let kind = lists.kind_of(&held.identifiers)?;
+    say_kind(&lists, kind);
+    require_kind(&lists, kind, args.require_tester_root)?;
     match &args.intended_root {
         Some(path) => {
             let intended = RootIdentity::parse(&read(path)?, &path.display().to_string())?;
@@ -581,10 +622,8 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
             path: format!("{highest}.root.json").into(),
             source,
         })?;
-    let expires = match &args.expires_at {
-        Some(time) => parse_future(time)?,
-        None => parse_time(kalareach_catalogue::development::ROOT_EXPIRES)?,
-    };
+    // The folders whose lists take part: where the keys are kept, as they are named.
+    let mut folders: Vec<SigningDirectory> = Vec::new();
     let (previous_sources, next) = if args.development {
         let epoch = args.epoch.ok_or_else(|| Error::Signing {
             detail: "--epoch names the keys of the root being replaced".to_owned(),
@@ -604,12 +643,56 @@ async fn rotate_root(root: &std::path::Path, args: &RotateArgs) -> Result<()> {
             .ok_or_else(|| Error::Signing {
                 detail: "--next-signing-dir names the keys the new root names".to_owned(),
             })?;
-        (
-            SigningDirectory::open(current, root)?.key_sources()?,
-            SigningDirectory::open(next, root)?.role_sources(),
-        )
+        folders.push(SigningDirectory::open(current, root)?);
+        folders.push(SigningDirectory::open(next, root)?);
+        (folders[0].key_sources()?, folders[1].role_sources())
+    };
+
+    // What the rotation classifies: the keys, the next keys, every root of the roots folder and of
+    // each signing folder, and the lists of both folders.
+    let folder_paths: Vec<&Path> = folders.iter().map(|folder| folder.path.as_path()).collect();
+    let lists = TesterRoots::open(root, &folder_paths).await?;
+    let mut identifiers = BTreeSet::new();
+    for (index, source) in previous_sources.iter().enumerate() {
+        let place = format!("the key {} of the root being replaced", index + 1);
+        identifiers.insert(tester::identifier_of_source(source.as_ref(), &place).await?);
+    }
+    for (role, source) in &next {
+        let place = format!("the next {role} key");
+        identifiers.insert(tester::identifier_of_source(source.as_ref(), &place).await?);
+    }
+    for (version, bytes) in &roots {
+        let name = format!("{version}.root.json of {}", args.roots_dir.display());
+        identifiers.extend(RootIdentity::parse(bytes, &name)?.identifiers());
+    }
+    for folder in &folders {
+        if folder.root_path().is_file() {
+            for bytes in folder.roots()? {
+                let name = format!("a root of {}", folder.path.display());
+                identifiers.extend(RootIdentity::parse(&bytes, &name)?.identifiers());
+            }
+        }
+    }
+    let kind = lists.kind_of(&identifiers)?;
+    say_kind(&lists, kind);
+    require_kind(&lists, kind, args.require_tester_root)?;
+    let expires = match (&args.expires_at, kind) {
+        (Some(time), _) => parse_future(time)?,
+        (None, RootKind::Tester) => {
+            return Err(Error::Signing {
+                detail: "a tester root has no default length: name the new root's date with \
+                         --expires-at"
+                    .to_owned(),
+            });
+        }
+        (None, RootKind::Other) => parse_time(kalareach_catalogue::development::ROOT_EXPIRES)?,
     };
     let signed = keys::rotate_root(&previous, &previous_sources, next, expires).await?;
+    if kind == RootKind::Tester {
+        for folder in &folders {
+            TesterRoots::write_copy(&folder.path, &identifiers)?;
+        }
+    }
     let version = signed.signed.version;
     let rendered = kalareach_catalogue::canonical::canonical(&signed)?;
     write(
@@ -669,10 +752,11 @@ fn parse_future(time: &str) -> Result<Timestamp> {
 }
 
 async fn key_identifiers(root: &Path, args: &KeyIdentifiersArgs) -> Result<()> {
-    let testers = TesterRoots::load(root)?;
+    let lists: TesterRoots;
     let mut named: Vec<(String, String)> = Vec::new();
     let identifiers: BTreeSet<String>;
     if let Some(file) = &args.root_file {
+        lists = TesterRoots::open(root, &[]).await?;
         let identity = RootIdentity::parse(&read(file)?, &file.display().to_string())?;
         println!(
             "{}: version {}, expires {}",
@@ -692,36 +776,33 @@ async fn key_identifiers(root: &Path, args: &KeyIdentifiersArgs) -> Result<()> {
         })?;
         keys::refuse_keys_in_tree(root)?;
         let signing = SigningDirectory::open(directory, root)?;
+        lists = TesterRoots::open(root, &[signing.path.as_path()]).await?;
         signing.key_sources()?;
         if let Ok(bytes) = read(&signing.root_path()) {
-            let identity = RootIdentity::parse(&bytes, "root.json")?;
+            let name = signing.root_path().display().to_string();
+            let identity = RootIdentity::parse(&bytes, &name)?;
             println!(
-                "{}: version {}, expires {}",
-                signing.root_path().display(),
-                identity.version,
-                identity.expires
+                "{name}: version {}, expires {}",
+                identity.version, identity.expires
             );
         }
-        let mut all = BTreeSet::new();
-        for (role, source) in signing.role_sources() {
-            let identifier = tester::identifier_of_source(source.as_ref()).await?;
-            all.insert(identifier.clone());
+        let places = signing.key_places();
+        for (index, (role, source)) in signing.role_sources().into_iter().enumerate() {
+            let identifier = tester::identifier_of_source(source.as_ref(), &places[index]).await?;
             named.push((role.to_string(), identifier));
         }
-        identifiers = all;
+        identifiers = tester::collect(&signing).await?;
     }
     for (role, identifier) in &named {
-        let state = if testers.lists(identifier) {
+        let state = if lists.lists(identifier) {
             "listed"
         } else {
             "not listed"
         };
         println!("{role} {identifier} {state}");
     }
-    match testers.kind_of(&identifiers)? {
-        RootKind::Tester => println!("a tester root"),
-        RootKind::Other => println!("not a tester root"),
-    }
+    let kind = lists.kind_of(&identifiers)?;
+    say_kind(&lists, kind);
     Ok(())
 }
 

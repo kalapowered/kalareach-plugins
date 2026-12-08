@@ -143,6 +143,13 @@ impl crate::keys::SigningMaterial for DevelopmentSigning {
         Ok(key_sources(self.epoch))
     }
 
+    fn key_places(&self) -> Vec<String> {
+        ROLE_KEY_FILES
+            .iter()
+            .map(|(role, _)| format!("the development {role} key"))
+            .collect()
+    }
+
     fn roots(&self) -> crate::Result<Vec<Vec<u8>>> {
         Ok(self.roots.clone())
     }

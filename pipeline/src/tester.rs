@@ -9,16 +9,26 @@
 //! A signing directory whose root names only identifiers that stand there holds a tester root; one
 //! that names none of them does not; one that names some of them is refused, since a root that is
 //! half a tester root is neither. The file holds public identifiers alone.
+//!
+//! The list is not read from the repository alone. `root` writes a public copy of the identifiers
+//! into the signing directory of a tester root, and every command that decides what a root is joins
+//! that copy with the repository's list. A checkout can add to the limit and never remove it, so a
+//! checkout from before the identifiers were listed cannot turn a tester root into an ordinary one.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tough::key_source::KeySource;
 use tough::schema::key::Key;
 use tough::schema::{Root, Signed};
 
-use crate::keys::SigningMaterial;
+use crate::development;
+use crate::keys::{SigningDirectory, SigningMaterial};
 use crate::{Error, Result, read};
+
+/// How many epochs of the development keys a list is checked against. Anybody can derive those
+/// keys, so no list may name one of them.
+const DEVELOPMENT_EPOCHS: u32 = 64;
 
 /// The file, at the repository root, that lists the key identifiers of the tester roots.
 ///
@@ -34,28 +44,114 @@ pub const TESTER_PACKAGES: [&str; 2] = ["kalareach/codex", "kalareach/claude-cod
 /// Whether a root is a tester root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootKind {
-    /// Every key identifier of the root stands in [`TESTER_ROOTS_FILE`].
+    /// Every key identifier of the root stands in the lists.
     Tester,
     /// None does.
     Other,
 }
 
-/// The key identifiers [`TESTER_ROOTS_FILE`] lists.
+impl RootKind {
+    /// What the kind is called in what the commands print.
+    #[must_use]
+    pub const fn phrase(self) -> &'static str {
+        match self {
+            Self::Tester => "a tester root",
+            Self::Other => "an ordinary root",
+        }
+    }
+}
+
+/// The key identifiers the lists name, and where each list was read.
 #[derive(Clone, Debug, Default)]
 pub struct TesterRoots {
     listed: BTreeSet<String>,
+    read: Vec<PathBuf>,
 }
 
 impl TesterRoots {
-    /// Reads the file from the repository at `repository_root`.
+    /// Reads the repository's list and joins it with the copy that each of `folders` holds, where
+    /// it holds one.
+    ///
+    /// A list is read only from a regular file whose real path lies inside the folder it belongs
+    /// to; a link at its path refuses. A list that names an identifier of the development keys
+    /// refuses, since those keys must never read as a tester root.
     ///
     /// # Errors
     ///
-    /// Returns an error when the file is missing, since a repository without it could not say that
-    /// a root is a tester root, or when a line is not an identifier.
-    pub fn load(repository_root: &Path) -> Result<Self> {
+    /// Returns an error when the repository's list is missing, when a list is not read whole, or
+    /// when a list names a development key.
+    pub async fn open(repository_root: &Path, folders: &[&Path]) -> Result<Self> {
+        let development = development_identifiers().await?;
         let path = repository_root.join(TESTER_ROOTS_FILE);
-        Self::parse(&read(&path)?, &path.display().to_string())
+        let Some((real, bytes)) = read_regular(&path, repository_root)? else {
+            return Err(Error::Layout {
+                detail: format!(
+                    "{} is missing: a repository without its list of tester key identifiers could \
+                     not say that a root is a tester root",
+                    path.display()
+                ),
+            });
+        };
+        let mut lists = Self::default();
+        lists.join(&real, &bytes, &development)?;
+        for folder in folders {
+            if let Some((real, bytes)) = read_regular(&folder.join(TESTER_ROOTS_FILE), folder)? {
+                lists.join(&real, &bytes, &development)?;
+            }
+        }
+        Ok(lists)
+    }
+
+    fn join(&mut self, real: &Path, bytes: &[u8], development: &BTreeSet<String>) -> Result<()> {
+        let list = Self::parse(bytes, &real.display().to_string())?;
+        if list
+            .listed
+            .iter()
+            .any(|identifier| development.contains(identifier))
+        {
+            return Err(Error::Layout {
+                detail: format!(
+                    "{} names the identifier of a development key, which anybody can derive: no \
+                     list may name one, so nothing is signed",
+                    real.display()
+                ),
+            });
+        }
+        self.listed.extend(list.listed);
+        self.read.push(real.to_path_buf());
+        Ok(())
+    }
+
+    /// The absolute path of each list that was read, the repository's first.
+    #[must_use]
+    pub fn paths_read(&self) -> &[PathBuf] {
+        &self.read
+    }
+
+    /// Writes into `folder` a public copy of `identifiers`, joined with the identifiers that its
+    /// copy already holds. The copy is a list of the same form, read by the same reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the copy that is there is not read whole, or is a link, or cannot be
+    /// written.
+    pub fn write_copy(folder: &Path, identifiers: &BTreeSet<String>) -> Result<()> {
+        let path = folder.join(TESTER_ROOTS_FILE);
+        let mut all = match read_regular(&path, folder)? {
+            Some((real, bytes)) => Self::parse(&bytes, &real.display().to_string())?.listed,
+            None => BTreeSet::new(),
+        };
+        all.extend(identifiers.iter().cloned());
+        let mut text = String::from(
+            "# A copy of the tester key identifiers of this signing folder: public identifiers,\n\
+             # never a key. Every command that decides what a root is joins it with the\n\
+             # repository's own list.\n",
+        );
+        for identifier in &all {
+            text.push_str(identifier);
+            text.push('\n');
+        }
+        crate::write(&path, text.as_bytes())
     }
 
     /// Reads the identifiers from the bytes of the file `name`.
@@ -126,7 +222,10 @@ impl TesterRoots {
             }
             listed.insert(String::from_utf8_lossy(line).into_owned());
         }
-        Ok(Self { listed })
+        Ok(Self {
+            listed,
+            read: Vec::new(),
+        })
     }
 
     /// Whether the file lists `identifier`.
@@ -153,15 +252,71 @@ impl TesterRoots {
         }
         Err(Error::Signing {
             detail: format!(
-                "{} of the {} key identifiers of this root stand in {TESTER_ROOTS_FILE} and {} do \
-                 not; a root is a tester root through all its keys or through none, so nothing is \
-                 signed",
+                "{} of the {} key identifiers of this root stand in the lists of tester key \
+                 identifiers and {} do not; a root is a tester root through all its keys or \
+                 through none, so nothing is signed",
                 identifiers.len() - unlisted.len(),
                 identifiers.len(),
                 unlisted.len()
             ),
         })
     }
+}
+
+/// Reads a list from a regular file whose real path lies inside `inside`, or finds that nothing is
+/// there. A link at the path refuses, and so does a path that leaves `inside`.
+///
+/// # Errors
+///
+/// Returns an error when the path is a link, is not a regular file, lies outside `inside`, or
+/// cannot be read.
+fn read_regular(path: &Path, inside: &Path) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Error::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let refuse = |why: &str| Error::Layout {
+        detail: format!(
+            "{} {why}: a list of tester key identifiers is read only from a regular file inside {}",
+            path.display(),
+            inside.display()
+        ),
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(refuse("is a link"));
+    }
+    if !metadata.is_file() {
+        return Err(refuse("is not a regular file"));
+    }
+    let canonical = |place: &Path| {
+        std::fs::canonicalize(place).map_err(|source| Error::Io {
+            path: place.to_path_buf(),
+            source,
+        })
+    };
+    let real = canonical(path)?;
+    if !real.starts_with(canonical(inside)?) {
+        return Err(refuse("lies outside it"));
+    }
+    let bytes = read(&real)?;
+    Ok(Some((real, bytes)))
+}
+
+/// The identifiers of the development keys of the first epochs, which anybody can derive.
+async fn development_identifiers() -> Result<BTreeSet<String>> {
+    let mut identifiers = BTreeSet::new();
+    for epoch in 0..DEVELOPMENT_EPOCHS {
+        for source in development::key_sources(epoch) {
+            identifiers.insert(identifier_of_source(source.as_ref(), "a development key").await?);
+        }
+    }
+    Ok(identifiers)
 }
 
 /// The identifier of a key: what a root names the key by.
@@ -173,16 +328,45 @@ pub fn identifier_of(key: &Key) -> Result<String> {
     Ok(hex::encode(&key.key_id()?[..]))
 }
 
-/// The identifier of the public half of the key `source` reads.
+/// The identifier of the public half of the key `source` reads, which is kept at `place`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Signing`] when the key cannot be read.
-pub async fn identifier_of_source(source: &dyn KeySource) -> Result<String> {
-    let sign = source.as_sign().await.map_err(|error| Error::Signing {
-        detail: format!("a signing key: {error}"),
+/// Returns [`Error::Signing`] naming `place` when the key cannot be read. The error holds nothing
+/// of what the file held.
+pub async fn identifier_of_source(source: &dyn KeySource, place: &str) -> Result<String> {
+    let sign = source.as_sign().await.map_err(|_| Error::Signing {
+        detail: format!("{place} cannot be read as a signing key"),
     })?;
     identifier_of(&sign.tuf_key())
+}
+
+/// The identifiers of the keys `signing` reads, from its key files alone.
+///
+/// # Errors
+///
+/// Returns an error when a key is missing or cannot be read.
+pub async fn keys_of(signing: &dyn SigningMaterial) -> Result<BTreeSet<String>> {
+    let places = signing.key_places();
+    let mut identifiers = BTreeSet::new();
+    for (source, place) in signing.key_sources()?.iter().zip(&places) {
+        identifiers.insert(identifier_of_source(source.as_ref(), place).await?);
+    }
+    Ok(identifiers)
+}
+
+/// Every identifier a signing directory names: its key files and, where it holds a root, every
+/// root it ships. This is the collection `build` classifies; before a root exists the key files
+/// decide.
+///
+/// # Errors
+///
+/// Returns an error when a key or a root cannot be read.
+pub async fn collect(signing: &SigningDirectory) -> Result<BTreeSet<String>> {
+    if signing.root_path().is_file() {
+        return Ok(hold(signing).await?.identifiers);
+    }
+    keys_of(signing).await
 }
 
 /// What a root says of its keys: the facts that make it the root a caller intends.
@@ -299,10 +483,7 @@ pub struct Held {
 ///
 /// Returns an error when a key or a root cannot be read.
 pub async fn hold(signing: &dyn SigningMaterial) -> Result<Held> {
-    let mut identifiers = BTreeSet::new();
-    for source in signing.key_sources()? {
-        identifiers.insert(identifier_of_source(source.as_ref()).await?);
-    }
+    let mut identifiers = keys_of(signing).await?;
     let mut highest = None;
     for bytes in signing.roots()? {
         let identity = RootIdentity::parse(&bytes, "root.json")?;
