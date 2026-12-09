@@ -21,9 +21,15 @@ these differs from the constants below, which carry the date of the read:
     core pin's other rules stand in scripts/check-core-pin.py);
   - the sources: the (name, version, source) of each serde_json and of each package that depends on
     it, with one entry for each copy, from `cargo metadata --locked --all-features`;
-  - the members: the SHA-256 of the bytes of each workspace member's Cargo.toml, and of each member
-    file that holds the word serde_json anywhere, among the Rust files that the scan reads.
-Any change of a file that names the crate asks for a new reading of that file: that is the point.
+  - the members: the SHA-256 of the bytes of each workspace member's Cargo.toml, and of each Rust
+    file of a member, outside the folders tests, benches, examples and target at the member's root,
+    that holds the word serde_json anywhere.
+Any change of such a file asks for a new reading of that file: that is the point. Those four folders
+are left out because no build of the package ships their code. A member's Cargo.toml is bound
+because a dependency that is renamed there lets source files reach the crate under another word. A
+patch of the crate or of a dependent, in the root manifest or in Cargo's configuration, changes a
+source and fails the check; a replacement of a source in the configuration keeps a package's
+identity and is among what the binding does not see.
 A failure says what differs and then what to do, the same words each time (INSTRUCTION).
 
 The scan then reads the Rust sources of every package in the lock that depends on serde_json, and of
@@ -42,7 +48,8 @@ and not from an object: a package can read its own set from an object.
 What the binding does not see:
   - a member file that reaches a read of JSON text without the crate's name in it: through a helper
     of a bound file, or through a function of another package that reads text into a caller's type;
-  - a change of a package's content under an unchanged version and source.
+  - a change of a package's content under an unchanged version and source, as a replacement of a
+    source in Cargo's configuration makes.
 
 What the scan does not see:
   - a wrapper of a bool as the key: `Box<bool>`, `Reverse<bool>`, `Wrapping<bool>`,
@@ -60,9 +67,10 @@ What the scan does not see:
     `bool`, with or without a leading `::`;
   - a map type that a package without a direct dependency on serde_json declares for one that has it;
   - code that Cargo compiles and the scan does not read: a build script's output taken in with
-    `include!`, a `#[path]` or `include!` file outside the package's folder, a folder behind a
-    symbolic link, and the folders that the scan leaves out (`tests`, `benches`, `examples` and
-    `target` at the root of a package; a build target can name a file in them);
+    `include!`, a `#[path]` or `include!` file outside the package's folder, a file inside the
+    package's folder that is not `.rs`, a folder behind a symbolic link, and the folders that the
+    scan leaves out (`tests`, `benches`, `examples` and `target` at the root of a package; a build
+    target can name a file in them);
   - whether text that reaches `from_str` reaches a declaration that was found: it reads declarations.
 A mention in a comment or a string is read like a declaration, so it is a finding too.
 
@@ -383,7 +391,10 @@ def evaluate(state, bound):
         except OSError as error:
             record(unread, f"{name} {version}: its manifest could not be read ({error})")
             unread_members.add(name)
-        lines.append(f"  member {name}: files that name {CRATE}: {len(named)}")
+        lines.append(
+            f"  member {name}: Rust files outside tests, benches, examples and target that name {CRATE}: "
+            f"{len(named)}"
+        )
     for key in sorted(set(files_now) | set(bound["files"])):
         member, path = key
         if member in unread_members:
@@ -428,7 +439,7 @@ def evaluate(state, bound):
             f"  - {finding} is a map or set type with a bool key. Text that {CRATE} reads with from_str "
             "or Deserializer::from_str into such a type can make it build an error message that is "
             f"not valid UTF-8. Take the key type out, or move to {CRATE} 1.0.156 or later and take "
-            "the entry out."
+            "the entry, this script and its step out."
             for finding in found
         ]
     if changes or unread or found:
@@ -436,7 +447,8 @@ def evaluate(state, bound):
     lines += [
         "",
         f"The core revision, the versions and sources of {CRATE} and of the packages that depend on it, "
-        "the members' manifests and the member files that name the crate equal those that were read "
+        "the members' manifests and the Rust files of each member, outside the folders tests, benches, "
+        "examples and target at its root, that name the crate equal those that were read "
         f"on {READ_ON}, and no declaration of a form that the scan reads was found.",
     ]
     return 0, lines
@@ -723,6 +735,35 @@ PACKAGE_CASES = [
         HELD,
     ),
     (
+        "a core address with a suffix after .git is refused as another spelling",
+        lambda packages: changed(
+            changed(
+                packages,
+                "core-sdk",
+                source=f"{CORE_SOURCE}/?rev={TEST_REVISION}#{TEST_REVISION}",
+            ),
+            "core-protocol",
+            source=f"{CORE_SOURCE}x?rev={TEST_REVISION}#{TEST_REVISION}",
+        ),
+        1,
+        ("in a spelling that this check does not read", INSTRUCTED),
+        HELD,
+    ),
+    (
+        "a member's folder that cannot be read is a failure and not a pass",
+        lambda packages: changed(packages, HELPER, files=None),
+        1,
+        f"{HELPER} 0.1.0: its sources could not be read",
+        HELD,
+    ),
+    (
+        "a member's manifest that cannot be read is a failure and not a pass",
+        lambda packages: with_files(packages, HELPER, removed=("Cargo.toml",)),
+        1,
+        f"{HELPER} 0.1.0: its manifest could not be read",
+        HELD,
+    ),
+    (
         "the resolved revision, not the query revision, is the one read",
         lambda packages: [
             dict(each, source=f"{CORE_SOURCE}?rev={TEST_REVISION}#{OTHER_REVISION}")
@@ -861,7 +902,7 @@ PACKAGE_CASES = [
         "a bool key in a member that does not depend on serde_json is refused and located",
         lambda packages: with_files(packages, HELPER, added={"src/flags.rs": BOOL_MAP}),
         1,
-        (f"{HELPER} 0.1.0, src/flags.rs line 1: HashMap<bool,", "take the entry out"),
+        (f"{HELPER} 0.1.0, src/flags.rs line 1: HashMap<bool,", "take the entry, this script and its step out"),
         HELD,
     ),
     (
@@ -879,7 +920,7 @@ PACKAGE_CASES = [
             added={"src/map.rs": "pub struct A {\n    pub flags: BTreeMap<bool, u8>,\n}\n"},
         ),
         1,
-        ("reg-one 1.0.0, src/map.rs line 2: BTreeMap<bool,", "take the entry out"),
+        ("reg-one 1.0.0, src/map.rs line 2: BTreeMap<bool,", "take the entry, this script and its step out"),
         HELD,
     ),
     (
@@ -910,7 +951,7 @@ PACKAGE_CASES = [
             packages, "reg-one", added={"src/tests/mod.rs": "type A = HashSet<bool>;\n"}
         ),
         1,
-        ("reg-one 1.0.0, src/tests/mod.rs line 1: HashSet<bool>", "take the entry out"),
+        ("reg-one 1.0.0, src/tests/mod.rs line 1: HashSet<bool>", "take the entry, this script and its step out"),
         HELD,
     ),
     (

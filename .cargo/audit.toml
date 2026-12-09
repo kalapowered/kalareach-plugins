@@ -33,7 +33,8 @@ ignore = [
     # StrRead, a package manifest, is read into such types. That is a read and not a proof.
     # scripts/check-bool-map-keys.py, which plugins-ci runs, fails when one of these differs from
     # that read: the core revision, the versions and sources of serde_json and of the packages that
-    # depend on it, the Cargo.toml of each workspace member, or a member file that names serde_json
+    # depend on it, the Cargo.toml of each workspace member, or a Rust file of a member, outside its
+    # folders tests, benches, examples and target (which no build ships), that names serde_json
     # (compared by the SHA-256 of its bytes). It also fails when a package that depends on
     # serde_json, or a member, declares a map or set type of a form that it reads with a `bool` or
     # `Option<bool>` key. It does not prove that no key reads a bool: the script's own text and

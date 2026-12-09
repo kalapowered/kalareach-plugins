@@ -69,9 +69,10 @@ jobs:
 
       # .cargo/audit.toml also lets RUSTSEC-2026-0659 through, on a read of the sources at a named
       # state. This fails when the core revision, the versions and sources of serde_json and of the
-      # packages that depend on it, a member's Cargo.toml or a member file that names serde_json
-      # differ from that read, and when such a package or a member declares a map or set type of a
-      # form that the scan reads with a bool key. The cases run first.
+      # packages that depend on it, a member's Cargo.toml or a Rust file of a member, outside its
+      # tests, benches, examples and target folders, that names serde_json differ from that read, and
+      # when such a package or a member declares a map or set type of a form that the scan reads with
+      # a bool key. The cases run first.
       - name: Hold the reason of the serde_json map key advisory entry
         run: |
           python3 -I scripts/check-bool-map-keys.py self-test

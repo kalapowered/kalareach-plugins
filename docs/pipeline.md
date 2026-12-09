@@ -346,8 +346,8 @@ It has three jobs.
 `catalogue` first proves that `.gitignore` ignores the local workspace names. It then formats,
 lints, checks that the reasons of the three advisory entries in `.cargo/audit.toml` still hold (that
 no package of the lock turns on the `raw_value` feature of `serde_json`, and that the revision,
-sources and files that the map key reason was read at are unchanged and hold no map type with a
-`bool` key of a form that the scan reads), generates a development key set outside the checkout,
+sources, members' manifests and member source files that the map key reason was read at are
+unchanged and hold no map type with a `bool` key of a form that the scan reads), generates a development key set outside the checkout,
 writes a trust root over it, runs the tests, validates every package, builds and verifies a
 generation, verifies the committed development generation, and measures a ten thousand entry
 catalogue. The keys it makes are its own and last as long as the run; production signing happens in
@@ -379,15 +379,21 @@ types. That is a read and not a proof. `scripts/check-bool-map-keys.py` fails wh
 that were compared with that read differs: the core repository's revision (every package from the
 core repository is at one revision, in the one spelling of its address that the script reads); the
 versions and sources of `serde_json` and of each package that depends on it, one entry for each
-copy; the `Cargo.toml` of each workspace member; and each member file that holds the word
-`serde_json`, by the SHA-256 of its bytes. Any change of a file that names the crate asks for a new
-reading of that file: that is the point. The check then scans the packages that depend on
-`serde_json`, and the members, and fails when one declares a map or set type with a `bool` or
-`Option<bool>` key. A failure says what differs. Where every `serde_json` of the lock is 1.0.157 or
-later, the three entries, both check scripts, both steps in `plugins-ci.yml` and this text go out
-together. Where the lock holds 1.0.156, only the RUSTSEC-2026-0659 entry, its script, its step and
-its text go out, and the other check stays. Otherwise the reachability is read again and the
-constants at the head of the script are set in the same commit as the change:
+copy; the `Cargo.toml` of each workspace member; and each Rust file of a member, outside the folders
+`tests`, `benches`, `examples` and `target` at the member's root, that holds the word `serde_json`,
+by the SHA-256 of its bytes. Any change of such a file asks for a new reading of that file: that is
+the point. Those four folders are left out because no build of the package ships their code. A
+member's `Cargo.toml` is bound because a dependency that is renamed there lets source files reach
+the crate under another word. A patch of the crate or of a dependent, in the root manifest or in
+Cargo's configuration, changes a source and fails the check; a replacement of a source in the
+configuration keeps a package's identity and is among what the binding does not see. The check then
+scans the packages that depend on `serde_json`, and the members, and fails when one declares a map
+or set type with a `bool` or `Option<bool>` key. A failure says what differs. Where every
+`serde_json` of the lock is 1.0.157 or later, the three entries, both check scripts, both steps in
+`plugins-ci.yml` and the text in this document that describes them go out together. Where the lock
+holds 1.0.156, only the RUSTSEC-2026-0659 entry, its script, its step and its text go out, and the
+other check stays. Otherwise the reachability is read again and the constants at the head of the
+script are set in the same commit as the change:
 
 1. List the packages that depend on `serde_json` (`cargo metadata --locked --all-features
    --format-version 1`).
@@ -395,14 +401,16 @@ constants at the head of the script are set in the same commit as the change:
    comes from outside: a package manifest, a catalogue index, signed metadata.
 3. Follow the type that each text goes into to its maps, and check that no key reads a `bool`, in the
    forms listed below as well.
-4. Set the SHA-256 of each member's `Cargo.toml` and of each member file that names `serde_json`, as
-   the script does.
+4. Set the SHA-256 of each member's `Cargo.toml` and of each Rust file of a member, outside the
+   folders `tests`, `benches`, `examples` and `target` at its root, that names `serde_json`, as the
+   script does.
 
 The binding does not see:
 
 - a member file that reaches a read of JSON text without the crate's name in it: through a helper of
   a bound file, or through a function of another package that reads text into a caller's type;
-- a change of a package's content under an unchanged version and source.
+- a change of a package's content under an unchanged version and source, as a replacement of a
+  source in Cargo's configuration makes.
 
 The scan reads declared key types: `bool` or `Option<bool>` (also behind `std::option::Option`,
 `::std::option::Option` and `core::option::Option`) as the first type argument of a type whose name
@@ -423,14 +431,15 @@ see:
   `bool`, with or without a leading `::`;
 - a map type that a package without a direct dependency on `serde_json` declares for one that has it;
 - code that Cargo compiles and the scan does not read: a build script's output taken in with
-  `include!`, a `#[path]` or `include!` file outside the package's folder, a folder behind a
-  symbolic link, and the folders that the scan leaves out (`tests`, `benches`, `examples` and
-  `target` at the root of a package), which a build target can name;
+  `include!`, a `#[path]` or `include!` file outside the package's folder, a file inside the
+  package's folder that is not `.rs`, a folder behind a symbolic link, and the folders that the scan
+  leaves out (`tests`, `benches`, `examples` and `target` at the root of a package), which a build
+  target can name;
 - whether text that reaches `from_str` reaches a declaration that was found.
 
 The daily `advisories` run applies the entry and does not run this check: a commit lands on `main`
-only after `plugins-ci` passed on that same commit, and under that rule the daily run needs no scan
-of its own.
+only after `plugins-ci` passed on that same tree, and under that rule the daily run needs no scan of
+its own.
 
 An advisory published against a lock that nothing changes would show only at the next push to
 `main`, pull request or manual run. So `.github/workflows/advisories.yml` runs the same check,
