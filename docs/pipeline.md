@@ -345,8 +345,9 @@ It has three jobs.
 
 `catalogue` first proves that `.gitignore` ignores the local workspace names. It then formats,
 lints, checks that the reasons of the three advisory entries in `.cargo/audit.toml` still hold (that
-no package of the lock turns on the `raw_value` feature of `serde_json`, and that the state that the
-map key reason was read at has not changed), generates a development key set outside the checkout,
+no package of the lock turns on the `raw_value` feature of `serde_json`, and that the revision,
+sources and files that the map key reason was read at are unchanged and hold no map type with a
+`bool` key of a form that the scan reads), generates a development key set outside the checkout,
 writes a trust root over it, runs the tests, validates every package, builds and verifies a
 generation, verifies the committed development generation, and measures a ten thousand entry
 catalogue. The keys it makes are its own and last as long as the run; production signing happens in
@@ -374,21 +375,34 @@ either), a map key that the map key reader reads as a `bool`, and a key whose fi
 outside ASCII and is not written as an escape. The reason for the entry is a read of the sources on
 9 December 2026: no type that a package of the lock reads from text has a map key that reads a
 `bool`, and the one untrusted text that reaches `StrRead`, a package manifest, is read into such
-types. That is a read and not a proof. `scripts/check-bool-map-keys.py` fails when the state that was
-read changes: the core repository's revision, the version of `serde_json`, the packages that depend
-on it, or the count by file of the places in this repository's own files that read JSON text. It
-then scans the packages that depend on `serde_json` and fails when one declares a map or set type
-with a `bool` or `Option<bool>` key. It cannot hide a change of the state that was read, nor a
-declaration of a form that the scan reads. A failure says what differs. Where the lock then holds
-`serde_json` 1.0.156 or later, the entry and both checks go out. Otherwise the reachability is read
-again and the constants at the head of the script are set in the same commit as the change:
+types. That is a read and not a proof. `scripts/check-bool-map-keys.py` fails when one of the things
+that were compared with that read differs: the core repository's revision (every package from the
+core repository is at one revision, in the one spelling of its address that the script reads); the
+versions and sources of `serde_json` and of each package that depends on it, one entry for each
+copy; the `Cargo.toml` of each workspace member; and each member file that holds the word
+`serde_json`, by the SHA-256 of its bytes. Any change of a file that names the crate asks for a new
+reading of that file: that is the point. The check then scans the packages that depend on
+`serde_json`, and the members, and fails when one declares a map or set type with a `bool` or
+`Option<bool>` key. A failure says what differs. Where every `serde_json` of the lock is 1.0.157 or
+later, the three entries, both check scripts, both steps in `plugins-ci.yml` and this text go out
+together. Where the lock holds 1.0.156, only the RUSTSEC-2026-0659 entry, its script, its step and
+its text go out, and the other check stays. Otherwise the reachability is read again and the
+constants at the head of the script are set in the same commit as the change:
 
-1. List the packages that depend on `serde_json` (`cargo metadata --locked --format-version 1`).
+1. List the packages that depend on `serde_json` (`cargo metadata --locked --all-features
+   --format-version 1`).
 2. In each, find every place that reads JSON text through `StrRead`, and keep the ones whose text
    comes from outside: a package manifest, a catalogue index, signed metadata.
 3. Follow the type that each text goes into to its maps, and check that no key reads a `bool`, in the
    forms listed below as well.
-4. Count the repository's own places by file, as the script does.
+4. Set the SHA-256 of each member's `Cargo.toml` and of each member file that names `serde_json`, as
+   the script does.
+
+The binding does not see:
+
+- a member file that reaches a read of JSON text without the crate's name in it: through a helper of
+  a bound file, or through a function of another package that reads text into a caller's type;
+- a change of a package's content under an unchanged version and source.
 
 The scan reads declared key types: `bool` or `Option<bool>` (also behind `std::option::Option`,
 `::std::option::Option` and `core::option::Option`) as the first type argument of a type whose name
@@ -405,7 +419,8 @@ see:
 - a type parameter that code fills in with a `bool`, in the same crate or in another;
 - an inferred `_` key;
 - a map under a name that does not end in `Map` or `Set`, and a map that a macro builds;
-- a declaration with a comment or an attribute between its parts, and `::std::primitive::bool`;
+- a declaration with a comment or an attribute between its parts, and a path to the primitive
+  `bool`, with or without a leading `::`;
 - a map type that a package without a direct dependency on `serde_json` declares for one that has it;
 - code that Cargo compiles and the scan does not read: a build script's output taken in with
   `include!`, a `#[path]` or `include!` file outside the package's folder, a folder behind a
@@ -413,9 +428,9 @@ see:
   `target` at the root of a package), which a build target can name;
 - whether text that reaches `from_str` reaches a declaration that was found.
 
-The state that the check reads changes only with a commit, and `plugins-ci` runs the check on every
-push to `main` and every pull request; the daily `advisories` run applies the entry and does not run
-it.
+The daily `advisories` run applies the entry and does not run this check: a commit lands on `main`
+only after `plugins-ci` passed on that same commit, and under that rule the daily run needs no scan
+of its own.
 
 An advisory published against a lock that nothing changes would show only at the next push to
 `main`, pull request or manual run. So `.github/workflows/advisories.yml` runs the same check,

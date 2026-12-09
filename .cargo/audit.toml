@@ -31,16 +31,18 @@ ignore = [
     # written as an escape. On 9 December 2026 the sources were read: no type that a package of the
     # lock reads from text has a map key that reads a bool, and the one untrusted text that reaches
     # StrRead, a package manifest, is read into such types. That is a read and not a proof.
-    # scripts/check-bool-map-keys.py, which plugins-ci runs, fails when the core revision, the
-    # serde_json version, the packages that depend on it or the repository's own places that read
-    # JSON text differ from that read, and when a package that depends on serde_json declares a map
-    # or set type of a form that it reads with a `bool` or `Option<bool>` key. It cannot hide a
-    # change of the state that was read, nor a declaration of a form that the scan reads; the forms
-    # it cannot see are listed in the script's own text and in docs/pipeline.md. The lock cannot
-    # move on its own, for the reason given above. Remove this entry and the two above, both check
-    # scripts, their two steps in plugins-ci.yml and the text in docs/pipeline.md that describes
-    # them, in the commit that moves the core pin to a package release that carries serde_json
-    # 1.0.157 or later.
+    # scripts/check-bool-map-keys.py, which plugins-ci runs, fails when one of these differs from
+    # that read: the core revision, the versions and sources of serde_json and of the packages that
+    # depend on it, the Cargo.toml of each workspace member, or a member file that names serde_json
+    # (compared by the SHA-256 of its bytes). It also fails when a package that depends on
+    # serde_json, or a member, declares a map or set type of a form that it reads with a `bool` or
+    # `Option<bool>` key. It does not prove that no key reads a bool: the script's own text and
+    # docs/pipeline.md list what it does not see. The lock cannot move on its own, for the reason
+    # given above. Where every serde_json of the lock is 1.0.157 or later, remove this entry and the
+    # two above, both check scripts, both steps in plugins-ci.yml and the text in docs/pipeline.md
+    # that describes them, in the commit that moves the core pin to a package release that carries
+    # it. Where the lock holds serde_json 1.0.156, remove only this entry, that script, its step
+    # and its text, and keep the other check.
     "RUSTSEC-2026-0659",
 ]
 
