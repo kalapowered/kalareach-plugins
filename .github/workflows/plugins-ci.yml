@@ -67,9 +67,11 @@ jobs:
           python3 -I scripts/check-raw-value-feature.py self-test
           python3 -I scripts/check-raw-value-feature.py check
 
-      # .cargo/audit.toml also lets RUSTSEC-2026-0659 through because the fault needs a map whose key
-      # is a bool, and no package that depends on serde_json declares one. This fails when a package
-      # does, so the entry cannot hide it. The cases run first.
+      # .cargo/audit.toml also lets RUSTSEC-2026-0659 through, on a read of the sources at a named
+      # state. This fails when the core revision, the serde_json version, the packages that depend on
+      # it or the repository's own places that read JSON text differ from that state, and when such a
+      # package declares a map or set type of a form that the scan reads with a bool key. The cases
+      # run first.
       - name: Hold the reason of the serde_json map key advisory entry
         run: |
           python3 -I scripts/check-bool-map-keys.py self-test

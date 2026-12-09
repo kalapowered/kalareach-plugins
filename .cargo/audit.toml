@@ -25,17 +25,22 @@ ignore = [
     "RUSTSEC-2026-0650",
 
     # Added 2026-12-09. serde_json 1.0.151 can build an error message that is not valid UTF-8, which
-    # is undefined behaviour (RUSTSEC-2026-0659, upgrade to 1.0.156 or later); it happens only when
-    # text read with `serde_json::from_str` is deserialized into a map whose key type reads a bool
-    # and one key starts with a character outside ASCII. No package of the lock that depends on
-    # serde_json declares a map or set type with a `bool` or `Option<bool>` key, and the one
-    # untrusted text that reaches `from_str`, a package manifest, is read into types that hold no
-    # such map. scripts/check-bool-map-keys.py, which plugins-ci runs, fails when a package that
-    # depends on serde_json declares one, so this entry cannot hide it; the script's own text and
-    # docs/pipeline.md list the key types it cannot see. The lock cannot move on its own, for the
-    # reason given above. Remove this entry and the two above, both check scripts and their steps
-    # in plugins-ci in the commit that moves the core pin to a package release that carries
-    # serde_json 1.0.157 or later.
+    # is undefined behaviour (RUSTSEC-2026-0659, upgrade to 1.0.156 or later). It needs all of: text
+    # read through serde_json's StrRead (`from_str`, `Deserializer::from_str` or a stream made from
+    # either), a map key read as a bool, and a key whose first character is outside ASCII and is not
+    # written as an escape. On 9 December 2026 the sources were read: no type that a package of the
+    # lock reads from text has a map key that reads a bool, and the one untrusted text that reaches
+    # StrRead, a package manifest, is read into such types. That is a read and not a proof.
+    # scripts/check-bool-map-keys.py, which plugins-ci runs, fails when the core revision, the
+    # serde_json version, the packages that depend on it or the repository's own places that read
+    # JSON text differ from that read, and when a package that depends on serde_json declares a map
+    # or set type of a form that it reads with a `bool` or `Option<bool>` key. It cannot hide a
+    # change of the state that was read, nor a declaration of a form that the scan reads; the forms
+    # it cannot see are listed in the script's own text and in docs/pipeline.md. The lock cannot
+    # move on its own, for the reason given above. Remove this entry and the two above, both check
+    # scripts, their two steps in plugins-ci.yml and the text in docs/pipeline.md that describes
+    # them, in the commit that moves the core pin to a package release that carries serde_json
+    # 1.0.157 or later.
     "RUSTSEC-2026-0659",
 ]
 

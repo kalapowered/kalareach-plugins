@@ -344,11 +344,11 @@ no Git configuration, and it applies to every Git subprocess the command starts.
 It has three jobs.
 
 `catalogue` first proves that `.gitignore` ignores the local workspace names. It then formats,
-lints, checks that no package of the lock turns on the `raw_value` feature of `serde_json` and that
-no package that depends on `serde_json` declares a map or set type with a `bool` key (the reasons
-for the three advisory entries in `.cargo/audit.toml`), generates a development key set outside the
-checkout, writes a trust root over it, runs the tests, validates every package, builds and verifies
-a generation, verifies the committed development generation, and measures a ten thousand entry
+lints, checks that the reasons of the three advisory entries in `.cargo/audit.toml` still hold (that
+no package of the lock turns on the `raw_value` feature of `serde_json`, and that the state that the
+map key reason was read at has not changed), generates a development key set outside the checkout,
+writes a trust root over it, runs the tests, validates every package, builds and verifies a
+generation, verifies the committed development generation, and measures a ten thousand entry
 catalogue. The keys it makes are its own and last as long as the run; production signing happens in
 the signing environment and not here.
 
@@ -362,22 +362,60 @@ release was packed from, with no path dependency.
 when the job runs. `.cargo/audit.toml` says what fails the check. A finding fails this job without
 hiding the result of another.
 
-An advisory is let through in `.cargo/audit.toml` only with a check that keeps its reason true. Three
-advisories against `serde_json` 1.0.151 are let through this way. RUSTSEC-2026-0649 and
-RUSTSEC-2026-0650 name code that is built only with the `raw_value` feature, and
-`scripts/check-raw-value-feature.py` fails when any package of the lock turns that feature on.
-RUSTSEC-2026-0659 makes `serde_json` build an error message that is not valid UTF-8 only when text
-read with `serde_json::from_str` goes into a map whose key type reads a `bool`, and
-`scripts/check-bool-map-keys.py` fails when a package that depends on `serde_json` declares a map
-or set type with a `bool` or `Option<bool>` key. That second check reads declared key types and
-nothing more. It does not see a key that is a newtype of a `bool` or an alias of `bool`, a key type
-that another crate fills in, a map under a name that does not end in `Map` or `Set`, a map that a
-macro builds, a declaration with a comment between its parts, or a map type that a package without
-a direct dependency on `serde_json` declares for one that has it. It does not know whether text
-read with `from_str` reaches a declaration it finds. It reads a declaration split over lines, and
-it does not read the `tests`, `benches` and `examples` folders at the root of a package. It also
-reads sets, which serde reads from a list and not from an object, so a set of `bool` is a finding
-too.
+An advisory is let through in `.cargo/audit.toml` only with a reason, and `plugins-ci` runs a check
+that fails when what the reason rests on changes. Three advisories against `serde_json` 1.0.151 are
+let through this way. RUSTSEC-2026-0649 and RUSTSEC-2026-0650 name code that is built only with the
+`raw_value` feature, and `scripts/check-raw-value-feature.py` fails when any package of the lock
+turns that feature on.
+
+RUSTSEC-2026-0659 makes `serde_json` build an error message that is not valid UTF-8. That needs all
+of these: text read through `StrRead` (`from_str`, `Deserializer::from_str`, or a stream made from
+either), a map key that the map key reader reads as a `bool`, and a key whose first character is
+outside ASCII and is not written as an escape. The reason for the entry is a read of the sources on
+9 December 2026: no type that a package of the lock reads from text has a map key that reads a
+`bool`, and the one untrusted text that reaches `StrRead`, a package manifest, is read into such
+types. That is a read and not a proof. `scripts/check-bool-map-keys.py` fails when the state that was
+read changes: the core repository's revision, the version of `serde_json`, the packages that depend
+on it, or the count by file of the places in this repository's own files that read JSON text. It
+then scans the packages that depend on `serde_json` and fails when one declares a map or set type
+with a `bool` or `Option<bool>` key. It cannot hide a change of the state that was read, nor a
+declaration of a form that the scan reads. A failure says what differs. Where the lock then holds
+`serde_json` 1.0.156 or later, the entry and both checks go out. Otherwise the reachability is read
+again and the constants at the head of the script are set in the same commit as the change:
+
+1. List the packages that depend on `serde_json` (`cargo metadata --locked --format-version 1`).
+2. In each, find every place that reads JSON text through `StrRead`, and keep the ones whose text
+   comes from outside: a package manifest, a catalogue index, signed metadata.
+3. Follow the type that each text goes into to its maps, and check that no key reads a `bool`, in the
+   forms listed below as well.
+4. Count the repository's own places by file, as the script does.
+
+The scan reads declared key types: `bool` or `Option<bool>` (also behind `std::option::Option`,
+`::std::option::Option` and `core::option::Option`) as the first type argument of a type whose name
+ends in `Map` or `Set`, with white space or line breaks between the parts of the declaration. It
+reads sets although serde reads the standard sets from a list and not from an object. It does not
+see:
+
+- a wrapper of a `bool` as the key: `Box<bool>`, `Reverse<bool>`, `Wrapping<bool>`,
+  `Option<Option<bool>>`;
+- a key type that reads a `bool` in its own way: a newtype of a `bool`, an alias of one,
+  `#[serde(from = "bool")]`, `try_from = "bool"`, `transparent`, a hand-written `deserialize_bool`;
+- a hand-written visitor that reads keys with `next_key::<bool>()` or `next_entry::<bool, _>()`,
+  which names no map type;
+- a type parameter that code fills in with a `bool`, in the same crate or in another;
+- an inferred `_` key;
+- a map under a name that does not end in `Map` or `Set`, and a map that a macro builds;
+- a declaration with a comment or an attribute between its parts, and `::std::primitive::bool`;
+- a map type that a package without a direct dependency on `serde_json` declares for one that has it;
+- code that Cargo compiles and the scan does not read: a build script's output taken in with
+  `include!`, a `#[path]` or `include!` file outside the package's folder, a folder behind a
+  symbolic link, and the folders that the scan leaves out (`tests`, `benches`, `examples` and
+  `target` at the root of a package), which a build target can name;
+- whether text that reaches `from_str` reaches a declaration that was found.
+
+The state that the check reads changes only with a commit, and `plugins-ci` runs the check on every
+push to `main` and every pull request; the daily `advisories` run applies the entry and does not run
+it.
 
 An advisory published against a lock that nothing changes would show only at the next push to
 `main`, pull request or manual run. So `.github/workflows/advisories.yml` runs the same check,
