@@ -67,6 +67,14 @@ jobs:
           python3 -I scripts/check-raw-value-feature.py self-test
           python3 -I scripts/check-raw-value-feature.py check
 
+      # .cargo/audit.toml also lets RUSTSEC-2026-0659 through because the fault needs a map whose key
+      # is a bool, and no package that depends on serde_json declares one. This fails when a package
+      # does, so the entry cannot hide it. The cases run first.
+      - name: Hold the reason of the serde_json map key advisory entry
+        run: |
+          python3 -I scripts/check-bool-map-keys.py self-test
+          python3 -I scripts/check-bool-map-keys.py check
+
       # Signing keys live outside the repository, so the run makes a set of its own outside the
       # checkout. The pipeline refuses to sign if it finds a private key inside the tree, and that
       # check runs here on the real tree rather than only on a temporary one.

@@ -344,12 +344,13 @@ no Git configuration, and it applies to every Git subprocess the command starts.
 It has three jobs.
 
 `catalogue` first proves that `.gitignore` ignores the local workspace names. It then formats,
-lints, checks that no package of the lock turns on the `raw_value` feature of `serde_json` (the
-reason for the two advisory entries in `.cargo/audit.toml`), generates a development key set outside
-the checkout, writes a trust root over it, runs the tests, validates every package, builds and
-verifies a generation, verifies the committed development generation, and measures a ten thousand
-entry catalogue. The keys it makes are its own and last as long as the run; production signing
-happens in the signing environment and not here.
+lints, checks that no package of the lock turns on the `raw_value` feature of `serde_json` and that
+no package that depends on `serde_json` declares a map or set type with a `bool` key (the reasons
+for the three advisory entries in `.cargo/audit.toml`), generates a development key set outside the
+checkout, writes a trust root over it, runs the tests, validates every package, builds and verifies
+a generation, verifies the committed development generation, and measures a ten thousand entry
+catalogue. The keys it makes are its own and last as long as the run; production signing happens in
+the signing environment and not here.
 
 `records` checks out the whole history. It fails when a commit being sent, or a file a published
 package carries, holds a local-only record, a credential or a build-agent instruction file,
@@ -360,6 +361,23 @@ release was packed from, with no path dependency.
 `advisories` checks every crate in `Cargo.lock` against the RustSec advisory database as it stands
 when the job runs. `.cargo/audit.toml` says what fails the check. A finding fails this job without
 hiding the result of another.
+
+An advisory is let through in `.cargo/audit.toml` only with a check that keeps its reason true. Three
+advisories against `serde_json` 1.0.151 are let through this way. RUSTSEC-2026-0649 and
+RUSTSEC-2026-0650 name code that is built only with the `raw_value` feature, and
+`scripts/check-raw-value-feature.py` fails when any package of the lock turns that feature on.
+RUSTSEC-2026-0659 makes `serde_json` build an error message that is not valid UTF-8 only when text
+read with `serde_json::from_str` goes into a map whose key type reads a `bool`, and
+`scripts/check-bool-map-keys.py` fails when a package that depends on `serde_json` declares a map
+or set type with a `bool` or `Option<bool>` key. That second check reads declared key types and
+nothing more. It does not see a key that is a newtype of a `bool` or an alias of `bool`, a key type
+that another crate fills in, a map under a name that does not end in `Map` or `Set`, a map that a
+macro builds, a declaration with a comment between its parts, or a map type that a package without
+a direct dependency on `serde_json` declares for one that has it. It does not know whether text
+read with `from_str` reaches a declaration it finds. It reads a declaration split over lines, and
+it does not read the `tests`, `benches` and `examples` folders at the root of a package. It also
+reads sets, which serde reads from a list and not from an object, so a set of `bool` is a finding
+too.
 
 An advisory published against a lock that nothing changes would show only at the next push to
 `main`, pull request or manual run. So `.github/workflows/advisories.yml` runs the same check,
