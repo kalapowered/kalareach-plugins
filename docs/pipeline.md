@@ -453,19 +453,21 @@ The expiry date is chosen by the project owner, usually a year after the first s
    backed up or synchronised to any service other than that mentioned below.
 
    The owner of the project makes the only
-   backup, one encrypted copy of the folder, and keeps it in a password manager. Make it now: it
-   holds the labels, so a restored backup is of the tester form too.
+   backup, one encrypted copy of the folder, and keeps it in a password manager. Make it after
+   step 6 and before any build that trusts this root reaches a tester: until then this folder is
+   the only copy, and a loss means a new signing from step 1. It holds the labels, so a restored
+   backup is of the tester form too.
 
-   This backup should be re-created after step 4 and after every renewal, as new files are created
-   each time. To ensure the backup is valid after each backup, extract the backup into a new empty
-   folder, diff the SHA-256 of each file against those in the original folder, then remove the
-   extracted folder.
+   This backup should be made again after every renewal, as new files are created each time. To
+   ensure the backup is valid after each backup, extract the backup into a new empty folder, diff
+   the SHA-256 of each file against those in the original folder, then remove the extracted
+   folder.
 
 2. Read the identifiers:
    `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It signs
    nothing and prints four lines, each with `tester form` and `not listed`, then `kind: tester keys
    that the list does not name: they sign nothing`. Where you do not see all of that, delete the
-   folder and the backup of step 1, and start again from step 1.
+   folder, and start again from step 1.
 3. Add the four identifiers to `tester-roots.txt`, one on a line of its own, and commit the file.
    Record the commit's hash with `git rev-parse HEAD`: it is `<hash>`. An empty list lets no tester
    key sign, so nothing could sign before this commit. Run the command of step 2 again: each line
