@@ -6,3 +6,7 @@
 # pipeline decides whether a signing directory holds a tester root from the label of its key files
 # and from this list together, and it signs only the Codex and Claude Code packages under one. The
 # file holds public identifiers and never a key.
+dbc87208d1738bafdaebef2e10db2d8df62ce81a65bfabb4239d0d7e522d4114
+df1157c1983962aadab2f0bd3604a3cf70c1682e9ad5f84e24c7d8966815d9f2
+df6cf7ce81e40896243113fa273a9857f0625a1ff554bca4aa97ad851c73260f
+e2fe36841d1303d1d74f139d7d126df4d7b40f0bcfb37291617959af4e8317dc
