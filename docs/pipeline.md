@@ -575,6 +575,10 @@ including one added in a commit and deleted in a later commit of the same push. 
 the catalogue's dependency on the core repository is anything but one Git revision that a package
 release was packed from, with no path dependency.
 
+Where `tester-roots.txt` names a key, `catalogue` requires `snapshots/tester/root.json`. Where
+`snapshots/tester` stands, `catalogue` verifies it with its expiry waived and requires the list to
+name every key identifier of its root, and `records` scans its packages.
+
 `advisories` checks every crate in `Cargo.lock` against the RustSec advisory database as it stands
 when the job runs. `.cargo/audit.toml` says what fails the check. A finding fails this job without
 hiding the result of another.
