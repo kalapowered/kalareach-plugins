@@ -108,13 +108,28 @@ jobs:
       - name: Verify the development generation
         run: cargo run --locked -p kalareach-catalogue -- verify snapshots/development
 
+      # The tester snapshot is committed once, with the list of the key identifiers of its root, and
+      # none stands before that: each of these three passes on a tree without it and without a key
+      # in the list. Where the list names a key the snapshot has to stand; where it stands, it
+      # verifies with its expiry waived (a tester generation expires with its root, and a committed
+      # copy keeps verifying), and the list names every key identifier of its root.
+      - name: Hold the tester snapshot to stand where the list names a key
+        run: python3 -I scripts/check-tester-snapshot.py stands
+
+      - name: Verify the tester snapshot with its expiry waived
+        run: python3 -I scripts/check-tester-snapshot.py verify
+
+      - name: Hold the list to every key identifier of the tester snapshot's root
+        run: python3 -I scripts/check-tester-snapshot.py identifiers
+
       - name: Measure a ten thousand entry catalogue
         run: cargo run --locked --release -p kalareach-catalogue -- bench --entries 10000
 
   # KR-GOAL-32: the commits being sent, and the files each published package carries, hold no
   # local-only record, credential or build-agent instruction file, including one added in a commit
   # and deleted in a later commit of the same push. The history comes whole because a push names
-  # the commit it replaced and a pull request the branch it merges into.
+  # the commit it replaced and a pull request the branch it merges into. The package folders are
+  # those of each plugin and of each committed snapshot, the tester snapshot's too where it stands.
   #
   # KR-REQ-04.18: the catalogue consumes the core repository's SDK at one revision that a package
   # release was packed from, through no path dependency.
@@ -136,10 +151,7 @@ jobs:
       - name: Check the commits and the packages
         env:
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: >-
-          python3 -I scripts/check-outgoing-records.py check
-          --package-dir 'plugins/*/*'
-          --package-dir 'snapshots/development/targets/packages/*/*/*'
+        run: scripts/check-outgoing-packages.sh
 
       - name: Hold the core dependency to a release
         run: python3 -I scripts/check-core-pin.py check
