@@ -8,7 +8,7 @@
 error message that is not valid UTF-8 only when all three of these hold: the text is read through
 serde_json's `StrRead` (`from_str`, `Deserializer::from_str`, or a stream made from either), a map
 key is read as a bool by the map key reader, and the key's first character is outside ASCII and is
-not written as an escape. On 9 December 2026 the sources were read, and no type that a package of
+not written as an escape. On 11 December 2026 the sources were read, and no type that a package of
 the lock reads from text has a map key that reads a bool; the one untrusted text that reaches
 `StrRead`, a package manifest, is read into such types. That is a read of a state and not a proof
 that no key reads a bool.
@@ -99,7 +99,7 @@ ADVISORY = "RUSTSEC-2026-0659"
 
 # ---------------------------------------------------------------------------------------------
 # The state that the reason of the entry was read at, on this date.
-READ_ON = "9 December 2026"
+READ_ON = "11 December 2026"
 
 # The core repository's address in the one spelling that this script reads as its own, and the
 # part of any spelling that names it.
@@ -128,11 +128,11 @@ BOUND = {
         ("kalareach-catalogue", "src/bench.rs"): "ab9089f11178c239a5466df2c12a959787000c6148d338a272fff032f5ab3004",
         ("kalareach-catalogue", "src/builds.rs"): "af49ad47c8a82ae0ffd9bf184f0643a8063a6c2e8d3a9fa6af6fa5d59b917a23",
         ("kalareach-catalogue", "src/canonical.rs"): "919aadd6edf95cecfa0f173903029e9e362f6ecc7e1acb9b76920575cd3cbb08",
-        ("kalareach-catalogue", "src/lib.rs"): "47df251fa51cdc33bd9312a7c5d15b429817f109207d57d112a8cfb48839de83",
+        ("kalareach-catalogue", "src/lib.rs"): "fcaf3de5f928f9cfe1a2baa7c3d84b616c3a62a583f0872a2179274eb3027ff1",
         ("kalareach-catalogue", "src/lineage.rs"): "d32151d126632ad82cdafe82277ae663c11e84260b0ef68c04f6b06cf89946ad",
-        ("kalareach-catalogue", "src/main.rs"): "a606a3a84a55fef8bf10321c3c9fa0fbafcc38ddd882315bc21585d31ee5fa2b",
         ("kalareach-catalogue", "src/records.rs"): "737d2624f57ac9e3207da48885f54e4eb61b95dbd620a41ddcc1ee766ce387cf",
-        ("kalareach-catalogue", "src/tuf.rs"): "5f287d398bcba34b3601782d41b1ff85b689e9089f832ccd091e3bae835709a4",
+        ("kalareach-catalogue", "src/tester.rs"): "21e9f00332c2285b7428cfd3b57a5c3eafef8145129d5d72864aaad2df323787",
+        ("kalareach-catalogue", "src/tuf.rs"): "f01efad7d2848773256fb6f15576d819da442441fdec38f6be31c3113f21cbc7",
     },
     # The SHA-256 of the bytes of each member's Cargo.toml.
     "manifests": {

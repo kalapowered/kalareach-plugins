@@ -28,7 +28,7 @@ ignore = [
     # is undefined behaviour (RUSTSEC-2026-0659, upgrade to 1.0.156 or later). It needs all of: text
     # read through serde_json's StrRead (`from_str`, `Deserializer::from_str` or a stream made from
     # either), a map key read as a bool, and a key whose first character is outside ASCII and is not
-    # written as an escape. On 9 December 2026 the sources were read: no type that a package of the
+    # written as an escape. On 11 December 2026 the sources were read: no type that a package of the
     # lock reads from text has a map key that reads a bool, and the one untrusted text that reaches
     # StrRead, a package manifest, is read into such types. That is a read and not a proof.
     # scripts/check-bool-map-keys.py, which plugins-ci runs, fails when one of these differs from

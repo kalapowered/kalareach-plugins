@@ -562,7 +562,7 @@ RUSTSEC-2026-0659 makes `serde_json` build an error message that is not valid UT
 of these: text read through `StrRead` (`from_str`, `Deserializer::from_str`, or a stream made from
 either), a map key that the map key reader reads as a `bool`, and a key whose first character is
 outside ASCII and is not written as an escape. The reason for the entry is a read of the sources on
-9 December 2026: no type that a package of the lock reads from text has a map key that reads a
+11 December 2026: no type that a package of the lock reads from text has a map key that reads a
 `bool`, and the one untrusted text that reaches `StrRead`, a package manifest, is read into such
 types. That is a read and not a proof. `scripts/check-bool-map-keys.py` fails when one of the things
 that were compared with that read differs: the core repository's revision (every package from the
