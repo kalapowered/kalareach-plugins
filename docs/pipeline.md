@@ -434,14 +434,33 @@ is written whole. `<keys>` is the signing folder, `<generation>` is a new folder
 `<date>` is twelve months after the day of the first signing, as an RFC 3339 time such as
 `2027-12-08T00:00:00Z`, and `<hash>` is the commit hash that step 3 records.
 
+The expiry date is chosen by the project owner, usually a year after the first signing.
+
 1. Make the four keys with the tester switch, in one new folder outside every working tree:
    `bash scripts/generate-development-keys.sh --tester <keys>`. The key goes from OpenSSL to its
    file through a pipe that changes the label on the way, so no key is on the disk under the
    ordinary label, not even for an instant. Do not make tester keys without the switch. The script
    prints no root command, and nothing signs with these keys before the commit of step 3. Four
-   files in one folder on one machine make one custody. The owner of the project makes the only
+   files in one folder on one machine make one custody.
+
+   The four keys of the tester catalogue are only to be used by the release owner, the only person
+   who should sign with them. The keys should live in a single folder on the release owner’s
+   computer, outside of any working tree. No tester key goes into a hosted runner, a CI secret or
+   anyone else’s machine.
+
+   These key files have no passphrase; they are secured by their folder’s mode, owner, and the
+   encryption of the disk they live on. Ensure the folder lives on an encrypted disk and is not
+   backed up or synchronised to any service other than that mentioned below.
+
+   The owner of the project makes the only
    backup, one encrypted copy of the folder, and keeps it in a password manager. Make it now: it
    holds the labels, so a restored backup is of the tester form too.
+
+   This backup should be re-created after step 4 and after every renewal, as new files are created
+   each time. To ensure the backup is valid after each backup, extract the backup into a new empty
+   folder, diff the SHA-256 of each file against those in the original folder, then remove the
+   extracted folder.
+
 2. Read the identifiers:
    `cargo run --locked -p kalareach-catalogue -- key-identifiers --signing-dir <keys>`. It signs
    nothing and prints four lines, each with `tester form` and `not listed`, then `kind: tester keys
@@ -478,6 +497,9 @@ The date is the one expiry of the root and of the targets, snapshot and timestam
 design, a host reads the bundled generation with its expiry waived and syncs nothing under a tester
 root, so a date that has passed strands no installed tester; the host's own part builds this.
 
+The date is maintained by the release owner. The renewal process should begin 60 days before the
+expiry date, and should be shipped with the next tester cut.
+
 A renewal is a rotation of the root to its next version over the same keys, with a later date, and
 a generation in a new folder. `root` is not run again: it always writes version 1, and a second
 version 1 over the same keys breaks the chain. Each root stays under its own version, so a renewal
@@ -504,6 +526,9 @@ generation that you signed last, and `<next number>` is that generation's number
    `cargo run --locked -p kalareach-catalogue -- check-generation <new generation> --previous <previous generation>`.
    A host that holds the first root follows the chain to the newest one, so the check holds at
    every renewal.
+
+A key is declared lost or copied by the release owner. After this point, no further signing should
+take place with the old keys.
 
 After a loss or a copy of any key file, replace the root and do not repair it. Make new keys in a
 new folder (step 1), add their identifiers to `tester-roots.txt` and commit it (step 3), and sign a new
