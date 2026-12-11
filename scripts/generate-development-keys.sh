@@ -20,8 +20,9 @@
 # that reaches a commit has to be rotated, so the safest place for one is somewhere a commit cannot
 # reach. The pipeline runs the same check before it signs anything.
 #
-# These are development keys. Production keys are generated in the signing environment, on the
-# machine that will hold them, and never leave it.
+# The plain form makes development keys. The tester form makes the tester catalogue's keys.
+# Production keys are generated in the signing environment, on the machine that will hold them, and
+# never leave it.
 
 set -euo pipefail
 
