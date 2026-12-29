@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+version = 1
 name = 'Node.js'
 commands = ['node']
 order = 41
