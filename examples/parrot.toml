@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The example plugin: a pretend agent that repeats what you say. docs/plugins.md in the KalaReach
+# repository explains every line.
+name = "Parrot"
+commands = ["parrot"]
+agent = true
+
+[code]
+run = ["python3", "plugin.py"]
+windows = ["python", "plugin.py"]
+screen = true
+
+[env]
+PARROT_KR = "{kr}"

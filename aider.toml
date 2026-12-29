@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name = 'Aider'
+commands = ['aider']
+order = 10
+agent = true

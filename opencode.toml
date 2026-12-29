@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name = 'OpenCode'
+commands = ['opencode']
+order = 3
+agent = true

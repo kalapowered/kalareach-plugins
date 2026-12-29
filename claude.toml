@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name = 'Claude Code'
+commands = ['claude']
+order = 1
+agent = true

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name = 'Gemini CLI'
+commands = ['gemini']
+order = 7
+agent = true

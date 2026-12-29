@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+name = 'Kimi'
+commands = ['kimi']
+order = 6
+agent = true
