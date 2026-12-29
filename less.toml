@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 version = 1
 name = 'less'
-commands = ['less', 'man', 'more']
+commands = ['less', 'man', 'more', 'most']
 order = 26
 cursor = false
 start = '{command} {value}'
