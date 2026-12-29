@@ -3,7 +3,8 @@ version = 1
 name = 'less'
 commands = ['less', 'man', 'more', 'most']
 order = 26
-cursor = false
+# What shows a page for git or man is no session of its own.
+stays = false
 start = '{command} {value}'
 ask = 'File to read'
 quit = 'q'
