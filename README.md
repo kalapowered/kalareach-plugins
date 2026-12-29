@@ -2,7 +2,7 @@
 
 [KalaReach](https://github.com/kalapowered/kalareach) displays your computer terminals on your phone. It uses a plugin to learn about each program: the program's name, how to run it, and buttons to control it from a phone.
 
-Each `.toml` file represents a program and can be used as an example, with [`vim.toml`](vim.toml) being a good starting point. These files are not currently used by the `kr` program, which has a hardcoded list of programs. Changes to this repository will not currently affect your system.
+Each `.toml` file represents a program and can be used as an example, with [`vim.toml`](vim.toml) being a good starting point. The `kr` program is built with these files and fetches a signed list of them between releases. [How to write one](https://github.com/kalapowered/kalareach/blob/main/docs/plugins.md) explains every line.
 
 ## What a file says
 

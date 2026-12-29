@@ -52,6 +52,17 @@ jobs:
       - run: gitleaks git . --redact --no-banner --log-opts="--all --diff-merges=first-parent --text"
       - run: git log --all --format=%B | gitleaks stdin --redact --no-banner
 
+  # Every file says what kr can read, and nothing that it would pass over.
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: kalapowered/kalareach, path: .kalareach }
+      - run: cargo run --locked --quiet --manifest-path .kalareach/Cargo.toml -p kr -- plugins check .
+
   # People from outside have signed CLA.md. cla.yml asks them and records it.
   cla:
     if: github.event_name == 'pull_request'
