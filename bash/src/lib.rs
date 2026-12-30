@@ -2,11 +2,18 @@
 
 //! bash, also the one that comes with Git for Windows.
 
+mod start;
+
 use kr_plugin::api::call::{Answer, Call};
 use kr_shell::printed::{self, Case};
+use kr_shell::start::Here;
 use kr_shell::{posix, text, words};
 
-kr_plugin::plugin!(manifest: "../bash.toml", call: call);
+kr_plugin::plugin!(
+    manifest: "../bash.toml",
+    files: ["scripts/join.bash", "scripts/marks.bash", "scripts/start.bash"],
+    call: call,
+);
 
 fn call(call: Call) -> Answer {
     match call {
@@ -14,6 +21,9 @@ fn call(call: Call) -> Answer {
         Call::ToRun { program, .. } => text(quote(&program)),
         Call::GoTo { folder, .. } => text(format!("cd {}", quote(&folder))),
         Call::Aliases { printed, history, .. } => aliases(&printed, &history),
+        Call::StartFiles { shell, os, folders, env } => {
+            Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(&shell, os, &here))
+        }
         other => posix::answer(other),
     }
 }

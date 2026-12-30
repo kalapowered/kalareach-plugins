@@ -244,11 +244,7 @@ pub struct Shell {
     /// behind the last zero byte, because the start file can print too. Its questions get it like
     /// those of `env`.
     pub tells: BTreeMap<String, Vec<String>>,
-    pub check: Option<Check>,
-    /// They run in every new window, so they come only with `kr` itself, which was tried with them on
-    /// clean computers. A newer version of the plugin in the signed list is taken when its scripts are
-    /// the ones that this `kr` has. Otherwise it waits for the `kr` that brings them. The one that
-    /// loads the others comes last, because shells start while an update writes them.
+    /// The one that loads the others comes last, because shells start while an update writes them.
     pub scripts: Vec<OwnFile>,
 }
 
@@ -446,11 +442,9 @@ pub struct Session {
 }
 
 /// A placeholder in it is always a whole word, and the host fills it as the file's reader needs it:
-/// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. Which shell
-/// that is says the ending of [`OwnFile::path`], if it is one of the plugin's kinds (`start.sh`), else
-/// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. `{kr}` is the
-/// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands and
-/// variables of [`Session::hide`] of all plugins.
+/// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. `{kr}` is the
+/// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands and variables of
+/// [`Session::hide`] of all plugins.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OwnFile {
     /// Below `~/.kalareach`.

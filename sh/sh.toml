@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'sh'
+
+[program]
+# Without arguments it is a shell without our lines, or reads what a pipe gives it.
+commands = ['sh', 'dash']
+stays = false
+shows = [{ words = 0 }]
+waits = false
+takes_value = ['-c', '-o', '-O']
+scripts = { endings = ['.sh'], code = ['-c', '-n'] }
+
+[start]
+offer = false
+
+[shell]
+kinds = [
+    { name = 'sh' },
+    { name = 'dash' },
+    { name = 'ash' },
+    { name = 'ksh' },
+    { name = 'mksh' },
+    { name = 'busybox' },
+]
+answers_for_others = ['mac', 'linux']
+scripts = [
+    { path = 'shell/start.sh', from = 'scripts/start.sh', not_on = ['windows'] },
+]
+
+# A key that no keyboard has: one from the private range, in the one form that fish reads too.
+[shell.aside_keys]
+mac = "\u001b[57999u"
+linux = "\u001b[57999u"

@@ -2,17 +2,32 @@
 
 //! zsh.
 
+mod start;
+
 use kr_plugin::api::call::{Answer, Call};
 use kr_shell::printed::{self, Case};
+use kr_shell::start::Here;
 use kr_shell::{posix, words};
 
-kr_plugin::plugin!(manifest: "../zsh.toml", call: call);
+kr_plugin::plugin!(
+    manifest: "../zsh.toml",
+    files: ["scripts/join.zsh", "scripts/marks.zsh", "scripts/start.zsh"],
+    call: call,
+);
 
 fn call(call: Call) -> Answer {
     match call {
         Call::Aliases { printed, history, .. } => aliases(&printed, &history),
-        other => posix::answer(other),
+        Call::StartFiles { os, folders, env, .. } => {
+            Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(os, &here))
+        }
+        other => posix::answer(other, quote),
     }
+}
+
+/// A line end in the name of a folder would run the line in two parts.
+fn quote(text: &str) -> String {
+    posix::quote_as_numbers(text, |c| !c.is_control())
 }
 
 /// Each name and each meaning is ended by a zero byte.

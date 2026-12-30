@@ -23,14 +23,8 @@ fn call(call: Call) -> Answer {
             let goes = if own { "Set-Location -LiteralPath" } else { "cd" };
             text(format!("{goes} {}", quote(&folder)))
         }
-        // It runs a line with a mistake in it, and that fails as a command does.
-        Call::Refused { .. } => Answer::Maybe { text: None },
-        Call::Open { shell, text } => {
-            // A mistake in 5.1, which has neither.
-            let joins = ["&&", "||"].iter().any(|end| text.trim_end().ends_with(end));
-            Answer::Yes { yes: !(shell == "powershell" && joins) && read(&text).open }
-        }
-        Call::Split { line, .. } => read(&line).split.into(),
+        Call::ReadAgain { .. } => text(". $PROFILE".to_owned()),
+        Call::Split { line, .. } => words::split(&line, &words::POWERSHELL).into(),
         // Each name and each meaning is ended by a zero byte.
         Call::Aliases { printed, history, .. } => {
             let split = |line: &str| read(line).split;

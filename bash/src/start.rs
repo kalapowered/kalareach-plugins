@@ -15,8 +15,8 @@ pub fn files(shell: &str, os: Os, here: &Here) -> Answer {
         return start::none();
     }
     let mut files = vec![start::file(vec![here.home(".bashrc")], here.loads("start.bash"))];
-    // Terminal windows on a Mac start login shells. Plain sh reads `.profile` too, so what they
-    // load has to suit both.
+    // Terminal windows on a Mac start login shells. Plain sh reads `.profile` too, so they load what
+    // suits both, which comes with the plugin of sh and leads back to `start.bash`.
     if os == Os::Mac {
         let login = LOGIN.map(|name| here.home(name)).to_vec();
         files.push(start::file(login, here.loads("start.sh")));

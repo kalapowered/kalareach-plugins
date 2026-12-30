@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'bash'
+
+[start]
+offer = false
+
+[shell]
+kinds = [{ name = 'bash' }, { name = 'rbash' }]
+joins = true
+marks = 'commands'
+edits = true
+past_alias = 'command '
+scripts = [
+    { path = 'shell/join.bash', from = 'scripts/join.bash' },
+    { path = 'shell/marks.bash', from = 'scripts/marks.bash' },
+    { path = 'shell/start.bash', from = 'scripts/start.bash' },
+]
+
+# A key that no keyboard has: one from the private range, in the one form that fish reads too.
+# On Windows each character of it is spelled out, so that a pseudoconsole hands it over whole.
+[shell.aside_keys]
+mac = "\u001b[57999u"
+linux = "\u001b[57999u"
+windows = "\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;53;1;0;1_\u001b[0;0;55;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;117;1;0;1_"

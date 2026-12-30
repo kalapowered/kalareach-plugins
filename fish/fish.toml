@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'fish'
+
+[program]
+takes_value = ['-c', '-o', '-O']
+scripts = { endings = ['.fish'], code = ['-c', '-n'] }
+
+[start]
+offer = false
+
+[shell]
+kinds = [{ name = 'fish' }]
+joins = true
+marks = 'commands'
+marks_not_on = ['windows']
+edits = true
+past_alias = 'command '
+env = ['XDG_CONFIG_HOME']
+scripts = [
+    { path = 'shell/join.fish', from = 'scripts/join.fish', not_on = ['windows'] },
+    { path = 'shell/marks.fish', from = 'scripts/marks.fish', not_on = ['windows'] },
+    { path = 'shell/start.fish', from = 'scripts/start.fish', not_on = ['windows'] },
+]
+
+# A key that no keyboard has: one from the private range, in the one form that fish reads too.
+[shell.aside_keys]
+mac = "\u001b[57999u"
+linux = "\u001b[57999u"

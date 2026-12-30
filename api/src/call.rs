@@ -46,7 +46,7 @@ pub enum Call {
     /// history. [`Answer::Aliases`].
     Aliases { shell: String, printed: String, history: String },
     /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
-    /// have moved it), `root`. [`Answer::StartFiles`].
+    /// have moved it), `root`. [`Answer::StartFiles`], or [`Answer::Unknown`] from a shell without any.
     StartFiles {
         shell: String,
         os: Os,

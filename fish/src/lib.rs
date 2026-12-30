@@ -2,11 +2,18 @@
 
 //! fish.
 
+mod start;
+
 use kr_plugin::api::call::{Answer, Call};
 use kr_shell::printed::{self, Case};
+use kr_shell::start::Here;
 use kr_shell::{posix, words};
 
-kr_plugin::plugin!(manifest: "../fish.toml", call: call);
+kr_plugin::plugin!(
+    manifest: "../fish.toml",
+    files: ["scripts/join.fish", "scripts/marks.fish", "scripts/start.fish"],
+    call: call,
+);
 
 fn call(call: Call) -> Answer {
     match call {
@@ -14,8 +21,23 @@ fn call(call: Call) -> Answer {
         Call::Refused { shell, printed } => Answer::Maybe { text: printed::said(&shell, &printed) },
         Call::Split { line, .. } => words::split(&line, &words::FISH).into(),
         Call::Aliases { printed, history, .. } => aliases(&printed, &history),
-        other => posix::answer(other),
+        Call::StartFiles { os, folders, env, .. } => {
+            Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(os, &here))
+        }
+        other => posix::answer(other, quote),
     }
+}
+
+/// A line end in the name of a folder would run the line in two parts. fish reads `\u000a` as one,
+/// outside of quotes.
+fn quote(text: &str) -> String {
+    let runs: Vec<char> = text.chars().collect();
+    let word = |run: &[char]| match run[0].is_control() {
+        true => run.iter().map(|&c| format!("\\u{:04x}", u32::from(c))).collect(),
+        false => posix::quote(&String::from_iter(run)),
+    };
+    let word: String = runs.chunk_by(|a, b| a.is_control() == b.is_control()).map(word).collect();
+    if word.is_empty() { posix::quote("") } else { word }
 }
 
 /// `abbr -a -- gco 'git checkout'`, and each alias as the function that it is. The bodies of
