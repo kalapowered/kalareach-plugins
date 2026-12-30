@@ -257,7 +257,7 @@ pub enum Event {
 
 /// The screen as one consistent picture. Rows come only when they changed; the first time and after
 /// a new size all of them come.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
     /// Another picture has another number. It goes up.
     pub picture: u64,
