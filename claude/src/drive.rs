@@ -74,13 +74,14 @@ async fn pick_model(screen: &Turn, name: &str) -> Option<()> {
 /// again for it, Claude Code asks whether it really should, and the person has said so.
 async fn for_this_session(screen: &Turn) -> Option<()> {
     press(screen, b"s").await?;
-    let asks = screen.seen(DRAW, |rows| {
-        if screen::asks_to_switch(rows) {
-            return Some(true);
-        }
-        screen::mode(rows).map(|_| false)
-    })
-    .await?;
+    let asks = screen
+        .seen(DRAW, |rows| {
+            if screen::asks_to_switch(rows) {
+                return Some(true);
+            }
+            screen::mode(rows).map(|_| false)
+        })
+        .await?;
     if asks {
         press(screen, b"\r").await?;
         screen.seen(DRAW, screen::mode).await?;
@@ -92,7 +93,11 @@ async fn for_this_session(screen: &Turn) -> Option<()> {
 pub async fn ultracode(screen: &Turn, on: bool, at: How) -> Option<()> {
     let command = if on { "/effort ultracode" } else { "/effort ultracode off" };
     open(screen, command, at).await?;
-    screen.seen(DRAW, |rows| screen::ultracode(rows).filter(|is| *is == on)).await.map(|_| ())
+    let did = |rows: &[String]| {
+        let is = screen::ultracode(rows) == Some(on);
+        if is { Some(true) } else { screen::no_ultracode(rows).map(|_| false) }
+    };
+    screen.seen(DRAW, did).await?.then_some(())
 }
 
 /// Picks the effort, for this session.

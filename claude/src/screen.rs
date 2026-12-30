@@ -513,6 +513,18 @@ pub fn ultracode(rows: &[String]) -> Option<bool> {
     }
 }
 
+/// The effort that is on, where the footer says so: "○ low · /effort". It does at the start and for
+/// some seconds after a change.
+pub fn effort_on(rows: &[String]) -> Option<&'static str> {
+    let (_, bottom) = box_of(rows)?;
+    let footer = packed(&rows[bottom + 1..]);
+    let before = footer.split_once("·/effort")?.0;
+    let before = before.strip_suffix("·ultracode").unwrap_or(before);
+    // "xhigh" ends like "high".
+    let ends = EFFORTS.iter().filter(|level| before.ends_with(*level));
+    ends.max_by_key(|level| level.len()).copied()
+}
+
 /// Why Claude Code left Ultracode as it was, in its own words, once `/effort ultracode` was typed.
 pub fn no_ultracode(rows: &[String]) -> Option<String> {
     let typed = rows.iter().rposition(|row| row.trim_start().starts_with("❯ /effort ultracode"))?;

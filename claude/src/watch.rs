@@ -44,6 +44,7 @@ impl Follow {
         self.watch_shown().await;
         self.watch_summary(&rows);
         self.watch_connection(&rows);
+        self.watch_effort(&rows);
         self.watch_ultracode(&rows);
         self.watch_work().await;
         // Shift+Tab at the desk has no hook, and only the footer says what is on.
@@ -120,6 +121,15 @@ impl Follow {
             let line = trouble.as_ref().map(|why| format!("{why}. Claude Code tries again."));
             self.cx.line(line.unwrap_or_default());
             self.trouble = trouble;
+        }
+    }
+
+    /// A hook tells of the effort only with the next message.
+    fn watch_effort(&mut self, rows: &[String]) {
+        let on = screen::effort_on(rows).filter(|on| *on != self.effort && !self.is_away());
+        if let Some(on) = on {
+            on.clone_into(&mut self.effort);
+            self.palette();
         }
     }
 
