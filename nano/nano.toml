@@ -12,6 +12,7 @@ commands = ['nano', 'pico']
 # It also runs under git, crontab, sudo and ssh, whose process is in front then.
 draws = ['GNU nano ', 'UW PICO ']
 events = true
+edits = true
 # For one that the module can't read, as with `set minibar`.
 text = true
 quit = '<ctrl+x>'

@@ -421,7 +421,8 @@ pub struct ScreenRules {
     pub takes: Vec<String>,
     /// Words are typed as they are, without Enter: an editor, a program that takes single keys.
     pub text: bool,
-    /// A tap on another line moves the cursor there with the arrow keys.
+    /// The person writes in a file there, so a tap opens no address in it. Without code, a tap on
+    /// another line moves the cursor there with the arrow keys.
     pub edits: bool,
     /// A tap may move the cursor at all.
     pub cursor: bool,
