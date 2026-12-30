@@ -31,6 +31,8 @@ const BEGINS: Duration = Duration::from_millis(150);
 /// How long it may take to show what a key did, on a computer that is busy.
 const SLOW: Duration = Duration::from_millis(1500);
 const ENDS: Duration = Duration::from_secs(4);
+/// How long it may take to write down what it has just taken.
+const WRITES: Duration = Duration::from_secs(1);
 
 /// Who stops Claude Code.
 #[derive(Clone, Copy, PartialEq)]
@@ -404,6 +406,18 @@ impl Follow {
         });
     }
 
+    /// Settles what was being typed as the last instance ended, once Claude Code has had the time to
+    /// write it down.
+    pub fn finish_left(&mut self) {
+        if self.left.is_empty() || self.born.elapsed() < WRITES || self.cx.front().is_none() {
+            return;
+        }
+        let left = std::mem::take(&mut self.left);
+        let typed = self.reading.typed.iter().filter(|typed| !typed.taken);
+        let left = typed.filter(|typed| left.contains(&typed.serial)).cloned().collect();
+        spawn(finish(self.screen.clone(), self.me.clone(), left));
+    }
+
     /// "Send" on a held message: Claude Code takes it at once, or queues it if it works again. It is
     /// held again where that fails.
     pub async fn send_held(&mut self, id: String, wish: Wished) {
@@ -414,7 +428,7 @@ impl Follow {
         let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
         let stops = self.stops;
         spawn(async move {
-            let got = match screen.turn_for(&wish).await {
+            let got = match screen.turn_with(&id, &wish).await {
                 Some(screen) => claimed(&cx, &screen, &me, &id, stops).await,
                 None => Err(no(Why::NotNow, "Claude Code is busy. Try again.")),
             };
@@ -445,12 +459,35 @@ async fn claimed(
     };
     let message = cx.claim(id, &conversation)?;
     let files = files_of(&message);
-    if !cx.sending(id).await {
-        return Err(no(Why::NotNow, UNTAKEN));
-    }
     let what = (message.said.text.as_str(), files.as_slice());
     let how = How { draft, idle, now: false };
     Ok(type_told(screen, me, Some(id.to_owned()), what, how).await)
+}
+
+/// What the instance before this one was typing as it ended, and Claude Code hasn't written down.
+async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
+    for typed in left {
+        let Typed { serial, id, words, .. } = typed;
+        let Some(item) = id else {
+            // Its phone has heard that it should try again. The next message empties the box first.
+            let there = screen::prompt(&screen.rows());
+            if say::stands(&there, &words).is_some() {
+                *screen.last.borrow_mut() = there;
+            }
+            tell(&me, Msg::Unsent { serial, in_box: false });
+            continue;
+        };
+        let said = match (screen.turn(On::Message { item }).await, now_of(&me).await) {
+            (Some(screen), Some(Now { elsewhere: None, idle, .. })) => {
+                say::finish(&screen, &words, idle).await
+            }
+            _ => Said::Held,
+        };
+        tell(&me, match said {
+            Said::Sent => Msg::Sent { serial, command: words.starts_with(['/', '!']) },
+            _ => Msg::Unsent { serial, in_box: said == Said::Kept },
+        });
+    }
 }
 
 /// The files of a message that waits, as the phone sent them.

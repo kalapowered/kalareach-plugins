@@ -328,6 +328,8 @@ pub struct Follow {
     /// Since when a hook has arrived, so that this Claude Code is connected.
     pub connected: Option<Instant>,
     waiting: Vec<Pending>,
+    /// The numbers of what the last instance typed and what nobody has written down.
+    pub left: Vec<u64>,
     pub working: Option<u64>,
     /// The instance before this one knew of a turn that ran, and nobody has said yet that it is
     /// over.
@@ -437,6 +439,7 @@ impl Follow {
             silent: false,
             connected: None,
             waiting: Vec::new(),
+            left: Vec::new(),
             working: None,
             left_working: false,
             stopped: false,
@@ -480,6 +483,7 @@ impl Follow {
     /// Nothing that it times is under way.
     fn can_rest(&self) -> bool {
         self.waiting.is_empty()
+            && self.left.is_empty()
             && self.born.elapsed() > SETTLING
             && self.differs_since.is_none()
             // The end of its hooks is in the transcript, which nothing need stir for.
@@ -553,6 +557,7 @@ impl Follow {
         self.follow().await;
         self.look_for_said();
         self.look_for_dialog();
+        self.finish_left();
         self.deliver().await;
         // At rest every look counts.
         if watches || !busy && self.can_rest() {
@@ -1059,7 +1064,7 @@ impl Follow {
     /// input line is there. It may still be starting, or ask something that only a person can
     /// answer.
     pub async fn deliver(&mut self) {
-        if self.waiting.is_empty() {
+        if self.waiting.is_empty() || !self.left.is_empty() && self.cx.front().is_some() {
             return;
         }
         let connected = self.connected.is_some();
@@ -1695,6 +1700,9 @@ impl Follow {
         for typed in &mut self.reading.typed {
             // The numbers of the last instance mean other messages in this one.
             typed.serial = held::serial();
+            if !typed.taken {
+                self.left.push(typed.serial);
+            }
         }
         self.reading.rows = kept.rows;
         self.reading.ours = kept.ours;

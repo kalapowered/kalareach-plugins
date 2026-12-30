@@ -117,7 +117,8 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     // A line break is Ctrl+J, which starts a new line and sends nothing.
     match screen.write(&words, unless).await {
         Typed::Read => {}
-        Typed::No { why: Not::Stopped } if files.is_empty() => return Said::Stopped,
+        // Stopped, or held or forgotten meanwhile.
+        Typed::No { why: Not::Stopped | Not::Late } if files.is_empty() => return Said::Stopped,
         Typed::Part { .. } => {
             // So that the box can be emptied of it, where nothing else stands there.
             sleep(Duration::from_millis(150)).await;
@@ -130,9 +131,15 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         }
         _ => return Said::Cut,
     }
+    enter(screen, &words, aside, now).await
+}
+
+/// Sends what stands in the prompt, once these words are seen there. `aside`: a line of somebody's was
+/// put aside for them.
+async fn enter(screen: &Turn, words: &str, aside: bool, now: bool) -> Said {
     // Enter has to reach Claude Code on its own. What it reads in one go with the words, it takes
     // for a paste, and there Enter only starts a new line. So first see that it has drawn them.
-    let end = tail(&words);
+    let end = tail(words);
     // Once a line was put aside, a paste in the prompt says nothing about this message.
     let held = |rows: &[String]| {
         !end.is_empty()
@@ -161,7 +168,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     };
     match screen.press_on(b"\r", as_seen).await {
         Ok(()) => {}
-        Err(Not::Stopped) => return Said::Stopped,
+        Err(Not::Stopped | Not::Late) => return Said::Stopped,
         Err(Not::Screen) => return Said::Kept,
         Err(_) => return Said::Cut,
     }
@@ -187,6 +194,49 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         screen.press(b"\x18\x13").await;
     }
     if taken { Said::Sent } else { Said::Kept }
+}
+
+/// Goes on with a message that was being typed when the plugin ended. Words are typed only once: if
+/// all of them stand in the prompt they are sent, and else they are taken out again.
+pub async fn finish(screen: &Turn, words: &str, idle: bool) -> Said {
+    let rows = screen.rows();
+    let there = screen::prompt(&rows);
+    match stands(&there, words) {
+        Some(all) => {
+            *screen.last.borrow_mut() = there;
+            if all {
+                return enter(screen, words, stashed(&rows), false).await;
+            }
+            if !take_out(screen, idle).await {
+                return Said::Kept;
+            }
+            let brings = |rows: &[String]| {
+                stashed(rows) && screen::prompt(rows).is_some_and(|held| empty(&held))
+            };
+            if screen.until(DRAW, brings).await {
+                screen.press(b"\x13").await;
+            }
+            Said::Held
+        }
+        // Something of its files may be left there.
+        None if there.as_deref().is_some_and(pasted_in) => Said::Kept,
+        None => Said::Held,
+    }
+}
+
+/// Whether the prompt holds all of these words, or only the first of them. None if it is something
+/// else that stands there.
+pub fn stands(there: &Option<String>, words: &str) -> Option<bool> {
+    let held = there.as_deref()?.trim_start_matches('❯');
+    let words = packed(words);
+    if held.is_empty() {
+        None
+    } else if held == words || held.chars().count() > 24 && words.ends_with(held) {
+        // Of a long one only the end is in view.
+        Some(true)
+    } else {
+        words.starts_with(held).then_some(false)
+    }
 }
 
 /// What a phone that sent a message hears.

@@ -126,6 +126,11 @@ impl Screen {
         self.turn_by(On::Person { person: wished.person }, Some(wished.by)).await
     }
 
+    /// The same for a message that has a row, which a Stop ends too.
+    pub async fn turn_with(&self, item: &str, wished: &Wished) -> Option<Turn> {
+        self.turn_by(On::Message { item: item.to_owned() }, Some(wished.by)).await
+    }
+
     async fn turn_by(&self, on: On, by: Option<Instant>) -> Option<Turn> {
         let ours = Arc::clone(&self.typing).lock_owned().await;
         let left = by.map_or(TURN, |by| by.saturating_duration_since(Instant::now()).min(TURN));
