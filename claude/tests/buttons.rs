@@ -226,3 +226,17 @@ fn conversations_begin_come_back_and_are_summarised() {
     assert!(matches!(scene.kr.shows.state, Some(SessionState::Idle)));
     scene.finish();
 }
+
+#[test]
+fn a_picker_that_does_not_come_is_closed_and_the_phone_hears_of_it_in_time() {
+    let mut scene = Scene::open("effort");
+    scene.to("the effort picker");
+    let wish = run(&mut scene, "effort", Some("medium"));
+    // Claude Code draws nothing any more.
+    scene.kr.pass(kr_plugin::time::Duration::from_millis(4900));
+    let did = scene.kr.did(wish).expect("the phone waits for five seconds");
+    assert!(
+        matches!(did, Did::No { text, .. } if text.starts_with("The effort didn't")),
+        "{did:?}"
+    );
+}

@@ -154,3 +154,15 @@ fn read(reply: &Value) -> Catalog {
         .collect();
     Catalog { models, commands, ultracode }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kr_plugin::api::manifest::Manifest;
+
+    #[test]
+    fn the_manifest_allows_this_one_line_and_no_other() {
+        let manifest: Manifest = toml::from_str(crate::MANIFEST).unwrap();
+        assert_eq!(manifest.allow.run, [ARGS.map(str::to_owned).to_vec()]);
+    }
+}

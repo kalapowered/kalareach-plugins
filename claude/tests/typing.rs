@@ -264,3 +264,13 @@ fn a_command_of_the_persons_own() {
     assert_eq!(scene.in_short(), ["me", "claude"]);
     scene.finish();
 }
+
+#[test]
+fn a_message_that_leaves_claude_code_counts_as_sent() {
+    let mut scene = Scene::open("left_with_exit");
+    scene.to("/exit");
+    let wish = scene.kr.say("/exit");
+    let kr = scene.finish();
+    assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
+    assert!(kr.waits.is_empty(), "{:?}", kr.waits);
+}
