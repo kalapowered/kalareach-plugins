@@ -174,6 +174,17 @@ fn an_interval_makes_up_for_what_was_missed_or_not() {
         assert_eq!(began.elapsed(), SECOND * 13 / 2);
         beat.tick().await;
         assert_eq!(began.elapsed(), 7 * SECOND);
+        // Late by exactly one, so the next one isn't there yet.
+        for missed in [MissedTickBehavior::Skip, MissedTickBehavior::Delay] {
+            let began = Instant::now();
+            let mut beat = interval(SECOND);
+            beat.set_missed_tick_behavior(missed);
+            beat.tick().await;
+            sleep(2 * SECOND).await;
+            beat.tick().await;
+            beat.tick().await;
+            assert_eq!(began.elapsed(), 3 * SECOND, "{missed:?}");
+        }
     });
 }
 

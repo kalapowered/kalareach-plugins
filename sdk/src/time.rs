@@ -289,8 +289,8 @@ impl Interval {
         let due = self.next.deadline();
         let now = Instant::now();
         let next = match self.missed {
-            MissedTickBehavior::Delay if now > due + self.period => now + self.period,
-            MissedTickBehavior::Skip if now > due + self.period => {
+            MissedTickBehavior::Delay if now >= due + self.period => now + self.period,
+            MissedTickBehavior::Skip if now >= due + self.period => {
                 let over = now.duration_since(due).as_nanos() % self.period.as_nanos();
                 now + self.period - Duration::from_nanos(u64::try_from(over).unwrap_or(0))
             }
