@@ -302,6 +302,8 @@ pub struct Follow {
     /// Where it was started, which is where it finds the conversation again.
     folder: Option<String>,
     pub read: u64,
+    /// When this transcript was opened. An older record that is written later is a copy.
+    opened: u64,
     pub reading: Reading,
     /// Where the whole output of a run is in the transcript.
     outputs: BTreeMap<String, u64>,
@@ -365,6 +367,8 @@ pub struct Follow {
     mode_since: Instant,
     /// The screen alone says that Claude Code works: it summarises the conversation at rest.
     pub summarising: bool,
+    /// What keeps Claude Code from its server just now.
+    pub trouble: Option<String>,
     /// While Stop is under way.
     taking: Option<Taking>,
     /// When the last Stop left Claude Code at rest.
@@ -418,6 +422,7 @@ impl Follow {
             lines: None,
             folder: None,
             read: 0,
+            opened: 0,
             reading: Reading::default(),
             outputs: BTreeMap::new(),
             calls: Vec::new(),
@@ -453,6 +458,7 @@ impl Follow {
             chosen_mode: String::new(),
             mode_since: Instant::now(),
             summarising: false,
+            trouble: None,
             taking: None,
             rested: None,
             halted: false,
@@ -515,7 +521,7 @@ impl Follow {
                 },
                 written = written(&mut self.lines) => {
                     if let Some(batch) = written {
-                        self.take(&batch);
+                        self.take(&batch).await;
                     } else {
                         self.lines = None;
                     }
@@ -762,6 +768,7 @@ impl Follow {
                 let since = now().max(self.over + COARSE);
                 self.made.get_or_insert_with(|| files_of_turn(&event, since));
                 self.submitted = now();
+                self.screen.submits(event["prompt"].as_str().unwrap_or_default());
                 self.said.clear();
                 self.live.new_turn();
                 let (since, said) = (Instant::now(), self.reading.said);
@@ -1341,6 +1348,7 @@ impl Follow {
         // That was another time, and maybe another Claude Code.
         self.reading.ultracode = None;
         self.read = end;
+        self.opened = now();
         self.keep();
     }
 
@@ -1426,16 +1434,24 @@ impl Follow {
     /// The new lines of the transcript, up to this moment.
     pub async fn follow(&mut self) {
         for batch in written_by_now(&mut self.lines).await {
-            self.take(&batch);
+            self.take(&batch).await;
         }
     }
 
-    pub fn take(&mut self, batch: &Batch) {
+    pub async fn take(&mut self, batch: &Batch) {
         if self.behind.is_some() {
             return self.take_calls(batch);
         }
+        let mut copies = Vec::new();
         for (place, line) in batch.lines() {
             for mut entry in self.reading.line(place, &String::from_utf8_lossy(line)) {
+                if entry.at != 0 && entry.at < self.opened {
+                    copies.push(entry);
+                    continue;
+                }
+                if !copies.is_empty() {
+                    self.put_copies(std::mem::take(&mut copies)).await;
+                }
                 if let What::Wrote { text, .. } = &entry.what {
                     self.wrote(text);
                     if let Some(id) = self.live.taken(text) {
@@ -1458,13 +1474,29 @@ impl Follow {
                     self.turn_over(if self.stopped { SessionState::Idle } else { done });
                 }
                 Some(Round::SentOn) => self.stopping = false,
+                Some(Round::Refused) if self.working.is_some() => {
+                    self.turn_over(SessionState::Idle);
+                }
                 _ => {}
             }
         }
+        self.put_copies(copies).await;
         self.left_the_queue();
         self.read = end_of_batch(batch);
         self.look_for_started();
         self.keep();
+    }
+
+    /// A conversation that goes on elsewhere, such as in the background, gets a file of its own, and
+    /// with its next message all that was said before is written there again.
+    async fn put_copies(&mut self, mut copies: Vec<Entry>) {
+        self.keep_ids(&mut copies, false).await;
+        let known = copies.iter().position(|entry| self.cx.has(&entry.id));
+        for entry in copies.into_iter().skip(known.unwrap_or(0)) {
+            if !self.cx.has(&entry.id) {
+                self.put(entry);
+            }
+        }
     }
 
     /// The transcript says at once that a tool runs, and no hook does.

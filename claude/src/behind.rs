@@ -83,7 +83,7 @@ impl Follow {
                     None => return false,
                 },
                 batch = written(&mut self.lines) => match batch {
-                    Some(batch) => self.take(&batch),
+                    Some(batch) => self.take(&batch).await,
                     None => self.lines = None,
                 },
             }

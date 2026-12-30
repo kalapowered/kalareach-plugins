@@ -153,6 +153,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     // only the notice that goes with it says so, and nothing in the prompt is this message.
     let marked = aside && stashed(&rows);
     screen.last.borrow_mut().clone_from(if aside { &None } else { &entered });
+    let before = screen.submitted();
     // Only while the prompt is what was just seen.
     let as_seen = |rows: &[String]| match &entered {
         Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
@@ -165,13 +166,15 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         Err(_) => return Said::Cut,
     }
     // Taken once the prompt is no longer what it was at Enter: Claude Code may bring a paste back
-    // at once, which looks much the same. `/exit` ends it, and its screen stays as it was.
+    // at once, which looks much the same. `/exit` ends it, and its screen stays as it was. A message
+    // that a hook of the person's refuses is back in the prompt sooner than anybody looks.
     let sent = |rows: &[String]| {
         let gone = match &entered {
             Some(entered) => screen::prompt(rows).as_ref() != Some(entered),
             None => !held(rows),
         };
-        gone || marked && !stashed(rows) || screen.ended.get()
+        let told = screen.has_submitted(&end, before);
+        gone || marked && !stashed(rows) || told || screen.ended.get()
     };
     let mut taken = screen.until(TAKE, sent).await;
     // Once more, if the prompt is still exactly that: no dialog is in front then.

@@ -43,6 +43,7 @@ impl Follow {
         self.watch_sign_in(&rows);
         self.watch_shown().await;
         self.watch_summary(&rows);
+        self.watch_connection(&rows);
         self.watch_ultracode(&rows);
         self.watch_work().await;
         // Shift+Tab at the desk has no hook, and only the footer says what is on.
@@ -109,6 +110,16 @@ impl Follow {
             }
         } else if std::mem::take(&mut self.summarising) {
             self.turn_over(SessionState::Idle);
+        }
+    }
+
+    /// While it reaches no server, it says so only on the screen.
+    fn watch_connection(&mut self, rows: &[String]) {
+        let trouble = screen::tries_again(rows).filter(|_| self.working.is_some());
+        if trouble != self.trouble {
+            let line = trouble.as_ref().map(|why| format!("{why}. Claude Code tries again."));
+            self.cx.line(line.unwrap_or_default());
+            self.trouble = trouble;
         }
     }
 

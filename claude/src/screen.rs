@@ -452,6 +452,25 @@ pub fn summarising(rows: &[String]) -> bool {
     })
 }
 
+/// What keeps Claude Code from its server, if it says above its prompt that it tries again:
+/// "Connection refused".
+pub fn tries_again(rows: &[String]) -> Option<String> {
+    let (top, _) = box_of(rows)?;
+    let above = &rows[top.saturating_sub(8)..top];
+    // Behind the turning sign, and on a narrow terminal on several rows.
+    let at = above.iter().rposition(|row| {
+        let mut signs = row.chars();
+        signs.next().is_some_and(|sign| "✻✽✶✳✢·*".contains(sign)) && signs.next() == Some(' ')
+    })?;
+    let says = above[at..].iter().map(|row| row.trim()).collect::<Vec<_>>().join(" ");
+    if !(says.contains("retrying in") && says.contains("attempt")) {
+        return None;
+    }
+    let ends = [" — ", " · ", " ("].iter().filter_map(|end| says.find(end)).min()?;
+    let why = says[..ends].chars().skip(1).collect::<String>();
+    Some(why.trim().to_owned()).filter(|why| !why.is_empty())
+}
+
 /// Claude Code is on its way out: it says how to come back, and waits for nothing.
 pub fn leaving(rows: &[String]) -> bool {
     let drawn: Vec<&String> = rows.iter().filter(|row| !row.trim().is_empty()).collect();

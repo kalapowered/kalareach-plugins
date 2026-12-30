@@ -69,7 +69,7 @@ fn readable(text: &str) -> String {
 }
 
 fn with_output(title: String, text: String) -> What {
-    let mut what = tools::ran(title, String::new(), RunState::Good);
+    let mut what = tools::ran("command", title, String::new(), RunState::Good);
     if let What::Ran(ran) = &mut what {
         ran.output = text;
     }
@@ -96,7 +96,12 @@ pub enum Round {
     Over,
     /// One of them sent Claude on.
     SentOn,
+    /// There was no turn: a hook of the person's refused the message.
+    Refused,
 }
+
+/// How Claude Code's word begins for a message that a hook refused.
+const REFUSED: &str = "UserPromptSubmit operation blocked by hook";
 
 #[derive(Default)]
 pub struct Reading {
@@ -217,6 +222,10 @@ impl Reading {
                 if let Some(text) = record["content"].as_str()
                     && (record["level"] == "warning" || text.starts_with("Usage limit"))
                 {
+                    // The message is back in the prompt, and no turn began.
+                    if text.starts_with(REFUSED) && !self.turn {
+                        self.round = Some(Round::Refused);
+                    }
                     out.push(entry(id, at, What::Note { text: plain(text), bad: false }));
                 }
             }
@@ -324,7 +333,11 @@ impl Reading {
         if let Some(line) = between(text, "<bash-input>", "</bash-input>") {
             let title = format!("! {line}");
             self.bang = Some((id.to_owned(), at, title.clone()));
-            return out.push(entry(id, at, tools::ran(title, String::new(), RunState::Good)));
+            return out.push(entry(
+                id,
+                at,
+                tools::ran("command", title, String::new(), RunState::Good),
+            ));
         }
         if text.starts_with("[Request interrupted") {
             self.turn = false;
@@ -553,7 +566,8 @@ impl Reading {
             _ if tools::hidden(name) || self.writes_a_plan(input) => {}
             _ => {
                 let (title, detail) = tools::title(name, input);
-                out.push(entry(id, at, tools::ran(title, detail, RunState::Running)));
+                let icon = tools::icon(name);
+                out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
             }
         }
     }
@@ -613,7 +627,8 @@ impl Reading {
                         "" => "Runs in the background".to_owned(),
                         command => format!("Runs in the background: {command}"),
                     };
-                    out.push(entry(id, at, tools::ran(title, detail, RunState::Running)));
+                    let icon = tools::icon(name);
+                    out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
                     self.background.insert(id.to_owned(), call);
                     return;
                 }
@@ -639,6 +654,7 @@ impl Reading {
                     exit,
                     took: Some(at.saturating_sub(call.at)),
                     folder: None,
+                    icon: tools::icon(name).to_owned(),
                 });
                 out.push(Entry { output_at: more.then_some(place), ..entry(id, at, what) });
             }
@@ -660,7 +676,8 @@ impl Reading {
         stopped
             .map(|(id, call)| {
                 let (title, detail) = tools::title(&call.name, &call.input);
-                entry(&id, at, tools::ran(title, detail, RunState::Stopped))
+                let icon = tools::icon(&call.name);
+                entry(&id, at, tools::ran(icon, title, detail, RunState::Stopped))
             })
             .collect()
     }
@@ -676,7 +693,7 @@ impl Reading {
         let Some(id) = between(text, "<tool-use-id>", "</tool-use-id>") else { return };
         let Some(call) = self.background.remove(id) else { return };
         let (title, detail) = tools::title(&call.name, &call.input);
-        let mut what = tools::ran(title, detail, state);
+        let mut what = tools::ran(tools::icon(&call.name), title, detail, state);
         if let What::Ran(ran) = &mut what {
             let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
             let code =
@@ -900,7 +917,9 @@ mod tests {
         let states: Vec<_> = entries
             .iter()
             .map(|entry| match &entry.what {
-                What::Ran(Ran { state, output, .. }) => (entry.id.as_str(), *state, output.as_str()),
+                What::Ran(Ran { state, output, .. }) => {
+                    (entry.id.as_str(), *state, output.as_str())
+                }
                 other => panic!("{other:?}"),
             })
             .collect();

@@ -2,7 +2,7 @@
 
 //! The screen of Claude Code as it is now, and its keyboard.
 
-use crate::screen;
+use crate::{say, screen};
 use kr_plugin::api::{Not, Only, Os, Type, Typed};
 pub use kr_plugin::api::On;
 use kr_plugin::sync::{Mutex, OwnedMutexGuard};
@@ -49,6 +49,8 @@ pub struct Screen {
     rows: Rc<RefCell<(u64, Rc<Vec<String>>)>>,
     /// The last message, as `screen::prompt` read it when Enter was pressed on it.
     pub last: Rc<RefCell<Option<String>>>,
+    /// How many messages Claude Code has said that it took, and the last of them.
+    submitted: Rc<RefCell<(u64, String)>>,
     /// Claude Code has ended.
     pub ended: Rc<Cell<bool>>,
     /// Held while something is typed, so that two things never mix.
@@ -61,6 +63,7 @@ impl Screen {
             cx,
             rows: Rc::default(),
             last: Rc::default(),
+            submitted: Rc::default(),
             ended: Rc::default(),
             typing: Arc::default(),
         }
@@ -77,6 +80,22 @@ impl Screen {
             *last = (view.picture(), Rc::new(rows));
         }
         Rc::clone(&last.1)
+    }
+
+    /// Claude Code says that it took this message.
+    pub fn submits(&self, message: &str) {
+        let mut submitted = self.submitted.borrow_mut();
+        *submitted = (submitted.0 + 1, say::packed(message));
+    }
+
+    pub fn submitted(&self) -> u64 {
+        self.submitted.borrow().0
+    }
+
+    /// Whether it took one that ends like this since then.
+    pub fn has_submitted(&self, end: &str, since: u64) -> bool {
+        let submitted = self.submitted.borrow();
+        submitted.0 > since && !end.is_empty() && submitted.1.ends_with(end)
     }
 
     pub fn picture(&self) -> u64 {
