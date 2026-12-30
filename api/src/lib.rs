@@ -618,7 +618,8 @@ pub enum Want {
     Remove {
         name: String,
     },
-    /// What a turn made. The host looks at each file and puts at most five cards.
+    /// What a turn made. The host looks at each file and puts at most five cards. For one that is
+    /// read back, see [`Made::until`], it answers [`Reply::Files`].
     Made(Made),
 
     // ---- Programs and what they serve: only its own program and what runs below it
@@ -958,6 +959,9 @@ pub struct Made {
     pub wrote: Vec<Written>,
     /// Those that have a card already.
     pub shown: Vec<String>,
+    /// This turn was read back, and was over at this time. The host puts no card, and answers with
+    /// the files that the turn names and that were last changed before it was over.
+    pub until: Option<Millis>,
 }
 
 /// A command that ran, with the scripts that it starts: a file that it names counts if it changed

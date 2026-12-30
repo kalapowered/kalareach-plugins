@@ -5,7 +5,7 @@
 
 use crate::api::talk::{Ask, FileRef, PaletteCommand, SessionState, What, Why};
 use crate::api::{
-    AtPrompt, Card, Desk, Did, Error, Made, Message, Not, On, Phones, Process, Reopens, Reply,
+    AtPrompt, Card, Desk, Did, Error, Made, Message, Millis, Not, On, Phones, Process, Reopens, Reply,
     Show, Shown, Stands, Type, Typed, Waits, Want,
 };
 use crate::ask::AskTicket;
@@ -397,6 +397,15 @@ impl Cx {
     /// `kr` puts cards for the files that a turn made. Done when it has looked at all of them.
     pub async fn made(&self, made: Made) {
         let _ = host::done(Want::Made(made), &[]).await;
+    }
+
+    /// The files of a turn that is read back, by what it did and when it was over. Nothing is put:
+    /// their cards belong below that turn, and not at the end.
+    pub async fn made_before(&self, made: Made, until: Millis) -> Vec<String> {
+        match host::ask(Want::Made(Made { until: Some(until), ..made }), &[]).await {
+            Ok((Reply::Files { files }, _)) => files.into_iter().map(|file| file.path).collect(),
+            _ => Vec::new(),
+        }
     }
 }
 

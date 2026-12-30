@@ -94,6 +94,8 @@ pub struct Kr {
     pub passed_on: Vec<String>,
     /// What each turn may have made.
     pub made: Vec<Made>,
+    /// The files that `kr` finds for each turn that is read back.
+    pub made_files: Vec<String>,
     /// What went to the stand-in, or what a stand-in did.
     pub told: Vec<Vec<u8>>,
     pub acts: Vec<(Act, Vec<u8>)>,
@@ -272,6 +274,7 @@ impl Kr {
             printed: Vec::new(),
             passed_on: Vec::new(),
             made: Vec::new(),
+            made_files: Vec::new(),
             told: Vec::new(),
             acts: Vec::new(),
             saved: None,
@@ -1228,8 +1231,19 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Made(made) => {
+                let files = self.made_files.iter().map(|path| FileInfo {
+                    name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                    path: path.clone(),
+                    size: 1,
+                    changed: made.since,
+                    folder: false,
+                });
+                let reply = match made.until {
+                    Some(_) => Reply::Files { files: files.collect() },
+                    None => Reply::Done,
+                };
                 self.made.push(made);
-                self.reply(id, Reply::Done);
+                self.reply(id, reply);
             }
             Want::Run(run) => {
                 let allowed = self.manifest.allow.run.contains(&run.args);
