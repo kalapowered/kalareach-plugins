@@ -141,8 +141,8 @@ impl Follow {
         // stays out.
         let newest = newest_held(&items, &held);
         let missing = match newest {
-            _ if silent => "Codex didn't send its messages in time. Look at the terminal for them.",
-            None if more => "Older messages are only in the terminal.",
+            _ if silent => "Codex didn't send its messages in time. Look in Terminal for them.",
+            None if more => "Older messages are only in Terminal.",
             _ => "",
         };
         if !missing.is_empty() {
