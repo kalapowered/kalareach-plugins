@@ -85,7 +85,7 @@ if not set -q __kr_marks
         set -l files $fish_function_path/*.fish
         if test -n "$files"
             set -l other (command grep -L -e "--description 'alias " $files 2>/dev/null)
-            test -n "$other"; and set -a skip (path basename -E $other)
+            test -n "$other"; and set -a skip (string replace -r '\.fish$' '' (path basename $other))
         end
         if test -n "$skip"
             set skip (string escape --style=regex -- $skip)
@@ -139,35 +139,70 @@ if not set -q __kr_marks
         set -g __kr_stood ''
         set -g __kr_stood_at 0
         if set -q __kr_saved
-            set -g __kr_stood $__kr_saved
-            set -g __kr_stood_at $__kr_cursor
-            commandline -r -- $__kr_saved
-            commandline -C $__kr_cursor
-            set -e __kr_saved
+            __kr_was_aside
+            __kr_back
         end
+    end
+
+    # The line that was put aside belongs to this prompt now.
+    function __kr_was_aside
+        set -g __kr_stood $__kr_saved
+        set -g __kr_stood_at $__kr_cursor
+        set -e __kr_saved
+    end
+
+    # Leaves the prompt empty, and cuts this line so that it can be pasted later: in an event, fish 3
+    # throws away what `commandline -r` puts there, but it does what its own keys do. The space behind
+    # the line makes it another one, and only that closes a list or a search that is open.
+    function __kr_away
+        set argv[-1] "$argv[-1] "
+        commandline -r -- $argv
+        if test "$argv" = ' '
+            commandline -f backward-delete-char
+        else
+            commandline -f beginning-of-buffer begin-selection end-of-buffer kill-selection end-selection
+        end
+    end
+
+    # The line that was cut last stands there again, with the cursor in its place.
+    function __kr_back
+        commandline -f yank backward-delete-char
+        # Between its lines there is one letter more.
+        set -l lengths (string length -- $__kr_stood)
+        set -l behind (math (string join + -- $lengths) + (count $lengths) - 1 - $__kr_stood_at)
+        test $behind = 0; or commandline -f (string repeat -N -n $behind backward-char\n)
     end
 
     # Puts the half-typed line aside until the next prompt, for a command that comes from the phone.
     # That one is typed letter by letter, so vi keys must not be left where letters are commands. kr
     # types it only once this has said that nothing else stands there.
     function __kr_aside
-        __kr_stands
         # Its lines one by one, as fish drops the last of the new lines at the end of a text.
         set -l line (commandline)
+        set -l at (commandline -C)
+        # What stood there before a Stop may not be back yet.
+        if set -q __kr_wiping
+            set -e __kr_wiping
+            if test -n "$__kr_stood"
+                set line $__kr_stood
+                set at $__kr_stood_at
+            end
+        end
         if test -n "$line"
             set -g __kr_saved $line
-            set -g __kr_cursor (commandline -C)
-            commandline -r ''
+            set -g __kr_cursor $at
         end
+        __kr_away $line
         # Only vi keys type in a mode of that name.
         bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
         printf '\e]133;S;aid=%s\a' "$KR_SESSION"
     end
 
     # Throws away what was typed at this prompt, after a Stop from a phone: fish may have read the start
-    # of a line that the Stop took back.
+    # of a line that the Stop took back. What had made way for that line comes back.
     function __kr_wipe
-        commandline -r ''
+        set -q __kr_saved; and __kr_was_aside
+        __kr_away $__kr_stood
         bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
         # A Ctrl+C that came while fish was busy waits in it until the next signal. It would then drop
         # what the person types by then, so that signal comes now. This one does nothing else.
@@ -175,19 +210,11 @@ if not set -q __kr_marks
         command sh -c '(sleep 0.02; kill -URG $1) >/dev/null 2>&1 &' sh $fish_pid
     end
 
-    # The line that had been put aside, once that Ctrl+C can't take it any more.
-    function __kr_stands
-        set -q __kr_wiping; or return
-        set -e __kr_wiping
-        test -z "$__kr_stood"; and return
-        commandline -r -- $__kr_stood
-        commandline -C $__kr_stood_at
-    end
-
-    # Then kr hears that the prompt is clean.
+    # That Ctrl+C can't take the line any more, and kr hears that the prompt is clean.
     function __kr_wiped --on-signal URG
         set -q __kr_wiping; or return 0
-        __kr_stands
+        set -e __kr_wiping
+        test -z "$__kr_stood"; or __kr_back
         printf '\e]133;W;aid=%s\a' "$KR_SESSION"
     end
 
