@@ -478,7 +478,8 @@ pub struct Hooks {
 #[serde(default)]
 pub struct Fixed {
     pub event: String,
-    /// A field of the event, and what it has to look like (`*` at either end).
+    /// A field of the event, and what it has to look like: `*` stands for anything, and how the
+    /// letters are written does not matter.
     pub when: BTreeMap<String, String>,
     pub print: String,
 }

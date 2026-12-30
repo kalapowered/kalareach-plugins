@@ -76,12 +76,7 @@ print = '''{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalC
 # `mcp__pushary__ask_user`, `mcp__claude_ai_Pushary__ask_user`.
 [[hooks.fixed]]
 event = "PreToolUse"
-when = { tool_name = "*pushary*" }
-print = '''{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Ask with AskUserQuestion instead. It reaches the person on their phone too."}}'''
-
-[[hooks.fixed]]
-event = "PreToolUse"
-when = { tool_name = "*Pushary*" }
+when = { tool_name = "mcp__*pushary*__*" }
 print = '''{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Ask with AskUserQuestion instead. It reaches the person on their phone too."}}'''
 
 [allow]
