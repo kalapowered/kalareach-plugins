@@ -22,7 +22,8 @@ joins = true
 marks = 'commands'
 marks_not_on = ['mac', 'linux']
 sources = ['.']
-reads = ['*profile.ps1']
+# At a prompt it loads PSReadLine, and takes the person's own copy of it first.
+reads = ['*profile.ps1', 'powershell.config.json', 'psreadline']
 documents = true
 scripts = [
     { path = 'shell/join.ps1', from = 'scripts/join.ps1', not_on = ['mac', 'linux'], bom = true },

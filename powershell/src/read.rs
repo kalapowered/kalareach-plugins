@@ -438,18 +438,20 @@ impl Reader<'_> {
         let same = |c: char| if single(quote) { single(c) } else { double(c) };
         let mut text = String::new();
         while self.rest.peek().is_some() {
-            let mut line = String::new();
-            while let Some(c) = self.rest.next_if(|c| *c != '\n') {
-                line.push(c);
-                if line.chars().count() == 2 && line.starts_with(same) && c == '@' {
-                    let word = now.part();
-                    word.unsure |= double(quote) && text.contains(['$', '`']);
-                    word.text.push_str(text.trim_end_matches('\n'));
-                    return;
+            let mut line = self.rest.clone();
+            if line.next().is_some_and(same) && line.next() == Some('@') {
+                self.rest = line;
+                let word = now.part();
+                word.unsure |= double(quote) && text.contains(['$', '`']);
+                word.text.push_str(text.trim_end_matches('\n'));
+                return;
+            }
+            while let Some(c) = self.next() {
+                text.push(c);
+                if c == '\n' {
+                    break;
                 }
             }
-            text.push_str(&line);
-            text.extend(self.next());
         }
         self.open = true;
     }
@@ -528,6 +530,8 @@ mod tests {
         ("begin { ls } process { cat a } end { sort b }", false, "cat ls sort"),
         ("echo @'\nabc", true, "echo"),
         ("echo @'\nit's\n'@", false, "echo"),
+        ("echo @'\n'@", false, "echo"),
+        ("echo @'\n '@\n'@; ls", false, "echo ls"),
         ("$x = @{", true, ""),
         ("$x = @{ a = 1; b = 'c' }", false, ""),
         ("$x = @(1, 2", true, ""),

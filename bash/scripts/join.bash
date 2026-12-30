@@ -5,7 +5,8 @@
 # A shell that was given back carries the mark that it was asked. Terminals that are started from
 # it must not.
 [[ -n ${__kr_asked-} ]] && export -n __kr_asked
-if [[ -z ${KR_OFF+x}${__kr_asked-} ]]; then
+# Git Bash with no TERM can't draw. kr can't tell: most windows of Windows have none.
+if [[ -n ${TERM-} && -z ${KR_OFF+x}${__kr_asked-} ]]; then
   __kr_asked=1
   __kr_join() {
     local kr={kr} session= login= int shell=$BASH

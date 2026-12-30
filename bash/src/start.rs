@@ -16,26 +16,25 @@ pub fn files(shell: &str, os: Os, here: Here) -> Answer {
     }
     let here = if os == Os::Windows { here.in_git_bash() } else { here };
     let login = || LOGIN.map(|name| here.home(name)).to_vec();
-    // The lines of an installation from before 31 December 2026, which has no note of where they are.
-    // Goes when nobody has one of those any more.
-    let before = if os == Os::Linux { login() } else { vec![] };
-    let bashrc = vec![here.home(".bashrc")];
-    let mut files = vec![StartFile { before, ..start::file(bashrc, here.loads("start.bash")) }];
-    // Terminal windows on a Mac start login shells. Plain sh reads `.profile` too, so they load what
-    // suits both, which comes with the plugin of sh and leads back to `start.bash`.
-    if os == Os::Mac {
-        files.push(start::file(login(), here.loads("start.sh")));
-    }
-    // Git Bash opens login shells too. Most people's file for those loads `.bashrc`, as the one does that
-    // Git itself makes, so `.bashrc` is the one to read again.
-    if os == Os::Windows {
-        let login = StartFile {
-            made: Some("[ -f ~/.bashrc ] && . ~/.bashrc".to_owned()),
-            unless: vec![".bashrc".to_owned()],
-            ..start::file(login(), here.loads("start.bash"))
-        };
-        files.insert(0, login);
-    }
+    let bashrc = start::file(vec![here.home(".bashrc")], here.loads("start.bash"));
+    let files = match os {
+        // Git Bash opens login shells. Most people's file for those loads `.bashrc`, as the one does that
+        // Git itself makes. So `.bashrc` is what an open window reads again, and stands last.
+        Os::Windows => {
+            let login = StartFile {
+                made: Some("[ -f ~/.bashrc ] && . ~/.bashrc".to_owned()),
+                unless: vec![".bashrc".to_owned()],
+                ..start::file(login(), here.loads("start.bash"))
+            };
+            vec![login, bashrc]
+        }
+        // Terminal windows on a Mac start login shells too. Plain sh reads `.profile` as well, so they
+        // load what suits both, which comes with the plugin of sh and leads back to `start.bash`.
+        Os::Mac => vec![bashrc, start::file(login(), here.loads("start.sh"))],
+        // The lines of an installation from before 31 December 2026, which has no note of where they
+        // are. Goes when nobody has one of those any more.
+        _ => vec![StartFile { before: login(), ..bashrc }],
+    };
     Answer::StartFiles { files, signs: vec![here.home(".bashrc"), here.home(".bash_profile")] }
 }
 

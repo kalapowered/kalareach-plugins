@@ -114,8 +114,8 @@ pub struct Program {
     /// It has shells of its own in panes, each with a prompt.
     pub panes: bool,
     /// How a shell in a window or a pane of its own finds out: these variables are set (`TMUX`), or
-    /// have this value (`TERM_PROGRAM=vscode`, `TERMINAL_EMULATOR=JetBrains*`). New sessions leave
-    /// such a window alone.
+    /// have this value, in any letter case (`TERM_PROGRAM=vscode`, `TERMINAL_EMULATOR=JetBrains*`).
+    /// New sessions leave such a window alone.
     pub inside: Vec<String>,
     /// The same on Linux where such a shell has no variable to go by: what started it has one of these
     /// names (`dolphin`).
