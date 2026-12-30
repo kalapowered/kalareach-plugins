@@ -36,6 +36,8 @@ struct Shell<'a> {
     plugin: &'a Plugin,
     name: &'a str,
     reads: Reads,
+    /// Not the person's own, for what a line says about it.
+    home: Option<PathBuf>,
 }
 
 /// Has the plugin quote names that would do harm, and the real shell read them. Panics if the shell
@@ -48,7 +50,7 @@ pub fn check_quoting(plugin: &Plugin, shell: &str) -> bool {
         "sh" | "bash" | "zsh" | "fish" | "dash" | "ash" | "ksh" => Reads::Posix,
         other => panic!("nobody has said here how {other} is started for a test"),
     };
-    let shell = Shell { plugin, name: shell, reads };
+    let shell = Shell { plugin, name: shell, reads, home: None };
     if shell.reads(&std::env::temp_dir(), "exit 0").is_none() {
         return false;
     }
@@ -86,6 +88,16 @@ pub fn check_quoting(plugin: &Plugin, shell: &str) -> bool {
             let said = shell.says(&base.0, &reads.print(&quoted));
             assert_eq!(said, word, "{} read {quoted} as something else", shell.name);
         }
+        // A line end would run the line in two parts, so it has to be written some other way.
+        let word = "a\n\tb \u{85}c";
+        let quoted = shell.ask(Call::Quote { shell: shell.name.to_owned(), word: word.to_owned() });
+        if let Some(quoted) = quoted {
+            let said = shell.says(&base.0, &reads.print(&quoted));
+            assert_eq!(said, word, "{} read {quoted} as something else", shell.name);
+        } else {
+            let can = matches!(shell.name, "bash" | "zsh" | "fish");
+            assert!(!can, "{} has a way to write a line end", shell.name);
+        }
         base.holds_only(&inside);
     }
     #[cfg(unix)]
@@ -98,12 +110,14 @@ pub fn check_quoting(plugin: &Plugin, shell: &str) -> bool {
 /// and say nothing once that is gone. False: this computer doesn't have that shell.
 #[cfg(unix)]
 pub fn check_start(plugin: &Plugin, shell: &str) -> bool {
-    let shell = Shell { plugin, name: shell, reads: Reads::Posix };
-    if shell.reads(&std::env::temp_dir(), "exit 0").is_none() {
+    let base = Folder::new(&format!("start-{shell}"));
+    let home = base.0.join("home");
+    fs::create_dir(&home).expect("a folder in ours");
+    let shell = Shell { plugin, name: shell, reads: Reads::Posix, home: Some(home.clone()) };
+    if shell.reads(&base.0, "exit 0").is_none() {
         return false;
     }
-    let base = Folder::new(&format!("start-{}", shell.name));
-    for root in [base.0.join(".kalareach"), base.0.join(NAME)] {
+    for root in [home.join(".kalareach"), base.0.join(NAME)] {
         let scripts = root.join("shell");
         for os in [Os::Mac, Os::Linux] {
             fs::create_dir_all(&scripts).expect("a folder of this name");
@@ -112,7 +126,7 @@ pub fn check_start(plugin: &Plugin, shell: &str) -> bool {
                 fs::write(file, "printf loaded\n").expect("a script");
             }
             let text = |path: &Path| path.to_str().expect("text").to_owned();
-            let folders = [("home", text(&base.0)), ("root", text(&root))];
+            let folders = [("home", text(&home)), ("root", text(&root))];
             let folders = folders.map(|(name, folder)| (name.to_owned(), folder)).into();
             let env = Default::default();
             let call = Call::StartFiles { shell: shell.name.to_owned(), os, folders, env };
@@ -135,7 +149,9 @@ pub fn check_start(plugin: &Plugin, shell: &str) -> bool {
             loads(false);
         }
     }
-    assert_eq!(fs::read_dir(&base.0).expect("the folder is there").count(), 0, "something ran");
+    let all = fs::read_dir(&base.0).expect("the folder is there");
+    let names: Vec<_> = all.map(|entry| entry.expect("its name").path()).collect();
+    assert_eq!(names, [home], "something ran");
     true
 }
 
@@ -149,8 +165,8 @@ impl Shell<'_> {
         };
         // The bash of a Mac takes other bytes for keys at its prompt, where no locale is set.
         assert!(self.name != "bash" || text.is_ascii(), "bash can't read {text} at its prompt");
-        assert!(!text.contains(['\r', '\n']), "{text:?} would be run in two parts");
-        Some(text)
+        // `kr` types none with a key in it.
+        Some(text).filter(|text| !text.contains(char::is_control))
     }
 
     /// Runs a script. None: this shell isn't here.
@@ -175,7 +191,10 @@ impl Shell<'_> {
             #[cfg(not(windows))]
             (Reads::Cmd, _) => return None,
         };
-        command.current_dir(folder).env("HOME", folder).output().ok()
+        if let Some(home) = &self.home {
+            command.env("HOME", home);
+        }
+        command.current_dir(folder).output().ok()
     }
 
     fn says(&self, folder: &Path, script: &str) -> String {
