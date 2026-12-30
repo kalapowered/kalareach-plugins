@@ -112,25 +112,22 @@ fn files(params: &Value, why: Option<String>, item: Option<&Value>) -> (AskWhat,
         });
         diffs.push(format!("--- {path}\n+++ {}\n{diff}", new.unwrap_or(path)));
     }
-    let detail = match params["grantRoot"].as_str() {
+    let (title, detail) = match params["grantRoot"].as_str() {
         Some(root) => {
             files.names.push((root.to_owned(), root.to_owned()));
-            format!("Write anywhere in {root}")
+            ("Write anywhere in a folder", root.to_owned())
         }
         // Nobody can say yes to what we can't show.
         None if paths.is_empty() => {
             let text = "Answer in the terminal: Codex wants to change files.";
             return (in_terminal(text), Kind::Terminal);
         }
-        None => paths.join("\n"),
+        None => ("Edit files", paths.join("\n")),
     };
     let what = AskWhat::Permission {
-        title: "Edit files".into(),
+        title: title.into(),
         detail,
-        detail_is: match params["grantRoot"].is_string() {
-            true => DetailIs::Text,
-            false => DetailIs::Paths,
-        },
+        detail_is: DetailIs::Paths,
         why,
         diff: (!diffs.is_empty()).then(|| diffs.join("\n")),
         always: vec![choice(
@@ -649,8 +646,10 @@ mod tests {
         assert!(files.unshown);
         let moves = "--- /w/b\n+++ /w/c\n@@ -0,0 +0,0 @@\n";
         assert_eq!(diff, format!("--- /w/a\n+++ /w/a\n@@ -0,0 +1,1 @@\n+x\n{moves}"));
-        let (_, kind) = ask(method, &json!({ "grantRoot": "/w" }), Some(&item), "/w").unwrap();
+        let (what, kind) = ask(method, &json!({ "grantRoot": "/w" }), Some(&item), "/w").unwrap();
         assert!(matches!(kind, Kind::Files(files) if files.more));
+        let AskWhat::Permission { title, detail, .. } = what else { panic!() };
+        assert_eq!((&*title, &*detail), ("Write anywhere in a folder", "/w"));
         // No line could tell that an empty file goes.
         let kind = json!({ "type": "delete" });
         let item = json!({ "changes": [{ "path": "/w/empty", "kind": kind, "diff": "" }] });
