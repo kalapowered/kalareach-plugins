@@ -8,7 +8,7 @@ use crate::args::{self, Plan};
 use crate::link::{Down, Up};
 use crate::prepare::{self, Prepare};
 use crate::requests::{self, Requests};
-use crate::server::{self, Says, Server};
+use crate::server::{self, Said, Says, Server};
 use crate::version;
 use kr_plugin::api::stand_in::{Act, Happened, Side, StandIn};
 use kr_plugin::stand_in::{act, tell};
@@ -46,6 +46,8 @@ pub async fn run(started: Started, place: StandIn) {
         joined: false,
         stage: Stage::Quick,
         says: None,
+        server: 0,
+        drawn: 0,
         requests: Requests::default(),
         seen: false,
         shows: None,
@@ -90,7 +92,11 @@ struct Run {
     joined: bool,
     stage: Stage,
     /// To a server that is on its way: what it says.
-    says: Option<mpsc::UnboundedSender<Says>>,
+    says: Option<mpsc::UnboundedSender<Said>>,
+    /// The number of the server that runs, and that of the screen: the last one can still say
+    /// something once the next is there.
+    server: u64,
+    drawn: u64,
     prepare: Rc<Prepare>,
     requests: Requests,
     /// The screen has asked for something.
@@ -149,7 +155,7 @@ impl Run {
     }
 
     /// Gets a server.
-    fn server(&mut self) -> Coming {
+    fn start(&mut self) -> Coming {
         let (says, heard) = mpsc::unbounded_channel();
         self.says = Some(says);
         let folder = self.folder.clone();
@@ -159,7 +165,7 @@ impl Run {
     /// Runs until the server is up. False if this is over by then: the person can leave while it
     /// starts, here or from a phone.
     async fn until_awake(&mut self) -> bool {
-        let mut coming = Some(self.server());
+        let mut coming = Some(self.start());
         let slow = Instant::now() + SLOW;
         let server = loop {
             kr_plugin::select! {
@@ -182,26 +188,28 @@ impl Run {
             }
         };
         drop(coming);
-        match server {
-            Ok(server) => {
-                self.arrived(&server).await;
-                true
-            }
-            Err(why) => {
-                self.give_up(why).await;
-                false
-            }
-        }
+        let why = match server {
+            Ok(server) if self.arrived(&server).await => return true,
+            Ok(_) => "its server stopped as it had started",
+            Err(why) => why,
+        };
+        self.give_up(why).await;
+        false
     }
 
-    /// Nothing goes to a server before it has proved to be one that answers.
-    async fn arrived(&mut self, server: &Server) {
+    /// Nothing goes to a server before it has proved to be one that answers. False if it has gone
+    /// meanwhile.
+    async fn arrived(&mut self, server: &Server) -> bool {
         self.says = None;
+        self.server = server.number;
         let to = requests::pass_to(&server.url, &self.password, &server.password);
-        let _ = act(to, &[]).await;
+        if act(to, &[]).await.is_err() {
+            return false;
+        }
         if std::mem::replace(&mut self.stage, Stage::Up) == Stage::Slow {
             self.tell(&Up::Ready);
         }
+        true
     }
 
     /// Plain OpenCode has to run after all. A phone hears that before our end of the line is gone.
@@ -233,8 +241,9 @@ impl Run {
             words.extend(["--server".to_owned(), self.proxy.clone()]);
             let (set, unset) = server::with(&self.password);
             let args = std::mem::take(&mut words);
-            if act(Act::Draw { args, set, unset }, &[]).await.is_err() {
-                return self.end(1, false).await;
+            match act(Act::Draw { args, set, unset }, &[]).await {
+                Ok(number) => self.drawn = number,
+                Err(_) => return self.end(1, false).await,
             }
             let session = loop {
                 let next = kr_plugin::select! {
@@ -248,9 +257,13 @@ impl Run {
                             return leave(1, Some(text)).await;
                         };
                         // The screen waits for a server at the same place and goes on.
-                        self.arrived(&server).await;
-                        self.prepare.restarted().await;
-                        Next::Go
+                        match self.arrived(&server).await {
+                            true => {
+                                self.prepare.restarted().await;
+                                Next::Go
+                            }
+                            false => Next::Restart,
+                        }
                     }
                 };
                 match next {
@@ -275,7 +288,7 @@ impl Run {
         self.restarted.push(Instant::now());
         match often {
             true => Box::pin(async { Err("its server keeps stopping") }),
-            false => self.server(),
+            false => self.start(),
         }
     }
 
@@ -293,25 +306,24 @@ impl Run {
             Happened::Head { head, method, path, headers } => {
                 self.head(head, &method, &path, headers.is_empty());
             }
-            Happened::Message { from: Side::Server, .. } => {
-                if let Some(says) = &self.says {
-                    let _ = says.send(Says::Line(tail));
-                }
-            }
-            Happened::Ended { side: Side::Screen, code } => {
+            Happened::Message { from: Side::Server, of, .. } => self.says(of, Says::Line(tail)),
+            Happened::Ended { side: Side::Screen, of, code } if of == self.drawn => {
                 return Next::End { code, told: false };
             }
-            Happened::Ended { side: Side::Server, .. } => match self.says.take() {
-                // Whoever waits for it hears that, and may start another one.
-                Some(says) => {
-                    let _ = says.send(Says::Ended);
-                    self.says = Some(says);
-                }
-                None => return Next::Restart,
-            },
+            Happened::Ended { side: Side::Server, of, .. } if of == self.server => {
+                return Next::Restart;
+            }
+            // One that is on its way, and whoever waits for it may start another.
+            Happened::Ended { side: Side::Server, of, .. } => self.says(of, Says::Ended),
             _ => {}
         }
         Next::Go
+    }
+
+    fn says(&self, of: u64, what: Says) {
+        if let Some(says) = &self.says {
+            let _ = says.send((of, what));
+        }
     }
 
     /// A request on its way to the server. `screens`: it is the screen's, and not the main

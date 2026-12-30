@@ -102,9 +102,10 @@ impl Acts {
             let _ = self.line.send(Wished { number: self.count.get(), person, wish, done });
             return;
         }
-        ways.shared.cx.on_it(person);
         ways.stopped.set(self.count.get());
         spawn(async move {
+            // Whatever `kr` says to that, it has pressed nothing: our manifest names no key.
+            ways.shared.cx.on_it(person).await;
             let act = ways.act(person);
             let _ = done.send(match starting {
                 true => act.quit().await,

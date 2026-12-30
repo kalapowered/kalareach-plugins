@@ -19,7 +19,7 @@ pub async fn run(cx: &Cx, events: &mut Events) {
     look(cx, &mut shown);
     while let Some(event) = events.next().await {
         match event {
-            Event::Person { id, wish, done } => {
+            Event::Person { id, wish, done, .. } => {
                 let _ = done.send(act(cx, id, &wish).await);
             }
             Event::Screen => look(cx, &mut shown),
@@ -69,7 +69,8 @@ async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
         }
         _ => return Did::Plain,
     };
-    cx.on_it(person);
+    // Whatever `kr` says to that, it has pressed nothing: our manifest names no key.
+    cx.on_it(person).await;
     // It spins while it works, so all that has to be as it was is the line with the cursor.
     let view = cx.screen();
     let only = view.only([view.cursor().0]);

@@ -55,10 +55,6 @@ fn asks(kr: &mut Kr, head: u64, request: &str, ours: bool) {
     kr.happened(Happened::Head { head, method, path, headers }, &[]);
 }
 
-fn ends(kr: &mut Kr, side: Side, code: i32) {
-    kr.happened(Happened::Ended { side, code }, &[]);
-}
-
 fn last(kr: &Kr) -> &Act {
     &kr.acts.last().expect("it did something").0
 }
@@ -94,7 +90,7 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
     asks(&mut kr, 3, "POST /api/session/ses_2/prompt", true);
     assert_eq!(told(&kr).pop().unwrap()["session"], "ses_1");
 
-    ends(&mut kr, Side::Screen, 0);
+    kr.side_ends(Side::Screen, 0);
     assert_eq!(told(&kr).pop().unwrap(), json!({ "kind": "left" }));
     assert_eq!(server.borrow_mut().take(&format!("DELETE {entry}")).len(), 1);
     assert!(kr.written.is_empty());
@@ -120,12 +116,12 @@ fn a_server_that_ends_is_started_again_a_few_times() {
     let (mut kr, _) = drawn(&server::new(), &[]);
     asks(&mut kr, 1, "GET /api/event", false);
     for time in 2..5 {
-        ends(&mut kr, Side::Server, 139);
+        kr.side_ends(Side::Server, 139);
         assert_eq!(serves(&kr), time);
         listens(&mut kr);
         assert!(matches!(last(&kr), Act::Proxy { .. }));
     }
-    ends(&mut kr, Side::Server, 139);
+    kr.side_ends(Side::Server, 139);
     assert_eq!((serves(&kr), draws(&kr).len()), (4, 1));
     assert!(matches!(last(&kr), Act::Leave { code: 1, text: Some(_) }));
 }
@@ -144,12 +140,12 @@ fn whatever_it_does_not_know_runs_plainly() {
     assert_eq!(told(&kr).pop().unwrap()["kind"], "plain");
     // One without a server at all.
     let mut kr = typed(&server::new(), &[]);
-    ends(&mut kr, Side::Server, 1);
+    kr.side_ends(Side::Server, 1);
     kr.pass(Duration::from_secs(3));
     assert!(plain(&kr));
     // A screen that only the plain one can draw.
     let (mut kr, _) = drawn(&server::new(), &[]);
-    ends(&mut kr, Side::Screen, 1);
+    kr.side_ends(Side::Screen, 1);
     assert!(plain(&kr));
 }
 

@@ -20,13 +20,17 @@ const SILENT: Duration = Duration::from_secs(10);
 const LONGEST: Duration = Duration::from_secs(90);
 
 pub struct Server {
+    /// What its messages carry.
+    pub number: u64,
     /// "http://127.0.0.1:4096".
     pub url: String,
     /// This server's own: no other has it, so that one who took its place learns nothing of use.
     pub password: String,
 }
 
-/// What a server that starts says of itself.
+/// What a server says of itself, with its number: the last one may still have something to say.
+pub type Said = (u64, Says);
+
 pub enum Says {
     Line(Vec<u8>),
     Ended,
@@ -42,15 +46,15 @@ pub fn with(password: &str) -> (BTreeMap<String, String>, Vec<String>) {
 /// and answer nothing from then on: such a one is ended and another started, twice at most.
 pub async fn awake(
     folder: &str,
-    mut says: mpsc::UnboundedReceiver<Says>,
+    mut says: mpsc::UnboundedReceiver<Said>,
 ) -> Result<Server, &'static str> {
     for _ in 0..3 {
         let password = random::hex(24);
         let (set, unset) = with(&password);
         let args = ["serve", "--stdio", "--port", "0"].map(str::to_owned).to_vec();
         let start = Act::Serve { args, set, unset, frames: Frames::Text };
-        act(start, &[]).await.map_err(|_| "its server didn't start")?;
-        let Ok(url) = timeout(READY, address(&mut says)).await else {
+        let number = act(start, &[]).await.map_err(|_| "its server didn't start")?;
+        let Ok(url) = timeout(READY, address(number, &mut says)).await else {
             // Not made to end: it may be in the middle of moving its data.
             let _ = act(Act::EndServer { leave: true }, &[]).await;
             return Err("its server didn't start");
@@ -68,11 +72,11 @@ pub async fn awake(
         // One that exits is not waited for: its port may soon be another program's.
         let woke = kr_plugin::select! {
             woke = wakes(&api) => woke,
-            () = ended(&mut says) => false,
+            () = ended(number, &mut says) => false,
         };
         if woke {
             info!("OpenCode's server was ready after {:.1?}", began.elapsed());
-            return Ok(Server { url, password });
+            return Ok(Server { number, url, password });
         }
         warning!("OpenCode's server stopped answering as it started");
     }
@@ -80,8 +84,8 @@ pub async fn awake(
 }
 
 /// Where it listens, which it says in a line of JSON. None: it ended before.
-async fn address(says: &mut mpsc::UnboundedReceiver<Says>) -> Option<String> {
-    while let Some(Says::Line(line)) = says.recv().await {
+async fn address(number: u64, says: &mut mpsc::UnboundedReceiver<Said>) -> Option<String> {
+    while let Says::Line(line) = next(number, says).await {
         if let Ok(said) = serde_json::from_slice::<Value>(&line)
             && let Some(url) = said["url"].as_str()
         {
@@ -91,8 +95,17 @@ async fn address(says: &mut mpsc::UnboundedReceiver<Says>) -> Option<String> {
     None
 }
 
-async fn ended(says: &mut mpsc::UnboundedReceiver<Says>) {
-    while let Some(Says::Line(_)) = says.recv().await {}
+async fn ended(number: u64, says: &mut mpsc::UnboundedReceiver<Said>) {
+    while let Says::Line(_) = next(number, says).await {}
+}
+
+async fn next(number: u64, says: &mut mpsc::UnboundedReceiver<Said>) -> Says {
+    while let Some((of, says)) = says.recv().await {
+        if of == number {
+            return says;
+        }
+    }
+    Says::Ended
 }
 
 /// Asks for the folder's models, which is what a server does its first work for. A slow one still

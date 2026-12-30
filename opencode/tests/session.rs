@@ -16,7 +16,7 @@ fn follows(server: &Shared) -> Kr {
     let mut program = program("opencode");
     program.process.stand_in = true;
     let answers = server.clone();
-    let kr = Kr::new(kr_opencode::plugin(), program);
+    let kr = Kr::new(kr_opencode::plugin(), program).stops_with(b"");
     kr.on_http(move |http, body| answers.borrow_mut().answer(http, body)).start()
 }
 

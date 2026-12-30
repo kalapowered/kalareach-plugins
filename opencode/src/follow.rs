@@ -108,7 +108,7 @@ async fn follow(cx: &Cx, events: &mut kr_plugin::Events) -> bool {
     let plain = loop {
         kr_plugin::select! {
             event = events.next() => match event {
-                Some(Event::Person { id, wish, done }) => acts.take(id, wish, done),
+                Some(Event::Person { id, wish, done, .. }) => acts.take(id, wish, done),
                 Some(Event::Ended) | None => break false,
                 Some(_) => {}
             },

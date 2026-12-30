@@ -3,7 +3,7 @@
 //! OpenCode's messages and tools as items of a conversation.
 
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, What};
-use kr_plugin::text::{end_of, line, start_of};
+use kr_plugin::text::{end_of, line, shown, start_of};
 use kr_plugin::{file_ref, path};
 use serde_json::Value;
 
@@ -279,11 +279,11 @@ fn call<'a>(row: &'a str, content: &'a Value) -> Tool<'a> {
 /// The whole output of a row: of one of the calls of this message, or of the command that it is.
 pub fn whole(message: &Value, row: &str) -> Option<String> {
     let Some((_, id)) = row.split_once(':') else {
-        return message["output"]["output"].as_str().map(str::to_owned);
+        return message["output"]["output"].as_str().map(|text| shown(text).into_owned());
     };
     let calls = message["content"].as_array()?;
     let content = calls.iter().find(|one| one["type"] == "tool" && one["id"] == id)?;
-    Some(said(&call(row, content)))
+    Some(shown(&said(&call(row, content))).into_owned())
 }
 
 fn assistant(id: &str, message: &Value, folder: &str) -> Vec<Shown> {
