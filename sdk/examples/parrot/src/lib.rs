@@ -14,13 +14,15 @@ async fn start(started: Started) {
     let Started { cx, mut events, start, .. } = started;
     cx.shows(Shown::Messages);
     cx.commands(vec![button("hello", "Say hello", "", "")]);
-    let log = format!(".parrot/{}.log", cx.process().pid);
-    let log = path::here().join(&start.host.home, &log);
+    // Where the parrot keeps its logs, also if PARROT_HOME has moved them.
+    let Some(folder) = start.host.config.get("PARROT_HOME") else { return };
+    let log = path::here().join(folder, &format!("{}.log", cx.process().pid));
     let Ok(mut log) = Follow::new(log).open().await else { return };
     loop {
         select! {
             Ok(Some(new)) = log.next() => read(&cx, &new),
             event = events.next() => match event {
+                // A tap on a button. There is only one.
                 Some(Event::Person { id, wish: Wish::Run { .. }, done, .. }) => {
                     let _ = done.send(hello(&cx, id).await);
                 }
@@ -33,11 +35,14 @@ async fn start(started: Started) {
     }
 }
 
-/// Puts new lines of the log into the conversation. The id of a line is its place in the log, so
-/// that one that is read again after a restart isn't there twice.
+/// Puts new lines of the log into the conversation. The id of a line is its place in the log: when
+/// the plugin was started again it reads all of them again, and the ones from before are no news.
 fn read(cx: &Cx, new: &Batch) {
     for (place, line) in new.lines() {
         let id = format!("{}-{place}", cx.process().pid);
+        if cx.has(&id) {
+            continue;
+        }
         let line = String::from_utf8_lossy(line);
         if let Some(text) = line.strip_prefix("you: ") {
             cx.put(id, What::Said(Said { text: text.to_owned(), files: Vec::new() }));
@@ -70,10 +75,12 @@ async fn hello(cx: &Cx, person: u64) -> Did {
 mod tests {
     use super::*;
     use kr_plugin::testing::{Kr, program};
+    use kr_plugin::time::Duration;
 
     /// A session with a parrot in it, which waits at its prompt.
     fn parrot() -> Kr {
-        let mut kr = Kr::new(plugin(), program("parrot")).start();
+        let kr = Kr::new(plugin(), program("parrot"));
+        let mut kr = kr.config("PARROT_HOME", "/home/me/.parrot").start();
         kr.draw(">");
         kr
     }
@@ -86,7 +93,12 @@ mod tests {
         assert!(matches!(kr.shows.state, Some(SessionState::Working { .. })));
         kr.append(&log, "parrot: good morning!\n");
         assert!(matches!(&kr.items[1].1, What::Wrote { text, .. } if text == "good morning!"));
-        assert!(matches!(kr.shows.state, Some(SessionState::Finished { .. })));
+        let finished = kr.shows.state;
+        assert!(matches!(finished, Some(SessionState::Finished { .. })));
+        // Another one takes over, which says nothing twice.
+        kr.pass(Duration::from_secs(60));
+        kr.restart();
+        assert_eq!((kr.items.len(), kr.shows.state), (2, finished));
     }
 
     #[test]
