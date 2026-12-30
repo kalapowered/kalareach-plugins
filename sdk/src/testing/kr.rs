@@ -5,7 +5,7 @@
 //! the test when the plugin does what `kr` doesn't allow.
 
 use super::streams::{From, Next, Stream};
-use crate::api::stand_in::{Act, Happened};
+use crate::api::stand_in::{Act, Happened, Side, StandIn};
 use crate::api::talk::{Answer, Ask, What};
 use crate::api::{
     self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
@@ -44,6 +44,8 @@ pub struct Kr {
     /// None once the program has ended.
     native: Option<Native>,
     program: Program,
+    /// It runs in the place of the program.
+    stand_in: Option<StandIn>,
     /// What is still to be said to the plugin.
     todo: VecDeque<(Event, Vec<u8>)>,
     alarms: Vec<(Instant, u64)>,
@@ -135,7 +137,31 @@ pub fn program(name: &str) -> Program {
     }
 }
 
+/// The same program after these words, as its stand-in in the terminal starts.
+pub fn stand_in(name: &str, args: &[&str]) -> StandIn {
+    StandIn {
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        folders: BTreeMap::new(),
+        folder: "/work".to_owned(),
+        session: Some("5e55104".to_owned()),
+        terminal: true,
+        env: BTreeMap::new(),
+        program: format!("/usr/local/bin/{name}"),
+        real: format!("/usr/local/bin/{name}"),
+        screen: format!("unix:///home/me/.kalareach/run/{name}/screen"),
+        proxy: Some("http://127.0.0.1:4711".to_owned()),
+        group: 4242,
+    }
+}
+
 impl Kr {
+    /// The plugin runs in the terminal in the place of its program.
+    pub fn in_place(plugin: Plugin, stand_in: StandIn) -> Kr {
+        let mut kr = Kr::new(plugin, program("a stand-in"));
+        kr.stand_in = Some(stand_in);
+        kr
+    }
+
     /// The plugin follows this program from now on. The clock stands at the start of a test's time.
     pub fn new(plugin: Plugin, program: Program) -> Kr {
         let native = Native::in_a_test(plugin);
@@ -144,6 +170,7 @@ impl Kr {
             plugin,
             native: Some(native),
             program,
+            stand_in: None,
             todo: VecDeque::new(),
             alarms: Vec::new(),
             count: 0,
@@ -232,15 +259,21 @@ impl Kr {
             uploads: "/home/me/.kalareach/uploads".to_owned(),
             off: false,
         };
-        let start = Start { host, role: Role::Program(program), can: Vec::new() };
+        let role = match &self.stand_in {
+            Some(stand_in) => Role::StandIn(stand_in.clone()),
+            None => Role::Program(program),
+        };
+        let start = Start { host, role, can: Vec::new() };
         let saved = self.saved.as_ref().map(|(_, state)| state.clone()).unwrap_or_default();
         let message = api::pack(&start, &saved).expect("a start is JSON");
         let native = self.native.as_mut().expect("the program still runs");
         let requests = native.start(&message);
         self.take(requests);
-        self.tell(Event::Desk(self.desk));
-        self.sent.clear();
-        self.send_screen();
+        if self.stand_in.is_none() {
+            self.tell(Event::Desk(self.desk));
+            self.sent.clear();
+            self.send_screen();
+        }
         self.settle();
     }
 
@@ -464,7 +497,23 @@ impl Kr {
         self.next_typed.push_back(typed);
     }
 
-    /// A stand-in hears this.
+    /// A stand-in hears a message of its server or its screen. Gives its number.
+    pub fn message(&mut self, from: Side, json: &serde_json::Value) -> u64 {
+        self.count += 1;
+        let tail = json.to_string();
+        let happened = Happened::Message {
+            from,
+            message: self.count,
+            id: json.get("id").map(ToString::to_string),
+            method: json["method"].as_str().map(str::to_owned),
+            size: tail.len() as u64,
+            short: false,
+        };
+        self.happened(happened, tail.as_bytes());
+        self.count
+    }
+
+    /// Something else that a stand-in hears of.
     pub fn happened(&mut self, happened: Happened, tail: &[u8]) {
         self.event(Event::StandIn(happened), tail);
     }

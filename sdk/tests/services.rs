@@ -3,14 +3,14 @@
 //! What a plugin gets from `kr` besides the session: streams, HTTP, its program once more, files, the
 //! stand-in. Each test is a plugin of its own that writes into its folder what came of it.
 
-use kr_plugin::api::stand_in::{Act, Frames};
-use kr_plugin::api::{Error, Http, Run, Want};
+use kr_plugin::api::stand_in::{Act, Frames, Happened, Side};
+use kr_plugin::api::{Error, Http, Role, Run, Want};
 use kr_plugin::http::Response;
 use kr_plugin::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use kr_plugin::task::AbortOnDropHandle;
-use kr_plugin::testing::{Kr, program};
+use kr_plugin::testing::{self, Kr, program};
 use kr_plugin::time::{Duration, sleep, timeout};
-use kr_plugin::{Plugin, Started, begin, fs, http, no_calls, process, spawn, stand_in};
+use kr_plugin::{Event, Plugin, Started, begin, fs, http, no_calls, process, spawn, stand_in};
 use std::future::Future;
 
 /// What the plugin has to say to the test.
@@ -186,15 +186,30 @@ fn what_nobody_waits_for_any_more_is_given_up() {
 }
 
 #[test]
-fn a_stand_in_acts_in_order() {
-    async fn task(_: Started) {
+fn a_stand_in_passes_on_what_its_sides_say() {
+    async fn task(mut started: Started) {
+        let Role::StandIn(stand_in) = &started.start.role else { panic!("it is in the terminal") };
         stand_in::act(Act::Go, &[]).await.unwrap();
-        let (args, set, unset) = (vec!["serve".into()], [].into(), Vec::new());
+        let (args, set, unset) = (stand_in.args.clone(), [].into(), Vec::new());
         stand_in::act(Act::Serve { args, set, unset, frames: Frames::Lines }, &[]).await.unwrap();
-        stand_in::tell(Act::Tell, b"{}\n");
+        while let Some(event) = started.events.next().await {
+            let Event::StandIn(Happened::Message { from, message, id, method, .. }, _) = event
+            else {
+                continue;
+            };
+            let to = if from == Side::Server { Side::Screen } else { Side::Server };
+            stand_in::tell(Act::Pass { message, to, id, around: None }, &[]);
+            stand_in::tell(Act::Tell, method.unwrap_or_default().as_bytes());
+        }
     }
-    let kr = plugin!(task).start();
-    assert!(
-        matches!(&kr.acts[..], [(Act::Go, _), (Act::Serve { .. }, _), (Act::Tell, line)] if line == b"{}\n")
-    );
+    let plugin = Plugin { start: |started| begin(task(started)), call: no_calls };
+    let mut kr = Kr::in_place(plugin, testing::stand_in("small", &["serve"])).start();
+    let hello = kr.message(Side::Screen, &serde_json::json!({ "id": 1, "method": "hello" }));
+    let [(Act::Go, _), (Act::Serve { args, .. }, _), pass, tell] = &kr.acts[..] else {
+        panic!("{:?}", kr.acts)
+    };
+    assert_eq!(args, &["serve"]);
+    assert!(matches!(&pass.0, Act::Pass { message, to: Side::Server, id: Some(id), .. }
+        if *message == hello && id == "1"));
+    assert_eq!(tell.1, b"hello");
 }

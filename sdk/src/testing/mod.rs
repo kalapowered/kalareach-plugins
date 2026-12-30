@@ -10,7 +10,7 @@
 mod kr;
 mod streams;
 
-pub use kr::{Kr, Typing, program};
+pub use kr::{Kr, Typing, program, stand_in};
 
 use crate::time::{Duration, Instant};
 use crate::{clock, native, random, runtime, task};
