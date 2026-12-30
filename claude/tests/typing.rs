@@ -244,7 +244,9 @@ fn words_for_a_claude_code_that_ends_before_enter_are_dropped_and_not_in_its_pro
         let last = *screen.rows.keys().last().unwrap();
         screen.rows.entry(last).or_default().text = "zsh: killed     claude".to_owned();
     });
-    scene.kr.pass(Duration::from_millis(250));
+    scene.kr.pass(Duration::from_millis(400));
+    scene.kr.behind();
+    scene.kr.pass(Duration::from_millis(700));
     scene.kr.end();
     scene.kr.pass(Duration::from_secs(3));
     let did = scene.kr.did(wish);

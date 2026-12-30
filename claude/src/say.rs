@@ -6,13 +6,15 @@ use crate::screen;
 use crate::shown::Turn;
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Not, Os, Typed};
-use kr_plugin::time::{Duration, sleep};
+use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{no, path};
 
 /// How long Claude Code may take to draw what was typed.
 pub const DRAW: Duration = Duration::from_secs(2);
 /// How long it may take to clear its prompt, or to end, once it has Enter.
 const TAKE: Duration = Duration::from_secs(5);
+/// How long `kr` may take to see that something else is in front.
+const SEES: Duration = Duration::from_millis(500);
 /// What a phone hears of a message that Stop came before.
 pub const UNTAKEN: &str = "You stopped Claude Code before it took this.";
 
@@ -222,7 +224,9 @@ async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now:
 /// The words stand in the prompt, unless Claude Code has just ended: then only its last picture has
 /// them, and the shell writes below it before anybody hears of the end.
 async fn kept(screen: &Turn) -> Said {
-    for _ in 0..10 {
+    let began = Instant::now();
+    // `kr` sees soon that something else is in front, and then whether the process has ended.
+    while began.elapsed() < if screen.in_front() { SEES } else { TAKE } {
         if screen.ended.get() {
             return Said::Cut;
         }

@@ -102,6 +102,10 @@ impl Screen {
         submitted.0 > since && !end.is_empty() && submitted.1.ends_with(end)
     }
 
+    pub fn in_front(&self) -> bool {
+        self.cx.front().is_some()
+    }
+
     pub fn desk(&self) -> Desk {
         self.cx.desk()
     }
