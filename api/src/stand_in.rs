@@ -70,7 +70,7 @@ pub enum Act {
     /// Starts its program on the terminal. One at a time: the last one is ended first, and that one
     /// gives no [`Happened::Ended`].
     Draw { args: Vec<String>, set: BTreeMap<String, String>, unset: Vec<String> },
-    /// Ends the screen, politely first.
+    /// Ends the screen, politely first where the system can.
     EndScreen,
     /// Takes connections of its screen on the socket `screen`, from this user only. One at a time: a
     /// new one ends the last one, which then gives no [`Happened::Disconnected`]. One that doesn't
