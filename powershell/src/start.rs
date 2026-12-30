@@ -33,9 +33,11 @@ pub fn files(shell: &str, os: Os, folders: &BTreeMap<String, String>) -> Answer 
 /// constrained language that some companies set, where our scripts can't run. Every PowerShell
 /// that a script starts runs it too, so it uses no cmdlet: the first loads a module.
 fn line(home: &str, root: &str) -> String {
-    // Written with `$HOME`, so that a profile that follows somebody to another computer works.
+    // Written with a variable, so that a profile that follows somebody to another computer works.
+    // Not `$HOME`: in Windows PowerShell that is the drive that a company gives its people, where
+    // there is one, and our folder isn't there.
     let file = if root == format!(r"{home}\.kalareach") {
-        r#""$HOME\.kalareach\shell\start.ps1""#.to_owned()
+        r#""$env:USERPROFILE\.kalareach\shell\start.ps1""#.to_owned()
     } else {
         quote(&format!(r"{root}\shell\start.ps1"))
     };
@@ -70,7 +72,7 @@ mod tests {
     #[test]
     fn the_line_moves_with_the_person_and_quotes_another_folder() {
         assert!(asked("pwsh", r"C:\Users\jo\.kalareach").line.ends_with(
-            r#"::Exists("$HOME\.kalareach\shell\start.ps1")) { . "$HOME\.kalareach\shell\start.ps1" }"#
+            r#"::Exists("$env:USERPROFILE\.kalareach\shell\start.ps1")) { . "$env:USERPROFILE\.kalareach\shell\start.ps1" }"#
         ));
         assert!(asked("pwsh", r"D:\it's").line.ends_with(r"{ . 'D:\it''s\shell\start.ps1' }"));
     }
