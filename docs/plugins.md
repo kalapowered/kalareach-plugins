@@ -120,7 +120,7 @@ The named keys are `<enter>`, `<esc>`, `<tab>`, `<space>`, `<backspace>`, `<up>`
 
 ### Pictures
 
-`icon` is one of these names: `clear`, `command` (a terminal), `compact`, `copy`, `edit` (a pencil), `exit`, `file`, `folder`, `help`, `model`, `new`, `paste`, `plan`, `resume`, `review`, `run`, `save`, `search`, `start`, `stop`, `undo` and `web` (a globe). Where an app has no picture for a name, it shows its plain one or none.
+`icon` is one of these names: `clear`, `command` (a terminal), `compact`, `copy`, `edit` (a pencil), `exit`, `file`, `folder`, `help`, `model`, `new`, `paste`, `plan`, `resume`, `review`, `run`, `save`, `search`, `start`, `stop`, `undo` and `web` (a globe). Where an app has no picture for a name, it shows its plain one or none. A button with `exit` ends the program, so it keeps its place however often it is used.
 
 ## A plugin with code
 
