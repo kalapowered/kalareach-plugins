@@ -191,6 +191,13 @@ impl Act<'_> {
     /// Has the one in the terminal end its screen. Nothing is typed, because a half-written line or
     /// an open box there would take the words for itself.
     async fn quit(&self) -> Did {
+        let too_old = {
+            let state = self.shared.state();
+            state.joined && !state.quits
+        };
+        if too_old {
+            return no(Why::Unsupported, "Quit OpenCode at the computer.");
+        }
         if self.shared.ask(self.on(), Down::Quit).await { Did::Done } else { gone() }
     }
 

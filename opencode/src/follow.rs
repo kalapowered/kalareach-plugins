@@ -212,13 +212,13 @@ impl Follow {
 
     fn up(&mut self, up: Up) {
         match up {
-            Up::Hello { instance, url, password, folder } => {
+            Up::Hello { instance, url, password, folder, quits } => {
                 let Some(api) = Api::new(&url, &password, &folder) else { return };
                 self.turns.instance = instance;
                 {
                     let mut state = self.shared.state();
                     state.api = Some(api.clone());
-                    state.joined = true;
+                    (state.joined, state.quits) = (true, quits);
                 }
                 self.stop_listening();
                 self.listening = Some(self.tasks.spawn(listen(api, self.news.clone())));
@@ -472,6 +472,7 @@ impl Follow {
                 agent: &state.agent,
                 model: state.model.as_ref(),
                 working,
+                quits: state.quits,
                 time: now(),
             },
         ));

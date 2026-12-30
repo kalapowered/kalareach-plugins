@@ -32,6 +32,8 @@ pub struct State {
     pub came: u64,
     /// The one in the terminal is there.
     pub joined: bool,
+    /// It takes `Down::Quit`.
+    pub quits: bool,
     /// The server, once that one has said where it is.
     pub api: Option<Api>,
     /// It is not up yet: all there is to do is to stop.

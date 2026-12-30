@@ -151,6 +151,7 @@ impl Run {
             url: self.proxy.clone(),
             password: self.password.clone(),
             folder: self.folder.clone(),
+            quits: true,
         });
         if self.stage == Stage::Slow {
             self.tell(&Up::Starting);

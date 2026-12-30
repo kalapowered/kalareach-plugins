@@ -27,6 +27,8 @@ pub struct Now<'a> {
     /// Provider and model.
     pub model: Option<&'a (String, String)>,
     pub working: bool,
+    /// The one in the terminal can be asked to end it.
+    pub quits: bool,
     /// Milliseconds since 1970.
     pub time: u64,
 }
@@ -103,7 +105,9 @@ pub fn unfollowed() -> Vec<PaletteCommand> {
 
 pub fn commands(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
     let mut all = fitting(catalog, now);
-    all.push(button("quit", "Quit", "/quit", "exit"));
+    if now.quits {
+        all.push(button("quit", "Quit", "/quit", "exit"));
+    }
     numbered(all)
 }
 
@@ -193,6 +197,7 @@ mod tests {
             agent: "plan",
             model: Some(&model),
             working: false,
+            quits: true,
             time: 1,
         };
         let ids = |now: &Now| -> Vec<String> {

@@ -28,7 +28,7 @@ fn up(kr: &mut Kr, up: &Value) {
 /// Its first words, with `ses_1` on the screen.
 fn joins(kr: &mut Kr) {
     let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
-        "folder": "/w" });
+        "folder": "/w", "quits": true });
     up(kr, &hello);
     up(kr, &json!({ "kind": "screen", "session": "ses_1" }));
     kr.pass(Duration::from_millis(500));
@@ -198,6 +198,19 @@ fn quitting_goes_to_the_terminal_and_not_to_the_keyboard() {
     up(&mut kr, &json!({ "kind": "left" }));
     assert!(kr.reopens.is_none());
     assert!(kr.typed.is_empty());
+}
+
+#[test]
+fn one_from_before_an_update_that_cannot_quit_is_not_asked_to() {
+    let mut kr = follows(&server::new());
+    let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
+        "folder": "/w" });
+    up(&mut kr, &hello);
+    kr.pass(Duration::from_millis(500));
+    assert!(!kr.shows.commands.iter().flatten().any(|command| command.id == "quit"));
+    let quit = kr.say("/quit");
+    assert!(matches!(kr.did(quit), Some(Did::No { .. })));
+    assert!(kr.told.is_empty());
 }
 
 #[test]
