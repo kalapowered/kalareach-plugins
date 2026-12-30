@@ -20,22 +20,34 @@ use std::rc::Rc;
 /// back with the session, and has room for little.
 const SMALL: usize = 1 << 20;
 
-/// Gives OpenCode something that the person said. It is remembered before OpenCode has it, as that
-/// may take it up before it answers: a stop can then hold it, and its row says what was written.
-/// `body` is a prompt without its id.
-pub async fn prompt(shared: &Rc<Shared>, api: &Api, session: &str, mut body: Value) -> Did {
+/// Something that the person said, which `kr` has and OpenCode doesn't yet.
+pub struct Kept {
+    id: String,
+    send: String,
+}
+
+/// Remembers it before OpenCode has it, as that may take it up before it answers: a stop can then
+/// hold it, and its row says what was written. `body` is a prompt without its id.
+pub fn keep(shared: &Shared, session: &str, mut body: Value) -> Kept {
     let id = message_id();
     body["id"] = id.clone().into();
     let (said, send) = (said(&body), body.to_string());
+    shared.state().flying.insert(id.clone(), false);
+    shared.cx.queue(&id, Message { conversation: session.to_owned(), said, send: send.clone() });
+    Kept { id, send }
+}
+
+/// Gives it to OpenCode. `lost`: what its row says if it surely never got there.
+pub async fn give(shared: &Rc<Shared>, api: &Api, session: &str, kept: Kept, lost: &str) -> Did {
+    let Kept { id, send } = kept;
     let cx = &shared.cx;
-    cx.queue(&id, Message { conversation: session.to_owned(), said, send: send.clone() });
     match hand_over(shared, api, session, &id, &send).await {
         Ok(()) => Did::Done,
         // A stop was first, and has kept it.
         Err(_) if cx.is_held(&id) => Did::Done,
         Err(refused) => {
             if !refused.unsure {
-                cx.forget(&id, "This wasn't sent.", true);
+                cx.forget(&id, lost, true);
             }
             failed(refused)
         }
@@ -58,8 +70,7 @@ async fn hand_over(
         }
         false => Err(Refused {
             words: "It was stopped before OpenCode had it.".to_owned(),
-            missing: false,
-            unsure: false,
+            ..Refused::default()
         }),
     };
     let wanted = shared.state().flying.remove(id).unwrap_or_default();
@@ -90,14 +101,21 @@ pub async fn hold(shared: Rc<Shared>, api: Api, session: String, mut ids: Vec<St
     if ids.is_empty() {
         return;
     }
-    let Ok(inbox) = api.inbox(&session).await else { return };
+    let inbox = api.inbox(&session).await;
     for id in ids {
-        let Some(waiting) = inbox.iter().find(|one| one["id"] == id.as_str()) else {
+        let message = match &inbox {
+            Ok(inbox) => inbox
+                .iter()
+                .find(|one| one["id"] == id.as_str())
+                .map(|waiting| message(&session, &id, &waiting["payload"])),
+            // Its files are too many to read, say. Then what `kr` has of it stays.
+            Err(_) => shared.cx.waiting(&id),
+        };
+        let Some(message) = message else {
             settle_one(&shared, &api, &session, &id).await;
             continue;
         };
         // Told before: the event that says it is gone may be here before the answer.
-        let message = message(&session, &id, &waiting["payload"]);
         shared.state().taking.insert(id.clone(), Some(message));
         let path = format!("/api/session/{session}/inbox/{id}");
         match api.delete(On::Nobody, &path).await {

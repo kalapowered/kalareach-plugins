@@ -11,7 +11,7 @@ use crate::shared::Shared;
 use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{Did, On, Wish};
 use kr_plugin::sync::{Mutex, mpsc};
-use kr_plugin::time::{Duration, now, timeout};
+use kr_plugin::time::{Duration, Instant, now, timeout};
 use kr_plugin::{Done, no, path, spawn};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -62,9 +62,18 @@ struct Ways {
 
 struct Wished {
     number: u64,
-    person: u64,
+    asked: Asked,
+    /// How often somebody at the computer had changed the conversation by then.
+    moved: u64,
     wish: Wish,
     done: Done,
+}
+
+/// Who wants something, and until when: after that nothing goes out for it any more.
+#[derive(Clone, Copy)]
+pub struct Asked {
+    pub person: u64,
+    pub by: Instant,
 }
 
 impl Acts {
@@ -75,9 +84,12 @@ impl Acts {
         Acts { ways, line, count: Cell::new(0) }
     }
 
-    pub fn take(&self, person: u64, wish: Wish, done: Done) {
+    pub fn take(&self, asked: Asked, wish: Wish, done: Done) {
         let ways = self.ways.clone();
-        let starting = ways.shared.state().starting;
+        let (starting, moved) = {
+            let state = ways.shared.state();
+            (state.starting, state.moved)
+        };
         let stop = match &wish {
             Wish::Stop => true,
             Wish::Run { button, .. } => match button.as_str() {
@@ -89,7 +101,7 @@ impl Acts {
                 // Also while the server can't be reached: leaving doesn't need it.
                 "quit" | "cancel" => {
                     spawn(async move {
-                        let _ = done.send(ways.act(person).quit().await);
+                        let _ = done.send(ways.act(asked).quit().await);
                     });
                     return;
                 }
@@ -99,19 +111,22 @@ impl Acts {
         };
         if !stop {
             self.count.set(self.count.get() + 1);
-            let _ = self.line.send(Wished { number: self.count.get(), person, wish, done });
+            let number = self.count.get();
+            let _ = self.line.send(Wished { number, asked, moved, wish, done });
             return;
         }
         ways.stopped.set(self.count.get());
+        // The one that the person saw, whatever comes to the screen until we get to it.
+        let session = ways.shared.state().current();
         spawn(async move {
             // Whatever `kr` says to that, it has pressed nothing: our manifest names no key.
-            ways.shared.cx.on_it(person).await;
-            let act = ways.act(person);
+            ways.shared.cx.on_it(asked.person).await;
+            let act = ways.act(asked);
             let _ = done.send(match starting {
                 true => act.quit().await,
                 false => {
                     let _ = timeout(LANDS, ways.busy.lock()).await;
-                    act.stop().await
+                    act.stop(session).await
                 }
             });
         });
@@ -119,17 +134,22 @@ impl Acts {
 }
 
 impl Ways {
-    fn act(&self, person: u64) -> Act<'_> {
-        Act { shared: &self.shared, person }
+    fn act(&self, asked: Asked) -> Act<'_> {
+        Act { shared: &self.shared, asked }
     }
 
     async fn run(self: Rc<Self>, mut next: mpsc::UnboundedReceiver<Wished>) {
-        while let Some(Wished { number, person, wish, done }) = next.recv().await {
+        while let Some(Wished { number, asked, moved, wish, done }) = next.recv().await {
             let _busy = self.busy.lock().await;
-            let act = self.act(person);
+            let act = self.act(asked);
             let over = || number <= self.stopped.get();
+            // Meant for a conversation that isn't there any more.
+            let elsewhere = about_the_screen(&wish) && moved != self.shared.state().moved;
             let _ = done.send(match over() {
                 true => act.overtaken(&wish),
+                false if elsewhere => {
+                    no(Why::NotNow, "Another conversation came to the screen. Nothing was sent.")
+                }
                 false => match act.act(&wish).await {
                     Did::No { .. } if over() => act.overtaken(&wish),
                     did => did,
@@ -139,15 +159,33 @@ impl Ways {
     }
 }
 
+/// Whether it is for the conversation on the screen, whichever that is.
+fn about_the_screen(wish: &Wish) -> bool {
+    match wish {
+        Wish::Say { .. } => true,
+        Wish::Run { button, .. } => !matches!(button.as_str(), "new" | "resume"),
+        _ => false,
+    }
+}
+
 /// One thing that the person wants.
 struct Act<'a> {
     shared: &'a Rc<Shared>,
-    person: u64,
+    asked: Asked,
 }
 
 impl Act<'_> {
     fn on(&self) -> On {
-        On::Person { person: self.person }
+        On::Person { person: self.asked.person }
+    }
+
+    /// The phone waits no longer. `kr` stops the requests for it by itself, but not a message, which
+    /// can wait in its queue for as long as it likes.
+    fn in_time(&self) -> Result<(), Did> {
+        match Instant::now() < self.asked.by {
+            true => Ok(()),
+            false => Err(no(Why::NotNow, "That took too long, so nothing was sent. Try again.")),
+        }
     }
 
     /// Has the one in the terminal end its screen. Nothing is typed, because a half-written line or
@@ -176,7 +214,13 @@ impl Act<'_> {
         match wish {
             Wish::Say { text, files, now } => self.say(text, files, *now).await,
             Wish::Run { button, value } => self.run(button, value.as_deref()).await,
-            Wish::SendHeld { item, .. } => queue::send(self.shared, item).await,
+            Wish::SendHeld { item, .. } => match self.in_time() {
+                Ok(()) => queue::send(self.shared, item).await,
+                Err(late) => {
+                    self.shared.cx.hold(item);
+                    late
+                }
+            },
             Wish::Output { item } => self.output(item).await,
             // OpenCode follows its own screen for these.
             _ => Did::Plain,
@@ -205,13 +249,14 @@ impl Act<'_> {
     /// A line that begins with a slash.
     async fn command(&self, name: &str, rest: &str, now: bool) -> Did {
         let known = self.shared.state().commands.iter().any(|command| command["name"] == name);
-        if !known && !matches!(name, "new" | "compact") {
+        let own = matches!(name, "new" | "compact");
+        if !known && !own {
             return no(Why::Unsupported, "Use the buttons for that, or type it in the terminal.");
         }
         let session = self.shared.state().current();
         if let Some(session) = session.filter(|_| now) {
             self.shared.replaces(&session);
-            let stopped = self.stop().await;
+            let stopped = self.stop(Some(session.clone())).await;
             if !matches!(stopped, Did::Done) {
                 self.shared.state().replacing.remove(&session);
                 return stopped;
@@ -219,9 +264,9 @@ impl Act<'_> {
             // Compact refuses a conversation that still works.
             self.shared.stopped(&session).await;
         }
-        match known {
-            true => self.run(&format!("command/{name}"), Some(rest)).await,
-            false => self.run(name, None).await,
+        match own {
+            true => self.run(name, None).await,
+            false => self.run(&format!("command/{name}"), Some(rest)).await,
         }
     }
 
@@ -265,17 +310,19 @@ impl Act<'_> {
         }
     }
 
-    /// Stops what OpenCode does in the conversation on the screen.
-    async fn stop(&self) -> Did {
+    /// Stops what OpenCode does in this conversation.
+    async fn stop(&self, session: Option<String>) -> Did {
         let api = match self.api() {
             Ok(api) => api,
             Err(why) => return why,
         };
-        let session = self.shared.state().current();
-        match session {
-            Some(session) => did(self.interrupt(&api, &session).await),
-            None => Did::Done,
+        let Some(session) = session else { return Did::Done };
+        self.shared.stops(&session).await;
+        let stopped = self.interrupt(&api, &session).await;
+        if stopped.as_ref().is_err_and(|refused| !refused.unsure) {
+            self.shared.stop_is_done();
         }
+        did(stopped)
     }
 
     /// OpenCode leaves the dialog of a stopped turn standing on the screen, where it answers
@@ -320,6 +367,9 @@ impl Act<'_> {
             Ok(session) => session,
             Err(why) => return why,
         };
+        if let Err(late) = self.in_time() {
+            return late;
+        }
         // Whether it works right now is for OpenCode to say: what we heard may be a moment behind.
         // A queued prompt runs at once when it is idle, and there is nothing to interrupt then.
         if now {
@@ -331,7 +381,11 @@ impl Act<'_> {
             }
         }
         body["delivery"] = if now { "steer" } else { "queue" }.into();
-        queue::prompt(self.shared, &api, &session, body).await
+        if let Err(late) = self.in_time() {
+            return late;
+        }
+        let kept = queue::keep(self.shared, &session, body);
+        queue::give(self.shared, &api, &session, kept, "This wasn't sent.").await
     }
 
     /// A button.

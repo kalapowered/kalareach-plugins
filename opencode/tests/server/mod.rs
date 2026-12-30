@@ -33,6 +33,7 @@ pub fn new() -> Shared {
     let has = BTreeMap::from([
         ("/api/session/ses_1".to_owned(), session.clone()),
         ("/api/session".to_owned(), json!([session])),
+        ("/api/session/active".to_owned(), json!({})),
         ("/api/info".to_owned(), json!({ "version": "2.7.0" })),
     ]);
     Rc::new(RefCell::new(Server { has, ..Server::default() }))

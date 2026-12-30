@@ -6,10 +6,10 @@
 
 use crate::api::Api;
 use crate::asks::{self, Wanted};
-use crate::queue;
+use crate::queue::{self, Kept};
 use crate::shared::Shared;
+use kr_plugin::api::On;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
-use kr_plugin::api::{Did, On};
 use kr_plugin::sync::oneshot;
 use kr_plugin::time::{Duration, sleep, timeout};
 use serde_json::{Value, json};
@@ -110,6 +110,8 @@ impl Waiting {
             match timeout(REPLY, self.send(reply.on(), &reply.answer)).await {
                 Ok(Ok((words, say))) => {
                     show(Some(words));
+                    // With `kr` before the answer is, so that no end of ours loses the words.
+                    let say = say.map(|words| (self.keep(&words), words));
                     reply.taken();
                     self.say(say).await;
                     return;
@@ -187,17 +189,18 @@ impl Waiting {
         }
     }
 
+    fn keep(&self, words: &str) -> Kept {
+        let body = json!({ "text": words, "delivery": "steer" });
+        queue::keep(&self.shared, &self.session, body)
+    }
+
     /// Passes on what the person said with their answer.
-    async fn say(&self, words: Option<String>) {
-        let Some(words) = words else { return };
+    async fn say(&self, said: Option<(Kept, String)>) {
+        let Some((kept, words)) = said else { return };
         // OpenCode stops the turn after a refusal, and what reaches it before the stop stays in
         // its queue unanswered.
         self.shared.stopped(&self.session).await;
-        let body = json!({ "text": words, "delivery": "steer" });
-        let did = queue::prompt(&self.shared, &self.api, &self.session, body).await;
-        if !matches!(did, Did::Done) {
-            let text = format!("This didn't reach OpenCode: {words}");
-            self.shared.cx.put(format!("{}-words", self.ask), What::Note { text, bad: true });
-        }
+        let lost = format!("This didn't reach OpenCode: {words}");
+        queue::give(&self.shared, &self.api, &self.session, kept, &lost).await;
     }
 }

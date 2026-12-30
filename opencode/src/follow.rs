@@ -3,7 +3,7 @@
 //! Follows one OpenCode in the main process: what its server says becomes the conversation, the
 //! state, the asks and the buttons of the session.
 
-use crate::act::Acts;
+use crate::act::{Acts, Asked};
 use crate::api::Api;
 use crate::calls::Call;
 use crate::link::{self, Heard, Up};
@@ -33,8 +33,7 @@ pub enum News {
     History {
         load: u32,
         session: String,
-        /// The messages and what waits in the queue, if they could be read.
-        read: Option<(Vec<Value>, Vec<Value>)>,
+        read: Option<Read>,
     },
     /// What a call that runs has printed so far, and what of it is new.
     Output {
@@ -43,6 +42,18 @@ pub enum News {
         new: String,
     },
     Catalog(Catalog),
+}
+
+/// A conversation as the server has it.
+pub struct Read {
+    /// The newest first.
+    pub messages: Vec<Value>,
+    /// There are older ones.
+    pub more: bool,
+    /// What waits in the queue, if that could be read.
+    pub inbox: Option<Vec<Value>>,
+    /// What we had waiting there before it was read.
+    pub waits: Vec<String>,
 }
 
 pub struct Follow {
@@ -79,6 +90,8 @@ pub struct Follow {
     catalog: Catalog,
     /// When to read the catalog again.
     pub stale: Option<Instant>,
+    /// A stop that the last instance didn't finish: its conversation, and what waited there.
+    stop: Option<(String, Vec<String>)>,
     /// The task that reads the event stream.
     listening: Option<AbortHandle>,
     pub tasks: JoinSet<()>,
@@ -87,15 +100,20 @@ pub struct Follow {
 
 /// Runs until OpenCode has ended.
 pub async fn run(started: Started, program: &Program) {
-    let Started { cx, mut events, .. } = started;
-    if program.process.stand_in && !follow(&cx, &mut events).await {
+    let Started { cx, mut events, saved, .. } = started;
+    let stop = Shared::stop_before(program.saved, &saved);
+    if program.process.stand_in && !follow(&cx, &mut events, stop).await {
         return;
     }
     plain::run(&cx, &mut events).await;
 }
 
 /// False once OpenCode has ended, and true if a plain one runs in our place.
-async fn follow(cx: &Cx, events: &mut kr_plugin::Events) -> bool {
+async fn follow(
+    cx: &Cx,
+    events: &mut kr_plugin::Events,
+    stop: Option<(String, Vec<String>)>,
+) -> bool {
     let (news, mut inbox) = mpsc::unbounded_channel();
     let (told, tells) = mpsc::unbounded_channel();
     let (hears, mut heard) = mpsc::unbounded_channel();
@@ -104,11 +122,14 @@ async fn follow(cx: &Cx, events: &mut kr_plugin::Events) -> bool {
     let acts = Acts::new(shared.clone());
     let _joined = AbortOnDropHandle::new(spawn(link::keep(hears, tells)));
     let mut follow = Follow::new(shared, news);
+    follow.stop = stop;
     cx.takes_files(true);
     let plain = loop {
         kr_plugin::select! {
             event = events.next() => match event {
-                Some(Event::Person { id, wish, done, .. }) => acts.take(id, wish, done),
+                Some(Event::Person { id, wish, done, by }) => {
+                    acts.take(Asked { person: id, by }, wish, done);
+                }
                 Some(Event::Ended) | None => break false,
                 Some(_) => {}
             },
@@ -182,6 +203,7 @@ impl Follow {
             loads: 0,
             catalog: Catalog::default(),
             stale: None,
+            stop: None,
             listening: None,
             tasks: JoinSet::new(),
             news,
@@ -201,7 +223,7 @@ impl Follow {
                 self.stop_listening();
                 self.listening = Some(self.tasks.spawn(listen(api, self.news.clone())));
             }
-            Up::Screen { session } => self.screen(session),
+            Up::Screen { session } => self.moved(session),
             Up::Starting => self.starting(),
             Up::Ready => self.started(),
             Up::Left => self.cx.nothing_to_open(),
@@ -264,7 +286,9 @@ impl Follow {
     /// Puts on the phone whatever stands where the message box should, while nothing goes on: a
     /// sign-in, a list to pick from, a notice.
     fn look_for_a_dialog(&mut self) {
-        let quiet = !self.turns.asking() && !self.shared.state().working();
+        // Until the server has said what it waits for, a dialog can be a permission, and then Enter
+        // takes what no card says.
+        let quiet = self.turns.known() && !self.turns.asking() && !self.shared.state().working();
         let view = self.cx.screen();
         if !quiet || !view.full_screen() {
             self.show_card(None);
@@ -277,14 +301,22 @@ impl Follow {
         let (row, column) = view.cursor();
         let cursor = view.cursor_shown().then_some((row.into(), column.into()));
         let waits = !screen::is_an_offer(&rows) && !screen::takes_a_message(&rows, cursor);
-        self.show_card(waits.then(|| Card {
-            picture: view.picture(),
-            rows: (0..).zip(&rows).filter(|(_, row)| !row.is_empty()).map(|(at, _)| at).collect(),
-            text: String::new(),
-            keys: dialog_keys(&rows),
-            only_back: false,
-            says: Vec::new(),
-            types: BTreeMap::new(),
+        // One of the server's questions, which has a card of its own or is over already.
+        let own = plain::dialog(&self.cx);
+        self.show_card(own.or_else(|| {
+            waits.then(|| Card {
+                picture: view.picture(),
+                rows: (0..)
+                    .zip(&rows)
+                    .filter(|(_, row)| !row.is_empty())
+                    .map(|(at, _)| at)
+                    .collect(),
+                text: String::new(),
+                keys: dialog_keys(&rows),
+                only_back: false,
+                says: Vec::new(),
+                types: BTreeMap::new(),
+            })
         }));
     }
 
@@ -296,20 +328,38 @@ impl Follow {
         }
     }
 
+    /// The terminal shows this conversation, which a phone may have asked for.
+    fn moved(&mut self, session: String) {
+        {
+            let mut state = self.shared.state();
+            // What a phone picked last is on its way there, and this is what it picked before.
+            if state.session.is_some() && state.next.as_ref().is_some_and(|next| *next != session) {
+                return;
+            }
+            let here = state.current();
+            state.moved += u64::from(here.is_some_and(|here| here != session));
+        }
+        self.screen(session);
+    }
+
     /// Another conversation came to the screen. It takes over once we know what it is.
     fn screen(&mut self, session: String) {
         self.wanted = Some(session.clone());
         let shown = {
             let mut state = self.shared.state();
             let shown = state.session.as_deref() == Some(session.as_str());
-            state.next = (!shown).then(|| session.clone());
+            if shown {
+                state.next = None;
+            } else if state.session.is_none() {
+                state.next = Some(session.clone());
+            }
             shown
         };
         if shown {
             return;
         }
         let Some(api) = self.shared.api() else { return };
-        let news = self.news.clone();
+        let (news, shared) = (self.news.clone(), self.shared.clone());
         self.tasks.spawn(async move {
             for wait in [0, 1, 5] {
                 sleep(Duration::from_secs(wait)).await;
@@ -317,6 +367,11 @@ impl Follow {
                     let _ = news.send(News::Session(info));
                     return;
                 }
+            }
+            // One that a phone picked and that isn't there any more.
+            let mut state = shared.state();
+            if state.session.is_some() && state.next.as_ref() == Some(&session) {
+                state.next = None;
             }
         });
     }
@@ -328,9 +383,7 @@ impl Follow {
             News::Session(info) => self.session(&info),
             // A later read is on its way.
             News::History { load, .. } if load != self.loads => {}
-            News::History { session, read: Some((messages, inbox)), .. } => {
-                self.history(&session, &messages, &inbox);
-            }
+            News::History { session, read: Some(read), .. } => self.history(&session, read),
             // What is known stays, and goes on from the events.
             News::History { session, read: None, .. } => {
                 self.replay(&session);
@@ -350,7 +403,12 @@ impl Follow {
         self.started();
         self.cx.ready(true);
         if let Some(api) = self.shared.api() {
-            self.turns.reload(api);
+            self.turns.reload(api.clone());
+            if let Some((session, waited)) = self.stop.take().filter(|_| self.cx.shows_held()) {
+                let mut waits = self.cx.queued(&session);
+                waits.retain(|id| waited.contains(id));
+                self.hold(api, session, waits);
+            }
         }
         // A look at another conversation that failed is tried again.
         if let Some(wanted) = self.wanted.clone() {

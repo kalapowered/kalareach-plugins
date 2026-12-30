@@ -222,7 +222,118 @@ fn an_opencode_that_cannot_be_followed_gets_keys() {
     let say = kr.say("hello");
     assert!(matches!(kr.did(say), Some(Did::No { .. })));
     let stop = kr.run("stop", None);
+    kr.pass(Duration::from_millis(500));
     assert!(matches!(kr.did(stop), Some(Did::Done)));
-    assert_eq!(kr.all_typed(), "\x03");
+    // Not Ctrl+C, which ends an OpenCode that does nothing.
+    assert_eq!(kr.all_typed(), "\x1b\x1b");
     assert_eq!(kr.shows.ready, Some(true));
+}
+
+#[test]
+fn a_stop_goes_on_where_an_update_of_kr_interrupted_it() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let id = waits(&mut kr, &server, "and the tests");
+    kr.wish(Wish::Stop);
+    assert_eq!(server.borrow_mut().take("POST /api/session/ses_1/interrupt").len(), 1);
+    // OpenCode says that the turn is over while nobody listens.
+    kr.restart();
+    kr.phones(Phones { look: true, show_held: true });
+    joins(&mut kr);
+    assert_eq!(stands(&kr, &id), Some(Stands::Held));
+    assert!(server.borrow().inbox.is_empty());
+    // The person sends it after all, and it stays sent over the next update.
+    let send = kr.send_held(&id);
+    assert!(matches!(kr.did(send), Some(Did::Done)));
+    let body = server.borrow_mut().take(PROMPT).remove(0);
+    enqueued(&mut kr, &server, &body);
+    kr.restart();
+    kr.phones(Phones { look: true, show_held: true });
+    joins(&mut kr);
+    assert_eq!(stands(&kr, &id), Some(Stands::Sent));
+}
+
+#[test]
+fn words_for_a_conversation_that_left_the_screen_go_nowhere() {
+    let server = server::new();
+    let other = json!({ "id": "ses_2", "title": "Another", "location": { "directory": "/w" } });
+    server.borrow_mut().has.insert("/api/session/ses_2".to_owned(), other);
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    // This one waits until the turn is over, and the next one waits behind it.
+    kr.wish(Wish::Say { text: "/compact".to_owned(), files: Vec::new(), now: true });
+    let say = kr.say("delete it");
+    up(&mut kr, &json!({ "kind": "screen", "session": "ses_2" }));
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.did(say), Some(Did::No { .. })));
+    let asked = &server.borrow().asked;
+    assert!(!asked.iter().any(|(request, _)| request.ends_with("/prompt")), "{asked:?}");
+}
+
+#[test]
+fn a_very_long_conversation_comes_with_its_newest_part() {
+    let server = server::new();
+    let calls = |message: usize| {
+        let call = |number: usize| {
+            json!({ "type": "tool", "id": format!("c{message}-{number}"), "name": "bash",
+                "state": { "status": "completed", "input": { "command": "ls" }, "content": [] } })
+        };
+        (0..20).map(call).collect::<Vec<_>>()
+    };
+    let messages: Vec<Value> = (0..200)
+        .rev()
+        .map(
+            |at| json!({ "id": format!("msg_{at:03}"), "type": "assistant", "content": calls(at) }),
+        )
+        .collect();
+    server.borrow_mut().has.insert("/api/session/ses_1/message".to_owned(), json!(messages));
+    let kr = opened(&server);
+    assert!((500..1000).contains(&kr.items.len()), "{}", kr.items.len());
+    assert!(kr.items.iter().any(|(id, _)| id.contains("c199-19")), "the newest");
+    assert!(said(&kr).iter().any(|text| text.starts_with("Older messages")));
+}
+
+#[test]
+fn a_dialog_of_the_server_never_gets_enter() {
+    let permission = "
+  ┃
+  ┃  △ Permission required
+  ┃  $ rm -r build
+  ┃
+  ┃   Allow once   Allow always   Reject
+  ┃
+  ┃  ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃";
+    let server = server::new();
+    server.borrow_mut().gone = true;
+    let mut kr = follows(&server);
+    kr.phones(Phones { look: true, show_held: true });
+    kr.change(|screen| (screen.full, screen.cursor_shown) = (true, false));
+    kr.draw(permission);
+    joins(&mut kr);
+    assert!(kr.card.is_none(), "nobody knows yet what waits");
+    server.borrow_mut().gone = false;
+    kr.pass(Duration::from_secs(5));
+    let card = kr.card.as_ref().expect("a way to dismiss it");
+    assert!(card.only_back);
+}
+
+#[test]
+fn words_with_a_refusal_survive_an_update_of_kr() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let asked = json!({ "id": "per_1", "action": "bash", "resources": ["ls -la"], "save": [] });
+    event(&mut kr, "permission.asked", asked);
+    kr.pass(Duration::from_millis(400));
+    let ask = kr.asks[0].id.clone();
+    kr.answer(&ask, Answer::Deny { say: Some("use the other folder".to_owned()) });
+    assert!(server.borrow_mut().take(PROMPT).is_empty(), "the turn isn't over");
+    kr.restart();
+    kr.phones(Phones { look: true, show_held: true });
+    joins(&mut kr);
+    assert_eq!(kr.waits.len(), 1);
+    assert_eq!(kr.waits[0].message.said.text, "use the other folder");
 }

@@ -8,12 +8,14 @@ use kr_plugin::Cx;
 use kr_plugin::api::{Message, On};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::time::{Duration, Instant, now, sleep};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cell::{RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 
 /// How long a turn that was stopped may take to be over.
 const STOPS: Duration = Duration::from_secs(5);
+/// How a stop is written down for the next instance.
+const FORMAT: u32 = 1;
 
 pub struct Shared {
     pub cx: Cx,
@@ -36,8 +38,11 @@ pub struct State {
     pub starting: bool,
     /// The conversation on the screen, once there is one.
     pub session: Option<String>,
-    /// The one that is about to take its place. What a person says goes there already.
+    /// The one that is about to take its place because a phone picked it. What a person says goes
+    /// there already.
     pub next: Option<String>,
+    /// How often somebody at the computer brought another one to the screen.
+    pub moved: u64,
     /// All that were on the screen, for what a phone still has of them.
     pub shown: Vec<String>,
     pub agent: String,
@@ -116,6 +121,25 @@ impl Shared {
         while self.state().busy.contains(session) && Instant::now() < until {
             sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// A stop is about to go out. What waits in the conversation is held once OpenCode says that the
+    /// turn is over. If `kr` is updated just then, nobody hears that, so it is written down.
+    pub async fn stops(&self, session: &str) {
+        let waits = self.cx.queued(session);
+        let replaced = self.state().replacing.contains(session);
+        if !waits.is_empty() && !replaced {
+            self.cx.saved(FORMAT, json!([session, waits]).to_string().as_bytes()).await;
+        }
+    }
+
+    pub fn stop_is_done(&self) {
+        self.cx.save(FORMAT, b"");
+    }
+
+    /// The stop that the last instance wrote down, and what waited then.
+    pub fn stop_before(format: Option<u32>, saved: &[u8]) -> Option<(String, Vec<String>)> {
+        serde_json::from_slice(saved).ok().filter(|_| format == Some(FORMAT))
     }
 
     /// "Interrupt and send" is about to stop this conversation.

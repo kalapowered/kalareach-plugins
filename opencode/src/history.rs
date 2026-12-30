@@ -3,8 +3,9 @@
 //! The conversation on the screen as the server has it: read when it comes to the screen, and
 //! again whenever events may have been missed.
 
+use crate::api::{Api, Refused};
 use crate::calls::{self, Call};
-use crate::follow::{Follow, News};
+use crate::follow::{Follow, News, Read};
 use crate::items::{self, Shown};
 use crate::queue;
 use kr_plugin::api::Made;
@@ -17,6 +18,28 @@ use std::collections::HashSet;
 
 /// How many of a conversation's messages are read, from the end. The server gives no more at once.
 const LATEST: usize = 200;
+/// And how many where the newest ones are too large to be read at once.
+const FEWEST: usize = 10;
+/// How many of their rows a phone gets. One message can have dozens, and `kr` takes some thousand from
+/// us at once.
+const ROWS: usize = 800;
+
+/// The newest messages, the newest first, and whether there are older ones.
+async fn newest(api: &Api, session: &str) -> Result<(Vec<Value>, bool), Refused> {
+    let path = format!("/api/session/{session}/message");
+    let mut limit = LATEST;
+    loop {
+        let query = [("limit", &*limit.to_string()), ("order", "desc")];
+        match api.search(&path, &query).await {
+            Err(refused) if refused.large && limit > FEWEST => limit = FEWEST.max(limit / 4),
+            Err(refused) => return Err(refused),
+            Ok(messages) => {
+                let more = messages.len() >= limit;
+                return Ok((messages, more));
+            }
+        }
+    }
+}
 
 impl Follow {
     /// The conversation that was asked about, unless it is a helper's, which stays in its parent's.
@@ -71,16 +94,20 @@ impl Follow {
         self.loads += 1;
         let load = self.loads;
         let news = self.news.clone();
+        // One that is said from here on may be missing in the queue that is read.
+        let mut waits = self.cx.queued(&session);
+        waits.retain(|id| !self.shared.state().flying.contains_key(id));
         self.tasks.spawn(async move {
-            let messages = format!("/api/session/{session}/message");
-            let limit = LATEST.to_string();
-            let newest = [("limit", limit.as_str()), ("order", "desc")];
             let mut read = None;
             for wait in [0, 1, 5] {
                 sleep(Duration::from_secs(wait)).await;
-                let answers = kr_plugin::join!(api.search(&messages, &newest), api.inbox(&session));
-                if let (Ok(messages), Ok(inbox)) = answers {
-                    read = Some((messages, inbox));
+                let (messages, inbox) =
+                    kr_plugin::join!(newest(&api, &session), api.inbox(&session));
+                // Large files that wait there are no reason to show nothing of the conversation.
+                if let Ok((messages, more)) = messages
+                    && (wait == 5 || inbox.as_ref().err().is_none_or(|refused| refused.large))
+                {
+                    read = Some(Read { messages, more, inbox: inbox.ok(), waits });
                     break;
                 }
             }
@@ -88,11 +115,11 @@ impl Follow {
         });
     }
 
-    /// `messages`: the newest first.
-    pub fn history(&mut self, session: &str, messages: &[Value], inbox: &[Value]) {
+    pub fn history(&mut self, session: &str, read: Read) {
         if self.shared.session().as_deref() != Some(session) {
             return;
         }
+        let Read { messages, mut more, inbox, waits } = read;
         let folder = self.folder();
         if std::mem::take(&mut self.note) {
             let text = match messages.is_empty() {
@@ -115,12 +142,15 @@ impl Follow {
             }
             listed.extend(items::message(message, &folder).into_iter().map(|shown| (shown, at)));
         }
+        let older = listed.len().saturating_sub(ROWS);
+        listed.drain(..older);
+        more |= older > 0;
         // The conversation may be there already, or its newest part: from before a restart or an
         // update. What is older than that and isn't there would be added after the newest, so it
         // stays out.
         let held: Vec<bool> = listed.iter().map(|((id, _), _)| self.cx.has(id)).collect();
         let newest = newest_held(&listed, &held);
-        if messages.len() >= LATEST && newest.is_none() {
+        if more && newest.is_none() {
             let text = "Older messages are only in the terminal.".to_owned();
             self.cx.put(format!("older:{session}"), What::Note { text, bad: false });
         }
@@ -145,16 +175,19 @@ impl Follow {
         }
         let working = self.shared.state().busy.contains(session) || !running.is_empty();
         if working && self.making.is_none() {
-            self.making = self.made_so_far(messages);
+            self.making = self.made_so_far(&messages);
         }
-        self.queue(session, inbox);
+        if let Some(inbox) = inbox {
+            self.queue(session, &inbox, waits);
+        }
         self.replay(session);
         self.publish();
     }
 
-    /// What waits, as OpenCode has it.
-    fn queue(&mut self, session: &str, inbox: &[Value]) {
-        let mut waits = self.cx.queued(session);
+    /// What waits, as OpenCode has it. `waits`: as we had it before that was read.
+    fn queue(&mut self, session: &str, inbox: &[Value], mut waits: Vec<String>) {
+        let still = self.cx.queued(session);
+        waits.retain(|id| still.contains(id));
         for waiting in inbox.iter().filter(|waiting| waiting["type"] == "user") {
             if let Some(id) = waiting["id"].as_str() {
                 waits.retain(|one| one != id);

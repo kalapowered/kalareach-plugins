@@ -29,13 +29,15 @@ pub struct Api {
 }
 
 /// What OpenCode said no with, in its words.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Refused {
     pub words: String,
     /// There is no such thing on the server.
     pub missing: bool,
     /// The server may have done it all the same: the request left and no clear answer came.
     pub unsure: bool,
+    /// The answer has more than can be read at once.
+    pub large: bool,
 }
 
 /// One request.
@@ -101,6 +103,7 @@ impl Api {
             words: "OpenCode isn't reachable right now.".to_owned(),
             missing: false,
             unsure: !matches!(failed.error, Error::NotSent | Error::NotAllowed),
+            large: failed.error == Error::TooLarge,
         })?;
         let mut value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         if (200..300).contains(&status) {
@@ -110,7 +113,7 @@ impl Api {
             });
         }
         let words = value["message"].as_str().unwrap_or("OpenCode said no.").to_owned();
-        Err(Refused { words, missing: status == 404, unsure: status >= 500 })
+        Err(Refused { words, missing: status == 404, unsure: status >= 500, large: false })
     }
 
     async fn all(&self, ask: Ask<'_>) -> Result<Vec<Value>, Refused> {

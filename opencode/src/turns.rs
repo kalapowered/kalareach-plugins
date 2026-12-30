@@ -41,6 +41,8 @@ pub struct Turns {
     asks: HashMap<String, (String, oneshot::Sender<String>)>,
     /// Counts the events taken here.
     events: u64,
+    /// All that waits is known: the server has said it since we last came.
+    known: bool,
     waiting: JoinSet<()>,
     reloads: JoinSet<Reload>,
 }
@@ -56,6 +58,7 @@ impl Turns {
             state: None,
             asks: HashMap::new(),
             events: 0,
+            known: false,
             waiting: JoinSet::new(),
             reloads: JoinSet::new(),
         }
@@ -64,6 +67,11 @@ impl Turns {
     /// Whether something waits for the person that a phone is asked about.
     pub fn asking(&self) -> bool {
         !self.asks.is_empty()
+    }
+
+    /// Whether we have heard of everything that waits for the person.
+    pub fn known(&self) -> bool {
+        self.known
     }
 
     /// Another conversation is on the screen.
@@ -186,6 +194,7 @@ impl Turns {
 
     /// Reads what waits now, for what the events didn't tell us.
     pub fn reload(&mut self, api: Api) {
+        self.known = false;
         // The lists are for one folder. A conversation from another one is asked by itself.
         let shown = self.shared.session();
         let known = self.asks.keys().cloned().collect();
@@ -254,6 +263,7 @@ impl Turns {
                 }
             }
         }
+        self.known = reload.permissions.is_some() && reload.forms.is_some();
         if let Some(active) = reload.active {
             self.since = (!active.is_empty()).then(|| self.since.unwrap_or_else(now));
             self.shared.state().busy = active.into_iter().collect();

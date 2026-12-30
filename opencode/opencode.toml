@@ -74,3 +74,6 @@ PUSHARY_CONFIG_FILE = "{root}/no-pushary"
 types = true
 run = [["--version"]]
 http = true
+# A message that waits in its queue has the bytes of its files, and a quarter of this is the most that
+# one answer can have.
+memory = 128

@@ -6,8 +6,12 @@ use crate::palette;
 use crate::screen;
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Card, Did, On, Type, Typed, Wish};
+use kr_plugin::time::{Duration, sleep};
 use kr_plugin::{Cx, Event, Events, no};
 use std::collections::BTreeMap;
+
+/// Between two of the same key, so that OpenCode reads both.
+const BETWEEN: Duration = Duration::from_millis(150);
 
 /// Runs until it has ended.
 pub async fn run(cx: &Cx, events: &mut Events) {
@@ -40,7 +44,7 @@ fn look(cx: &Cx, shown: &mut bool) {
 
 /// A question of it, which nothing but the screen says. Which choice is taken shows in colour
 /// alone, and a card has none: from there it can only be dismissed.
-fn dialog(cx: &Cx) -> Option<Card> {
+pub fn dialog(cx: &Cx) -> Option<Card> {
     let view = cx.screen();
     let rows = view.text_rows();
     let rows = screen::dialog(&rows, view.cursor_shown())?;
@@ -56,11 +60,20 @@ fn dialog(cx: &Cx) -> Option<Card> {
 }
 
 async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
+    // OpenCode asks for a second Esc before it stops a turn. Ctrl+C would do too, but where nothing
+    // runs any more it ends OpenCode.
+    let mut twice = false;
     let keys: &[u8] = match wish {
-        Wish::Stop => b"\x03",
+        Wish::Stop => {
+            twice = true;
+            b"\x1b"
+        }
         Wish::Run { button, .. } => match button.as_str() {
             "escape" => b"\x1b",
-            "stop" => b"\x03",
+            "stop" => {
+                twice = true;
+                b"\x1b"
+            }
             "quit" => b"\x04",
             _ => return only_in_the_terminal(),
         },
@@ -74,6 +87,19 @@ async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
     };
     // Whatever `kr` says to that, it has pressed nothing: our manifest names no key.
     cx.on_it(person).await;
+    let first = press(cx, person, keys).await;
+    if !twice || !matches!(first, Did::Done) {
+        return first;
+    }
+    // Two at once would be another key.
+    sleep(BETWEEN).await;
+    match press(cx, person, keys).await {
+        Did::No { .. } => first,
+        second => second,
+    }
+}
+
+async fn press(cx: &Cx, person: u64, keys: &[u8]) -> Did {
     // It spins while it works, so all that has to be as it was is the line with the cursor.
     let view = cx.screen();
     let only = view.only([view.cursor().0]);

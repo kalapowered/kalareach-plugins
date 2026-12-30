@@ -215,8 +215,16 @@ impl Follow {
         let ids = self.cx.queued(session);
         let api: Option<Api> = self.shared.api().filter(|_| !ids.is_empty());
         if let Some(api) = api {
-            self.tasks.spawn(queue::hold(self.shared.clone(), api, session.to_owned(), ids));
+            self.hold(api, session.to_owned(), ids);
         }
+    }
+
+    pub fn hold(&mut self, api: Api, session: String, ids: Vec<String>) {
+        let shared = self.shared.clone();
+        self.tasks.spawn(async move {
+            queue::hold(shared.clone(), api, session, ids).await;
+            shared.stop_is_done();
+        });
     }
 
     /// A turn of the conversation on the screen starts or ends.
