@@ -3,7 +3,7 @@
 //! What is read from recordings of nano and of macOS's pico. `<name>.screens` has the screen after so
 //! many bytes, `<name>.txt` what phones show of it. Run with `KR_BLESS=1` to write that again.
 
-use kr_nano::screen::read;
+use kr_nano::screen::Reader;
 use kr_plugin::View;
 use kr_plugin::api::{Row, Screen};
 use std::fmt::Write as _;
@@ -39,7 +39,7 @@ fn reads_recordings() {
 }
 
 fn shows(text: &mut String, view: &View) {
-    let Some(nano) = read(view) else { return text.push_str("not nano\n") };
+    let Some(nano) = Reader::new(true).read(view) else { return text.push_str("not nano\n") };
     let cursor = nano.cursor.map(|(row, column)| (row - nano.first, column));
     let (title, status) = (&nano.title, &nano.status);
     let (first, prompt) = (nano.first, nano.prompt);

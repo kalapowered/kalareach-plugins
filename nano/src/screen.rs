@@ -4,6 +4,7 @@
 
 use kr_plugin::View;
 use kr_plugin::api::{Only, Shown};
+use std::cell::Cell;
 
 /// What nano waits for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,17 +43,66 @@ pub struct Nano {
     bottom: u16,
 }
 
-/// Reads a screen that nano or pico drew. Nothing for any other screen.
-pub fn read(view: &View) -> Option<Nano> {
-    let rows = view.text_rows();
-    let head = rows.first()?.trim();
-    let pico = head.starts_with("UW PICO");
-    if let Some(help) = help_of(&rows) {
-        return Some(Nano { pico, ..help });
+/// Reads what one process draws.
+pub struct Reader {
+    /// It is nano's own process, and not one that it is started in.
+    own: bool,
+    /// Whether it is older than version 5. None: it hasn't said yet what it is.
+    old: Cell<Option<bool>>,
+}
+
+impl Reader {
+    pub fn new(own: bool) -> Reader {
+        Reader { own, old: Cell::new(None) }
     }
-    let rest = head.strip_prefix(if pico { "UW PICO" } else { "GNU nano" })?.trim_start();
-    let (version, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-    let name = rest.trim().trim_start_matches("File:").trim_start();
+
+    /// Nothing for a screen that neither nano nor pico drew.
+    pub fn read(&self, view: &View) -> Option<Nano> {
+        let rows = view.text_rows();
+        let head = rows.first()?.trim();
+        let pico = head.starts_with("UW PICO");
+        if let Some(help) = help_of(&rows) {
+            return Some(Nano { pico, ..help });
+        }
+        let says = head.strip_prefix(if pico { "UW PICO" } else { "GNU nano" });
+        let name = match says.map(str::trim_start) {
+            Some(says) => {
+                let (version, name) = says.split_once(' ').unwrap_or((says, ""));
+                let major = version.split('.').next().and_then(|major| major.parse::<u32>().ok());
+                self.old.set(Some(pico || major.is_some_and(|major| major < 5)));
+                name
+            }
+            None if !has_keys(&rows) => return None,
+            // With more than one file it says which one shows, and beside a long name nothing.
+            None => match which(head) {
+                Some(name) => name,
+                None if self.own && self.old.get().is_some() => head,
+                None => return None,
+            },
+        };
+        Some(text(view, &rows, pico, self.old.get().unwrap_or(false), name))
+    }
+}
+
+/// The two rows at the bottom name keys.
+fn has_keys(rows: &[String]) -> bool {
+    let keys = |row: &String| {
+        let row = row.trim_start();
+        ["^", "M-", "Y ", "N "].iter().any(|start| row.starts_with(start))
+    };
+    rows.len() >= 8 && rows[rows.len() - 2..].iter().any(keys)
+}
+
+/// What stands behind `[2/3]`.
+fn which(head: &str) -> Option<&str> {
+    let (which, name) = head.strip_prefix('[')?.split_once(']')?;
+    let (one, all) = which.split_once('/')?;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    (number(one) && number(all)).then_some(name)
+}
+
+fn text(view: &View, rows: &[String], pico: bool, old: bool, name: &str) -> Nano {
+    let name = name.trim().trim_start_matches("File:").trim_start();
     // Set apart from the name, so that a file called `lastModified` isn't taken for a changed one.
     let modified = name == "Modified" || name.ends_with(" Modified") || name.ends_with('*');
     let name = match modified {
@@ -62,15 +112,9 @@ pub fn read(view: &View) -> Option<Nano> {
     let name = if name == "New Buffer" { "" } else { name };
 
     // pico and nano before version 5 leave a row empty under the title.
-    let major = version.split('.').next().and_then(|major| major.parse::<u32>().ok());
-    let old = pico || major.is_some_and(|major| major < 5);
     let first = 1 + usize::from(old && rows.get(1).is_some_and(String::is_empty));
     let height = rows.len();
-    let keys = |row: &String| {
-        let row = row.trim_start();
-        ["^", "M-", "Y ", "N "].iter().any(|start| row.starts_with(start))
-    };
-    let help = height >= 8 && rows[height - 2..].iter().any(keys);
+    let help = has_keys(rows);
     let message = rows.last().is_some_and(|row| row.trim_start().starts_with("[ "));
     let bottom = if help { height - 3 } else { height - usize::from(message) };
     let line = rows.get(bottom).map_or("", String::as_str);
@@ -95,7 +139,7 @@ pub fn read(view: &View) -> Option<Nano> {
     let title = name.rsplit('/').find(|part| !part.is_empty()).unwrap_or_default().to_owned();
     let (first, last) = (first as u16, last as u16);
     let bottom = bottom.min(height - 1) as u16;
-    Some(Nano { pico, menu: !old, prompt, title, modified, status, first, last, cursor, bottom })
+    Nano { pico, menu: !old, prompt, title, modified, status, first, last, cursor, bottom }
 }
 
 /// nano's help has a title of its own, pico's keeps the title of the file. Both say at the bottom

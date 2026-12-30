@@ -14,7 +14,8 @@ use kr_plugin::api::{Did, Not, On, Program, Role, Shown, Type, Typed, Wish};
 use kr_plugin::sync::watch;
 use kr_plugin::time::{Duration, timeout};
 use kr_plugin::{Cx, Event, Events, Started, View, no, select, spawn, text};
-use screen::{Nano, Prompt, read};
+use screen::{Nano, Prompt, Reader};
+use std::rc::Rc;
 
 kr_plugin::plugin!(manifest: "../nano.toml", start: start);
 
@@ -25,6 +26,7 @@ const PICTURE: Duration = Duration::from_millis(300);
 
 struct Here {
     cx: Cx,
+    reader: Rc<Reader>,
     events: Events,
     /// The message whose file waits for the open one to be saved.
     held: watch::Sender<Option<Held>>,
@@ -34,11 +36,12 @@ struct Here {
 
 async fn start(started: Started) {
     let Started { cx, events, start, saved } = started;
-    let Role::Program(Program { parcel, .. }) = start.role else { return };
+    let Role::Program(Program { parcel, drawn, .. }) = start.role else { return };
+    let reader = Rc::new(Reader::new(!drawn));
     let (held, waits) = watch::channel(files::kept(&saved));
     cx.takes_files(true);
-    spawn(show(cx.clone(), waits));
-    let mut here = Here { cx, events, held, over: false };
+    spawn(show(cx.clone(), Rc::clone(&reader), waits));
+    let mut here = Here { cx, reader, events, held, over: false };
     if let Some(parcel) = parcel {
         here.arrives(&parcel).await;
     }
@@ -55,12 +58,12 @@ async fn start(started: Started) {
 }
 
 /// Shows each picture, with the buttons for what nano asks in it.
-async fn show(cx: Cx, mut held: watch::Receiver<Option<Held>>) {
+async fn show(cx: Cx, reader: Rc<Reader>, mut held: watch::Receiver<Option<Held>>) {
     let (mut screens, mut last) = (cx.screens(), None);
     loop {
         let view = screens.borrow_and_update().clone();
         let waits = held.borrow_and_update().is_some();
-        match read(&view) {
+        match reader.read(&view) {
             Some(nano) => {
                 cx.shows(nano.shown(view.picture()));
                 let buttons = buttons::of(&nano, waits);
@@ -69,7 +72,9 @@ async fn show(cx: Cx, mut held: watch::Receiver<Option<Held>>) {
                     last = Some(buttons);
                 }
             }
-            // It hasn't drawn yet, or it draws without a title.
+            // It hasn't drawn yet.
+            None if last.is_none() && view.text_rows().iter().all(String::is_empty) => {}
+            // It is set up to draw no title, or something else draws here now.
             None => cx.shows(Shown::Plain),
         }
         let more = select! {
@@ -92,7 +97,7 @@ impl Here {
             return Some(Did::Done);
         }
         let view = self.cx.screen();
-        let Some(nano) = read(&view) else { return Some(Did::Plain) };
+        let Some(nano) = self.reader.read(&view) else { return Some(Did::Plain) };
         Some(match wish {
             Wish::Say { text, files, .. } => return self.says(id, &nano, text, files).await,
             Wish::Open { files } => return self.says(id, &nano, String::new(), files).await,
@@ -185,7 +190,8 @@ impl Here {
         let mut screens = self.cx.screens();
         for _ in 0..TRIES {
             let view = screens.borrow_and_update().clone();
-            let Some(nano) = read(&view).filter(|nano| nano.prompt == at) else { break };
+            let nano = self.reader.read(&view).filter(|nano| nano.prompt == at);
+            let Some(nano) = nano else { break };
             let Some(bytes) = what(&nano, &view) else { break };
             let on = On::Person { person };
             let how = Type { on, words, only: nano.only(&view), ..Type::default() };
@@ -204,7 +210,7 @@ impl Here {
         let seen = async {
             loop {
                 let view = screens.borrow_and_update().clone();
-                if let Some(seen) = read(&view).and_then(&is) {
+                if let Some(seen) = self.reader.read(&view).and_then(&is) {
                     return Some(seen);
                 }
                 screens.changed().await.ok()?;

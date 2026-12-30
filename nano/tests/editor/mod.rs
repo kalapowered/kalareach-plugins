@@ -24,6 +24,8 @@ pub struct Editor {
     pub pico: bool,
     pub words: [&'static str; 2],
     pub new_buffer: bool,
+    /// It says from the second file on which one shows, in place of its name.
+    pub several: bool,
     pub cannot_save: bool,
     /// It has left.
     pub gone: bool,
@@ -43,6 +45,7 @@ impl Editor {
             pico: false,
             words: ENGLISH,
             new_buffer: false,
+            several: false,
             cannot_save: false,
             gone: false,
             modified: false,
@@ -100,6 +103,7 @@ impl Editor {
                 let file = std::mem::take(&mut self.typed);
                 assert!(self.new_buffer, "{file} went into the open file");
                 self.open.push((file, String::new()));
+                self.several = true;
                 (self.asks, self.modified) = (Asks::Nothing, false);
             }
             (Asks::Read, key) => self.typed.push_str(key),
@@ -119,6 +123,9 @@ impl Editor {
         if !self.gone {
             rows[0] = match self.pico {
                 true => format!("  UW PICO 5.09       File: {file}{modified}"),
+                false if self.several => {
+                    format!("  [{0}/{0}]              {file}{modified}", self.open.len())
+                }
                 false => format!("  GNU nano 8.7       {file}{modified}"),
             };
             let first = 1 + usize::from(self.pico);

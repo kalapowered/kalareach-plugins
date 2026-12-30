@@ -5,7 +5,7 @@
 //! words that came with the file go to the new one. Nothing is typed ahead: what pico hadn't read, the
 //! shell would.
 
-use crate::screen::{Nano, Prompt, read};
+use crate::screen::{Nano, Prompt};
 use crate::{Here, did};
 use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{AtPrompt, Did, Typed};
@@ -140,7 +140,8 @@ impl Here {
     /// until then, so that a save that fails loses neither.
     pub async fn save_and_open(&mut self, person: u64) -> Option<Did> {
         let held = self.held.borrow().clone();
-        let asks_nothing = read(&self.cx.screen()).is_some_and(|nano| nano.prompt == Prompt::Text);
+        let now = self.reader.read(&self.cx.screen());
+        let asks_nothing = now.is_some_and(|nano| nano.prompt == Prompt::Text);
         match held.filter(|_| asks_nothing) {
             Some(held) => self.starts_with(person, held, true).await,
             None => Some(no(Why::NotNow, "That doesn't work in nano now.")),
@@ -172,7 +173,7 @@ impl Here {
         // is the person's own.
         let mut answered = Prompt::Text;
         loop {
-            let now = read(&screens.borrow_and_update());
+            let now = self.reader.read(&screens.borrow_and_update());
             let now = now.map(|nano| (nano.prompt, nano.status)).unwrap_or_default();
             let answer: &[u8] = match (answered, now.0) {
                 (Prompt::Text, Prompt::YesNo) if save => b"y",
