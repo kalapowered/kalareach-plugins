@@ -134,7 +134,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
                 !held.is_empty() && packed(&words).starts_with(held)
             };
             *screen.last.borrow_mut() = screen::prompt(&screen.rows()).filter(part);
-            return Said::Kept;
+            return kept(screen).await;
         }
         _ => return Said::Cut,
     }
@@ -221,8 +221,8 @@ async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now:
     if taken { Said::Sent } else { Said::Kept }
 }
 
-/// The words stand in the prompt, unless Claude Code has just ended: then only its last picture has
-/// them, and the shell writes below it before anybody hears of the end.
+/// The words, or the first of them, stand in the prompt, unless Claude Code has just ended: then only
+/// its last picture has them, and the shell writes below it before anybody hears of the end.
 async fn kept(screen: &Turn) -> Said {
     let began = Instant::now();
     // `kr` sees soon that something else is in front, and then whether the process has ended.
