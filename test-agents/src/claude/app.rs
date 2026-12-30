@@ -16,8 +16,8 @@ use crate::faults::Faults;
 use crate::now;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -70,6 +70,8 @@ pub struct State {
     pub blocks: Vec<Vec<Line>>,
     pub draft: Draft,
     pub stashed: Option<Draft>,
+    /// The files of "[Image #1]" and so on.
+    pub pictures: Vec<String>,
     pub queue: Vec<String>,
     pub turn: Option<Active>,
     /// A command of its own goes on, such as /compact.
@@ -206,6 +208,10 @@ impl App {
 }
 
 fn terminal(ours: bool) {
+    // Tests give it no terminal, and the one that they were started from is nobody's business.
+    if !std::io::stdin().is_terminal() {
+        return;
+    }
     if ours {
         let _ = crossterm::terminal::enable_raw_mode();
         print!("\x1b[?2004h\x1b[?25l");
@@ -232,6 +238,7 @@ pub fn run(options: Options) -> ExitCode {
         blocks: old.iter().flat_map(|records| told(records)).collect(),
         draft: Draft::default(),
         stashed: None,
+        pictures: Vec::new(),
         queue: Vec::new(),
         turn: None,
         working: false,
@@ -321,7 +328,18 @@ fn press(app: &Arc<App>, key: &Key) {
         }
         match key {
             Key::Text(words) => state.draft.insert(words),
-            Key::Paste(words) => state.draft.insert(words),
+            Key::Paste(words) => {
+                let path = words.trim().replace('\\', "");
+                let picture = [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|end| {
+                    path.to_ascii_lowercase().ends_with(end) && Path::new(&path).is_file()
+                });
+                if picture {
+                    state.pictures.push(path);
+                    state.draft.insert(&format!("[Image #{}] ", state.pictures.len()));
+                } else {
+                    state.draft.insert(words);
+                }
+            }
             Key::Enter => send(app, state),
             Key::Esc => stop(state),
             Key::SendNow if !state.queue.is_empty() => stop(state),
@@ -442,10 +460,7 @@ fn decided(app: &Arc<App>, state: &mut State, about: About, outcome: Outcome) {
                 std::process::exit(1);
             }
         },
-        about => {
-            let app = app.clone();
-            std::thread::spawn(move || commands::decided(&app, &about, &outcome));
-        }
+        about => commands::decided(app, state, &about, &outcome),
     }
 }
 

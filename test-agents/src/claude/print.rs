@@ -8,6 +8,7 @@ use crate::script::{self, Step};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 pub fn run(options: &Options) -> ExitCode {
     if options.json {
@@ -15,6 +16,8 @@ pub fn run(options: &Options) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let words = options.words.join(" ");
+    // An answer takes a moment, and whoever looks sees a command that runs.
+    std::thread::sleep(Duration::from_secs(1));
     for step in script::steps(&words, "") {
         match step {
             Step::Say(text) => println!("{text}"),

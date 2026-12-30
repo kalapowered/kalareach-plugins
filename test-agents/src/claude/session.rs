@@ -128,7 +128,12 @@ impl Session {
     /// Writes a record of the kind that has this name in the recordings. The values are those
     /// that belong to it alone.
     pub fn record<const N: usize>(&mut self, name: &str, values: [(&str, Value); N]) -> Value {
-        let mut record = with(self.shapes.record(name), values);
+        let record = with(self.shapes.record(name), values);
+        self.write(name, record)
+    }
+
+    /// Writes a record that has its own values already, and fills in what is the same in all.
+    pub fn write(&mut self, name: &str, mut record: Value) -> Value {
         let id = now::id();
         let session = json!(self.id);
         let same = [

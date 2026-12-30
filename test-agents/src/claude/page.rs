@@ -201,6 +201,8 @@ pub struct Page {
     rows: Vec<String>,
     /// The row that the terminal's cursor is in.
     at: usize,
+    /// The rows above this one have left the terminal for good, also when fewer are left.
+    top: usize,
     size: (usize, usize),
 }
 
@@ -211,27 +213,23 @@ impl Page {
         let size = (usize::from(size.0).max(20), usize::from(size.1).max(5));
         let (rows, (row, column)) = rows(state, size.0);
         let same = rows.iter().zip(&self.rows).take_while(|(new, old)| new == old).count();
-        // Rows above this one have left the terminal.
-        let top = self.rows.len().saturating_sub(size.1);
         let mut out = String::from("\x1b[?2026h");
         let mut from = same;
-        if size != self.size && !self.rows.is_empty() || rows.len() <= top {
+        if size != self.size && !self.rows.is_empty() || rows.len() <= self.top {
             out += "\x1b[2J\x1b[H";
             from = rows.len().saturating_sub(size.1);
+            self.top = from;
         } else {
-            from = from.max(top).min(rows.len());
+            // Below the last row there is none to go down to, so that one is drawn again.
+            let last = self.rows.len().min(rows.len()).saturating_sub(1);
+            from = from.max(self.top).min(last);
             up(&mut out, self.at.saturating_sub(from));
             if from > self.at {
                 let _ = write!(out, "\x1b[{}B", from - self.at);
             }
             out.push('\r');
         }
-        if from < self.rows.len() || from < rows.len() || size != self.size {
-            // Behind the last row there is no next one to go down to.
-            if from == rows.len() && from > 0 {
-                from -= 1;
-                up(&mut out, 1);
-            }
+        if same < rows.len() || rows.len() < self.rows.len() || size != self.size {
             out += "\x1b[J";
             out += &rows[from..].join("\r\n");
             up(&mut out, rows.len() - 1 - row);
@@ -244,6 +242,7 @@ impl Page {
         if column == 0 {
             out = out.replace("\r\x1b[0C", "\r");
         }
+        self.top = self.top.max(rows.len().saturating_sub(size.1));
         self.rows = rows;
         self.at = row;
         self.size = size;

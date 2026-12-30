@@ -8,6 +8,7 @@ use super::hooks::Answer;
 use super::page::{Draft, Line};
 use super::tools::{self, Call, Change};
 use crate::now;
+use crate::recorded::with;
 use crate::run::{self, Running};
 use crate::script::{self, Step};
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ const LONG: Duration = Duration::from_secs(3);
 
 /// A turn that goes on, as the page and the keys see it.
 pub struct Active {
+    id: String,
     pub nudge: Sender<Nudge>,
     pub verb: &'static str,
     pub began: Instant,
@@ -86,13 +88,17 @@ struct Work {
     chosen: Option<String>,
     /// What it wrote last.
     said: String,
+    /// Something of an answer stands there.
+    answers: bool,
 }
 
 /// Begins a turn with one message, or with all that waited.
 pub fn begin(app: &Arc<App>, state: &mut State, messages: Vec<Message>) {
     let (nudge, inbox) = channel();
+    let id = now::id();
     let verbs = ["Churning", "Baking", "Brewing", "Whirlpooling"];
     state.turn = Some(Active {
+        id: id.clone(),
         nudge: nudge.clone(),
         verb: verbs[state.session.prompts % verbs.len()],
         began: Instant::now(),
@@ -105,13 +111,20 @@ pub fn begin(app: &Arc<App>, state: &mut State, messages: Vec<Message>) {
         app: app.clone(),
         nudge,
         inbox,
-        id: now::id(),
+        id,
         began: Instant::now(),
         steps: VecDeque::new(),
         chosen: None,
         said: String::new(),
+        answers: false,
     };
     std::thread::spawn(move || work.run(messages));
+}
+
+fn dequeue(state: &mut State) {
+    for _ in &state.queue {
+        state.session.record("dequeue", []);
+    }
 }
 
 fn begin_queued(app: &Arc<App>, state: &mut State) {
@@ -124,6 +137,18 @@ fn begin_queued(app: &Arc<App>, state: &mut State) {
     begin(app, state, words.into_iter().map(queued).collect());
 }
 
+/// Nothing was answered yet, so the words go back to where they can be changed.
+fn take_back(state: &mut State, messages: &[Message]) {
+    state.turn = None;
+    if state.draft.letters.is_empty() {
+        state.blocks.truncate(state.blocks.len() - messages.len());
+        let words: Vec<&str> = messages.iter().map(|message| &*message.text).collect();
+        state.draft = Draft::of(&words.join("\n"));
+    } else {
+        state.show(vec![Line::new("∷ ", INTERRUPTED)]);
+    }
+}
+
 /// Writes a message down, and returns what it asks for.
 fn take_in(state: &mut State, message: &Message) -> Vec<Step> {
     let session = &mut state.session;
@@ -133,7 +158,7 @@ fn take_in(state: &mut State, message: &Message) -> Vec<Step> {
         session.first.clone_from(&message.text);
     }
     let first = session.first.clone();
-    let steps = script::steps(message.filled.as_ref().unwrap_or(&message.text), &first);
+    let mut steps = script::steps(message.filled.as_ref().unwrap_or(&message.text), &first);
     if let Some(filled) = &message.filled {
         let (name, rest) = message.text.split_once(' ').unwrap_or((&message.text, ""));
         let text = format!(
@@ -148,9 +173,30 @@ fn take_in(state: &mut State, message: &Message) -> Vec<Step> {
         let name = if message.queued { "queued-prompt" } else { "prompt" };
         let mode = json!(state.mode.name());
         let text = json!(message.text);
-        let values =
-            [("message.content", text), ("permissionMode", mode), ("turnPosition", position)];
-        state.session.record(name, values);
+        let same = [("permissionMode", mode), ("turnPosition", position)];
+        let pictures: Vec<String> = state
+            .pictures
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| message.text.contains(&format!("[Image #{}]", at + 1)))
+            .map(|(_, path)| path.clone())
+            .collect();
+        if pictures.is_empty() {
+            let shape = with(state.session.shapes.record(name), same);
+            state.session.write(name, with(shape, [("message.content", text)]));
+        } else {
+            let name = "prompt-with-picture";
+            let shape = with(state.session.shapes.record(name), same);
+            state.session.write(name, with(shape, [("message.content.0.text", text)]));
+            // It can't look at them, but it knows their names.
+            let names: Vec<&str> =
+                pictures.iter().filter_map(|path| path.rsplit('/').next()).collect();
+            steps = vec![Step::Say(format!("I see {}.", names.join(" and ")))];
+            for path in &pictures {
+                let text = json!(format!("[Image: source: {path}]"));
+                state.session.record("picture", [("message.content.0.text", text)]);
+            }
+        }
     }
     if state.session.prompts == 1 {
         let title: Vec<&str> = message.text.split_whitespace().take(5).collect();
@@ -206,7 +252,7 @@ impl State {
     fn wrote<const N: usize>(&mut self, name: &str, message: &str, values: [(&str, Value); N]) {
         let model = json!(self.resolved(&self.model));
         let record = self.session.shapes.record(name);
-        let record = crate::recorded::with(record, values);
+        let record = with(record, values);
         let content = record["message"]["content"].clone();
         let stop = record["message"]["stop_reason"].clone();
         self.session.record(
@@ -261,10 +307,18 @@ impl Work {
         }
         if end.is_ok() {
             self.over();
+        } else if matches!(end, Err(End::Stopped)) && !self.answers {
+            self.app.with(|state| take_back(state, &messages));
         } else {
+            let open =
+                |state: &mut State| state.turn.as_ref().is_some_and(|turn| turn.id == self.id);
+            if self.app.with(open) {
+                self.cut(&message_id(), "");
+            }
             // What waits begins at once, unless somebody took it back or has sent something else.
             self.app.with(|state| {
                 if state.turn.is_none() {
+                    dequeue(state);
                     begin_queued(&self.app, state);
                 }
             });
@@ -373,12 +427,14 @@ impl Work {
         let mut so_far = String::new();
         for (index, paragraph) in paragraphs.iter().enumerate() {
             let last = index + 1 == paragraphs.len();
-            // A single one comes at once, and more come as slowly as they are written.
-            let time = if paragraphs.len() > 1 { PIECE } else { PIECE / 5 };
-            if let Err(end) = self.rest(time) {
-                self.cut(&message, &so_far);
+            // As slowly as they are written.
+            if let Err(end) = self.rest(PIECE) {
+                if self.answers {
+                    self.cut(&message, &so_far);
+                }
                 return Err(end);
             }
+            self.answers = true;
             let delta = if last { paragraph.clone() } else { format!("{paragraph}\n\n") };
             let event = self.app.with(|state| {
                 state.event(
@@ -437,6 +493,9 @@ impl Work {
 
     /// Shows a tool, asks about it, and writes it down.
     fn begin_call(&mut self, call: &mut Call) -> Result<Allowed, End> {
+        // No model has a tool ready at once, and what is typed meanwhile has to find the prompt.
+        self.rest(PIECE)?;
+        self.answers = true;
         let place = self.app.with(|state| {
             let running = [Line::new("● ", &call.title), Line::new("  ⎿  ", "Waiting…")];
             state.show(if call.title.is_empty() { Vec::new() } else { running.into() })
@@ -622,18 +681,24 @@ impl Work {
     /// Tells the hook what a tool gave back, writes it down and shows it.
     fn result(&mut self, call: &Call, allowed: &Allowed, gives: Gives) {
         let took = u64::try_from(allowed.began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let failed = gives.value.is_string();
+        let hook = if failed { "PostToolUseFailure" } else { "PostToolUse" };
         let event = self.app.with(|state| {
             let input = if call.tool == "ExitPlanMode" { json!({}) } else { call.input.clone() };
-            let name = format!("PostToolUse/{}", call.tool);
-            let values = [
+            let same = [
                 ("tool_input", input),
-                ("tool_response", gives.value.clone()),
                 ("tool_use_id", json!(allowed.id)),
                 ("duration_ms", json!(took)),
             ];
-            state.event(&name, values)
+            if failed {
+                let event = state.event(hook, same);
+                let more = [("tool_name", json!(call.tool)), ("error", json!(gives.text))];
+                return with(event, more);
+            }
+            let event = state.event(&format!("{hook}/{}", call.tool), same);
+            with(event, [("tool_response", gives.value.clone())])
         });
-        self.tell("PostToolUse", &event);
+        self.tell(hook, &event);
         self.app.with(|state| {
             let block = &mut state.blocks[allowed.place];
             block.truncate(1);
@@ -656,7 +721,8 @@ impl Work {
                 ("toolUseResult", gives.value),
                 ("permissionDecision", decision),
             ];
-            state.session.record(&format!("result/{}", call.tool), values);
+            let name = if failed { "result/Bash/failed" } else { &format!("result/{}", call.tool) };
+            state.session.record(name, values);
         });
         self.take_queue();
     }
@@ -730,20 +796,28 @@ impl Work {
         if output.lines().count() > 3 {
             rows.push(&more);
         }
+        let error = format!("Error: Exit code {code}");
+        if code != 0 {
+            rows.insert(0, &error);
+        }
         let shown = if rows.is_empty() { "(No output)".into() } else { rows.join("\n") };
         let text = match (code, output.is_empty()) {
             (0, true) => "(Bash completed with no output)".to_owned(),
             (0, false) => output.clone(),
-            _ => format!("Exit code {code}\n{output}"),
+            _ => format!("Exit code {code}\n{output}").trim_end().to_owned(),
         };
         let gives = Gives {
             title: String::new(),
             shown: vec![Line::new("  ⎿  ", &shown)],
+            value: if code == 0 {
+                json!({
+                    "stdout": output, "stderr": "", "interrupted": false, "isImage": false,
+                    "noOutputExpected": output.is_empty(),
+                })
+            } else {
+                json!(format!("Error: Exit code {code}\n{output}").trim_end())
+            },
             text,
-            value: json!({
-                "stdout": output, "stderr": "", "interrupted": false, "isImage": false,
-                "noOutputExpected": output.is_empty(),
-            }),
         };
         self.result(&call, &allowed, gives);
         Ok(())
@@ -884,9 +958,7 @@ impl Work {
             let done =
                 format!("Churned for {}s · done {}", self.began.elapsed().as_secs(), &time[11..16]);
             state.show(vec![Line::new("✻ ", &done)]);
-            for _ in &state.queue {
-                state.session.record("dequeue", []);
-            }
+            dequeue(state);
             let infos: Vec<Value> = answers
                 .iter()
                 .map(|one| json!({ "command": one.command, "durationMs": took }))

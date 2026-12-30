@@ -19,8 +19,9 @@ pub enum Key {
     Ctrl(char),
 }
 
-/// The keys in what one read brought. How much came at once has a meaning: an Enter in one read
-/// with words is a line break of a paste, and only an Enter alone sends.
+/// The keys in what one read brought. How much came at once has a meaning: an Enter in the middle
+/// of words is a line break of a paste, and so is one behind very many. A slow line brings the
+/// last words and the Enter together, so behind a few it sends them.
 pub fn read(chunk: &str) -> Vec<Key> {
     let mut keys = Vec::new();
     let mut rest = chunk;
@@ -34,7 +35,9 @@ pub fn read(chunk: &str) -> Vec<Key> {
         }
     }
     if keys.iter().any(|key| matches!(key, Key::Text(_))) {
-        for key in &mut keys {
+        let one = keys.iter().filter(|key| **key == Key::Enter).count() == 1;
+        let sends = one && keys.last() == Some(&Key::Enter) && chunk.len() < 800;
+        for key in keys.iter_mut().filter(|_| !sends) {
             if *key == Key::Enter {
                 *key = Key::Text("\n".into());
             }

@@ -48,6 +48,10 @@ def result(tool, decision):
 
 RECORDS = {
     "prompt": record("user", promptSource="typed"),
+    "prompt-with-picture": lambda one: record("user", promptSource="typed")(one)
+    and "imagePasteIds" in one,
+    "picture": lambda one: record("user", isMeta=True, turnCompanion=True)(one)
+    and has(one, "message.content.text").startswith("[Image"),
     "queued-prompt": record("user", promptSource="queued"),
     "failed": record("assistant", isApiErrorMessage=True),
     "blocked": record("system", subtype="informational"),
@@ -58,6 +62,7 @@ RECORDS = {
     "result/Bash": result("Bash", "config"),
     "result/Bash/hook": result("Bash", "hook"),
     "result/Bash/person": result("Bash", "user_temporary"),
+    "result/Bash/failed": lambda one: str(one.get("toolUseResult")).startswith("Error: Exit code"),
     "result/Read": result("Read", "config"),
     "result/Edit": result("Edit", "hook"),
     "result/Write": result("Write", "hook"),

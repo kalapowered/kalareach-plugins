@@ -41,12 +41,12 @@ pub fn run(app: &Arc<App>, words: &str) {
             let dialog = models(state);
             state.dialogs.push_back(dialog);
         }),
-        "model" => set_model(app, args, false),
+        "model" => app.with(|state| set_model(app, state, args, false)),
         "effort" if args.is_empty() => app.with(|state| {
             let dialog = efforts(state);
             state.dialogs.push_back(dialog);
         }),
-        "effort" => set_effort(app, args, false),
+        "effort" => app.with(|state| set_effort(state, args, false)),
         "context" => app.with(|state| {
             let text = format!(
                 "Context usage\n\n{}\n{}\n19.8k/400k tokens (5%)",
@@ -285,77 +285,64 @@ fn usage() -> Dialog {
     picker(head, Vec::new(), foot, About::Panel("/usage"))
 }
 
-/// What becomes of a picker's answer.
-pub fn decided(app: &Arc<App>, about: &About, outcome: &Outcome) {
+/// What becomes of a picker's answer. Everything is drawn at once, so that nobody sees a page
+/// without a question between two of them.
+pub fn decided(app: &Arc<App>, state: &mut State, about: &About, outcome: &Outcome) {
     match (about, outcome) {
         (About::Model, Outcome::Chosen { at, only, .. }) => {
-            let ask = app.with(|state| {
-                let model = state.session.shapes.models()[*at]["value"].as_str();
-                let model = model.unwrap_or_default().to_owned();
-                // There is something to read again.
-                let ask = state.session.prompts > 0 && model != state.model;
-                if ask {
-                    let dialog = switch(state, &model, *only);
-                    state.dialogs.push_front(dialog);
-                }
-                (!ask).then_some(model)
-            });
-            if let Some(model) = ask {
-                set_model(app, &model, *only);
+            let model = state.session.shapes.models()[*at]["value"].as_str();
+            let model = model.unwrap_or_default().to_owned();
+            // There is something to read again.
+            if state.session.prompts > 0 && model != state.model {
+                let dialog = switch(state, &model, *only);
+                state.dialogs.push_front(dialog);
+            } else {
+                set_model(app, state, &model, *only);
             }
         }
-        (About::Switch(model, only), Outcome::Chosen { at: 0, .. }) => set_model(app, model, *only),
-        (About::Model | About::Switch(..), _) => app.with(|state| {
+        (About::Switch(model, only), Outcome::Chosen { at: 0, .. }) => {
+            set_model(app, state, model, *only);
+        }
+        (About::Model | About::Switch(..), _) => {
             let name = state.named(&state.model);
             let text = format!("Kept model as {name}");
             printed(state, "/model", &text, &format!("Kept model as `{name}`"));
-        }),
+        }
         (About::Effort, Outcome::Chosen { at, only, .. }) => {
-            set_effort(app, EFFORTS[*at].0, *only);
+            set_effort(state, EFFORTS[*at].0, *only);
         }
         (About::Effort, Outcome::Cancelled) => {
-            app.with(|state| printed(state, "/effort", "Cancelled", "Cancelled"));
+            printed(state, "/effort", "Cancelled", "Cancelled");
         }
-        (About::Panel(name), _) => {
-            app.with(|state| printed_by_system(state, name, "Settings dialog dismissed"));
-        }
+        (About::Panel(name), _) => printed_by_system(state, name, "Settings dialog dismissed"),
         // These never come here.
         (About::Turn(_) | About::Trust, _) => {}
     }
 }
 
-fn set_model(app: &Arc<App>, model: &str, only: bool) {
-    let event = app.with(|state| {
-        let from = state.resolved(&state.model);
-        let to = state.resolved(model);
-        model.clone_into(&mut state.model);
-        let name = state.named(model);
-        let rest = if only {
-            "for this session only"
-        } else {
-            "and saved as your default for new sessions"
-        };
-        let written = format!("Set model to `{name}` {rest}");
-        printed(state, "/model", &written.replace('`', ""), &written);
-        let values = [
-            ("from_model", json!(from)),
-            ("to_model", json!(to)),
-            ("requested_model", json!(model)),
-        ];
-        state.event("PostModelSwitch/picker", values)
-    });
-    app.tell("PostModelSwitch", &event);
+fn set_model(app: &Arc<App>, state: &mut State, model: &str, only: bool) {
+    let from = state.resolved(&state.model);
+    let to = state.resolved(model);
+    model.clone_into(&mut state.model);
+    let name = state.named(model);
+    let rest =
+        if only { "for this session only" } else { "and saved as your default for new sessions" };
+    let written = format!("Set model to `{name}` {rest}");
+    printed(state, "/model", &written.replace('`', ""), &written);
+    let values =
+        [("from_model", json!(from)), ("to_model", json!(to)), ("requested_model", json!(model))];
+    let event = state.event("PostModelSwitch/picker", values);
+    let app = app.clone();
+    std::thread::spawn(move || app.tell("PostModelSwitch", &event));
 }
 
-fn set_effort(app: &Arc<App>, effort: &str, only: bool) {
-    app.with(|state| {
-        let Some((_, about)) = EFFORTS.iter().find(|(name, _)| *name == effort) else {
-            let text = format!("Unknown effort level: {effort}");
-            return printed(state, "/effort", &text, &text);
-        };
-        effort.clone_into(&mut state.effort);
-        let how = if only { " (this session only)" } else { "" };
-        let text = format!("Set effort level to {effort}{how}: {about}");
-        printed(state, "/effort", &text, &text);
-    });
+fn set_effort(state: &mut State, effort: &str, only: bool) {
+    let Some((_, about)) = EFFORTS.iter().find(|(name, _)| *name == effort) else {
+        let text = format!("Unknown effort level: {effort}");
+        return printed(state, "/effort", &text, &text);
+    };
+    effort.clone_into(&mut state.effort);
+    let how = if only { " (this session only)" } else { "" };
+    let text = format!("Set effort level to {effort}{how}: {about}");
+    printed(state, "/effort", &text, &text);
 }
