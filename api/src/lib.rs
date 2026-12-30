@@ -21,9 +21,16 @@
 //! - Nothing here is a promise that something is safe. Whether a person has to see a change before
 //!   they allow it, whether a key would buy something, whether a file is on another computer: the
 //!   host looks at that itself and no module can turn it off.
-//! - A module may end at any time: it did something wrong, a new version is there, `kr` was
-//!   updated. The host then answers what is open ("not now" for a person, nothing for a hook) and
-//!   starts it again with what it saved last. Nothing is ever typed again because of that.
+//! - Nothing is typed or sent on a module's own account: all of it is for a wish of a person or for
+//!   a message that waits, see [`On`], and ends with it.
+//! - A module may end at any time: it did something wrong, `kr` was updated or started again. The
+//!   host then answers what is open ("not now" for a person, nothing for a hook) and starts it again
+//!   with what it saved last. Nothing is ever typed again because of that. A new version of a module
+//!   serves only instances that start after it came.
+//!
+//! What a sandbox can't do: a module that types for its program, answers its hooks or stands in for
+//! it can also say yes there. So the host runs the modules of KalaReach's own signed list, and
+//! another one only after the person has allowed it by name.
 
 pub mod call;
 pub mod manifest;
@@ -208,7 +215,8 @@ pub enum Event {
     },
     /// The screen changed. Only if its manifest says `[screen] events`, and only in front. At most
     /// one each 30 ms while a phone looks or it holds the keyboard, else one each 250 ms, and
-    /// always one more once the screen is at rest.
+    /// always one more once the screen is at rest. Two that the module hasn't read become one, with
+    /// the rows of both.
     Screen(Screen),
     Desk(Desk),
     Phones(Phones),
@@ -222,14 +230,16 @@ pub enum Event {
     /// that no instance follows comes first to the instance in front, and counts as taken, with all
     /// later ones of that process, unless this one says [`Want::PassOn`] within a second.
     Hook(Hook),
-    /// The hook's process has printed the answer, or is gone without. An ask that belongs to it stays
-    /// open for one more second, so that the module can say how it ended.
+    /// The hook's process has printed the answer, or is gone without; `printed` is None where nobody
+    /// can say which. An ask that belongs to it stays open for one more second, so that the module can
+    /// say how it ended.
     HookOver {
         hook: String,
-        printed: bool,
+        printed: Option<bool>,
     },
-    /// The first answer to one of its asks. Later ones don't get here. It has 14 seconds to pass it
-    /// on and to say how that went, [`Want::Answered`].
+    /// The first answer to one of its asks. Later ones don't get here, and neither does one to
+    /// something else than what is asked now, or with a choice that wasn't offered. It has 14 seconds
+    /// to pass it on and to say how that went, [`Want::Answered`].
     Answer {
         ask: String,
         answer: Answer,
@@ -310,7 +320,8 @@ pub enum Reads {
 pub struct Desk {
     /// A window shows this session.
     pub window: bool,
-    /// How many times somebody has typed there. A guard for [`Only::desk`].
+    /// How many times somebody has typed there, or in Terminal on a phone. A guard for
+    /// [`Only::desk`].
     pub keys: u64,
     pub last: Option<Millis>,
 }
@@ -414,7 +425,8 @@ pub enum Want {
         person: u64,
         how: Did,
     },
-    /// "I am on it, and it takes longer": for a Stop, the host presses nothing.
+    /// "I am on it, and it takes longer": for a Stop, the host presses nothing, also not when the
+    /// module ends before its [`Want::Did`]. A second Esc can mean something else.
     Has {
         person: u64,
     },
@@ -428,10 +440,11 @@ pub enum Want {
         #[serde(default)]
         at: Option<Millis>,
     },
-    /// From now on the program may have it: whatever hands it over (the Enter, a request) comes
-    /// right behind this one. An instance that starts later sees [`Stands::Sent`] and looks for it
-    /// in the conversation, and never sends it a second time by itself. A Stop doesn't hold it: a
-    /// program can have a queue of its own, and only the module knows when it got it back.
+    /// From now on the program may have it. [`Reply::Done`] comes once the session's holder keeps
+    /// that, and whatever hands the message over (the Enter, a request) comes after it. An instance
+    /// that starts later sees [`Stands::Sent`] and looks for it in the conversation, and never sends
+    /// it a second time by itself. A Stop doesn't hold it: a program can have a queue of its own, and
+    /// only the module knows when it surely got it back.
     Sending {
         item: String,
     },
@@ -449,7 +462,9 @@ pub enum Want {
     },
 
     // ---- Questions to the person
-    /// Shows it on every phone. The same id again changes it, and rings nobody twice.
+    /// Shows it on every phone. The same id again changes it, and rings nobody twice. A phone answers
+    /// what it had on its screen: once anything changed that a yes covers, the host takes no answer to
+    /// what was there before.
     Ask(Ask),
     /// It is over without an answer of a phone.
     Unask {
@@ -477,7 +492,9 @@ pub enum Want {
     Type(Type),
 
     // ---- Hooks
-    /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends.
+    /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends. Words
+    /// only after a person has answered the [`Ask`] of this hook; what needs nobody stands in the
+    /// manifest.
     Print {
         hook: String,
     },
@@ -592,9 +609,11 @@ pub enum Want {
         #[serde(default)]
         now: bool,
     },
-    /// The tail goes in.
+    /// The tail goes in. `on`: only as long as that lasts, else [`Error::NotSent`].
     Tell {
         to: u64,
+        #[serde(default)]
+        on: On,
     },
     Close {
         of: u64,
@@ -645,7 +664,9 @@ pub struct Show {
 #[serde(tag = "as", rename_all = "snake_case")]
 pub enum Shown {
     Messages,
-    /// The host's own way to show any screen. A module that can't follow its program says this.
+    /// The host's own way to show any screen. A module that can't follow its program says this. For an
+    /// agent it has only the keys that dismiss or leave, because Enter could allow something there.
+    /// It is the same while no module runs for it, and then no message goes to it.
     Plain,
     Rows {
         /// Of this picture, and never put on the next one.
@@ -751,12 +772,29 @@ pub struct Card {
     pub only_back: bool,
 }
 
+/// What typing or sending is for. It ends with a Stop that came after it, also when the module hasn't
+/// read that one yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum On {
+    /// Nothing is typed.
+    #[default]
+    Nobody,
+    /// This wish, until its [`Want::Did`] and for at most 40 seconds.
+    Person { person: u64 },
+    /// This message, until it was taken, is held or forgotten.
+    Message { item: String },
+    /// The answer to this ask, until its [`Want::Answered`].
+    Answer { ask: String },
+}
+
 /// Types only if all of it is so in the step in which the first byte is typed. That its own process
-/// reads the terminal and is in front, and that nobody pressed Stop since, is always asked, also
+/// reads the terminal and is in front, and that what this is for still lasts, is always asked, also
 /// between the pieces: words for a program never reach the shell behind it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Type {
+    pub on: On,
     /// Words: the host takes out what isn't text, and pastes several lines as one if the program
     /// takes that. They go in pieces of 64 bytes. Otherwise the tail is keys and goes in one write,
     /// because half of an arrow key is an Esc.
@@ -767,12 +805,12 @@ pub struct Type {
     /// Between two pieces: stops if a row has one of these words now and none had it at the first
     /// byte. A dialog that opens while we type.
     pub unless: Vec<String>,
-    /// The person's wish that this is for. A Stop after it was read forbids it.
-    pub person: Option<u64>,
     /// Gives up after so many milliseconds. What wasn't read by then is taken back.
     pub within: Option<u32>,
 }
 
+/// Nobody can say which program of a group reads the terminal. So keys and words need a look at the
+/// screen: with no row, no picture and no place here, nothing is typed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Only {
@@ -784,7 +822,7 @@ pub struct Only {
     pub picture: Option<u64>,
     /// Nothing was printed after this place.
     pub printed: Option<u64>,
-    /// Nobody typed at the computer since [`Desk::keys`] was this.
+    /// Nobody typed since [`Desk::keys`] was this.
     pub desk: Option<u64>,
     pub reads: Option<Reads>,
 }
@@ -823,20 +861,20 @@ pub struct Reopens {
     pub folder: String,
     /// "Claude Code".
     pub name: String,
-    /// What comes behind the command: "--resume 0b1c".
-    pub words: String,
+    /// What comes behind the command: `--resume`, `0b1c`. The plugin of the shell quotes each.
+    pub args: Vec<String>,
 }
 
 /// The program has left. As soon as the shell takes a line, and within 10 seconds, it is started
 /// again with this file, by the word that the person typed for it, and the next instance gets the
-/// parcel. Not if it was one of several commands in a line.
+/// parcel. Not if it was one of several commands in a line, not after a Stop, and not once anything
+/// else was typed at the prompt.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AtPrompt {
     pub file: Option<String>,
     pub parcel: String,
     /// The wish that this is for. The next instance answers it; if none comes, the host does.
-    #[serde(default)]
-    pub person: Option<u64>,
+    pub person: u64,
 }
 
 /// What happened in a turn that may have made files. The host finds the names in it, looks at each
@@ -887,6 +925,9 @@ pub struct Run {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Http {
+    /// For whatever does something for a person: it isn't sent once that is over
+    /// ([`Error::NotSent`]).
+    pub on: On,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,

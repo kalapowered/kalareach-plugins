@@ -152,6 +152,8 @@ pub enum SessionState {
 pub enum Why {
     Gone,
     NotNow,
+    /// Something is open there. The host keeps the message until the person says what happens to that.
+    Held,
     Unsupported,
     NothingThere,
     TooBig,

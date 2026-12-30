@@ -72,7 +72,9 @@ pub enum Act {
     Draw { args: Vec<String>, set: BTreeMap<String, String>, unset: Vec<String> },
     /// Ends the screen, politely first.
     EndScreen,
-    /// Takes connections of its screen on the socket `screen`, from this user only.
+    /// Takes connections of its screen on the socket `screen`, from this user only. One at a time: a
+    /// new one ends the last one, which then gives no [`Happened::Disconnected`]. One that doesn't
+    /// read is closed.
     Listen { frames: Frames },
     /// Passes HTTP between the screen and the server on this computer. The module sees each head, with
     /// the headers that `show` names, and says yes; the bodies never come in here.
@@ -154,7 +156,8 @@ pub enum Happened {
         pid: u32,
     },
     Disconnected,
-    /// The path has its query. One that waits for [`Act::Let`] holds up only its own connection.
+    /// A request that came with one of our words from `change`, so it is our screen's. The path has its
+    /// query. One that waits for [`Act::Let`] holds up only its own connection.
     Head {
         head: u64,
         method: String,
