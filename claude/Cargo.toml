@@ -18,5 +18,8 @@ kr-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+toml = "1"
+
 [lints]
 workspace = true

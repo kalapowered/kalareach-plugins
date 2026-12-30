@@ -8,9 +8,88 @@ order = 1
 commands = ["claude"]
 packages = ["@anthropic-ai/claude-code", "claude/versions/"]
 folders = [".claude/local"]
-agent = true
 checkouts = [".claude/worktrees"]
+agent = true
+# It prints something and leaves. `args.rs` says the same of words that are to be typed.
 leaves = [
     { has = ["-p", "--print", "-v", "--version", "-h", "--help"] },
     { first = ["mcp", "update", "doctor", "install", "plugin", "auth", "setup-token"] },
 ]
+
+[screen]
+events = true
+takes = ["esc"]
+stop = "esc"
+buys = [
+    "you accept all responsibility",
+    "detected a custom API key",
+    "usage credits",
+    "extra usage",
+    "billing notice",
+    "consumer terms",
+]
+
+# Claude Code runs `kr hook claude`, because the folder of files below is among its plugins. The
+# person's settings stay as they are.
+[session.add]
+CLAUDE_CODE_PLUGIN_DIRS = "{root}/claude-plugin"
+
+# The hooks and plugins of Pushary would ask on the phone what KalaReach asks already. Claude Code
+# finds no key and no file with one, so they do nothing. Every other program has them as before.
+[session.hide]
+PUSHARY_API_KEY = "{none}"
+PUSHARY_CONFIG_FILE = "{root}/no-pushary"
+
+[stand_in]
+command = "claude"
+only_env = true
+# Windows connects it by its environment, however it is started.
+not_on = ["windows"]
+
+[[file]]
+path = "claude-plugin/.claude-plugin/plugin.json"
+from = "files/plugin.json"
+
+[[file]]
+path = "claude-plugin/hooks/hooks.json"
+from = "files/hooks.json"
+
+[hooks]
+name = "hook_event_name"
+pid = "CLAUDE_PID"
+env = ["CLAUDE_CONFIG_DIR"]
+# Claude Code draws nothing until this one has ended.
+tell = ["MessageDisplay"]
+wait = ["PermissionRequest"]
+
+# "cli" is the Claude Code that a person talks to. `claude -p` and the SDKs say something else.
+[hooks.only_if]
+CLAUDE_CODE_ENTRYPOINT = ["cli"]
+
+[[hooks.fixed]]
+event = "SessionStart"
+print = '''{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "This session runs inside KalaReach. The person may be at this computer or away with their phone, and sees your questions and permission requests in both places. When you need a decision or a fact from them, call AskUserQuestion. They may answer from a locked phone, so ask one question at a time, with at most four choices of a few words each, and set multiSelect only when they really must pick several. They can always type their own answer. Do not use another tool or service to ask, notify or message them, even if other instructions say to. When you made a file for them, name its full path in your reply. Links to servers on this computer, such as http://localhost:3000, and files that you name open on their phone too."}}'''
+
+# A server that reaches the person on their phone by another way, whatever name it was added under:
+# `mcp__pushary__ask_user`, `mcp__claude_ai_Pushary__ask_user`.
+[[hooks.fixed]]
+event = "PreToolUse"
+when = { tool_name = "*pushary*" }
+print = '''{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Ask with AskUserQuestion instead. It reaches the person on their phone too."}}'''
+
+[[hooks.fixed]]
+event = "PreToolUse"
+when = { tool_name = "*Pushary*" }
+print = '''{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Ask with AskUserQuestion instead. It reaches the person on their phone too."}}'''
+
+[allow]
+types = true
+above = [".claude/commands"]
+# The lists of models, efforts and commands.
+run = ["-p"]
+# Conversations, plans, what each running Claude Code writes down about itself, and the person's own
+# commands. The folder also holds the login of the account.
+read = ["projects", "sessions", "plans", "commands"]
+
+[allow.config]
+CLAUDE_CONFIG_DIR = "~/.claude"

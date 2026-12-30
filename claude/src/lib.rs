@@ -39,7 +39,12 @@ use kr_plugin::api::call::{Answer, Call};
 use kr_plugin::sync::mpsc;
 use kr_plugin::{Event, Events, Hook, Started};
 
-kr_plugin::plugin!(manifest: "../claude.toml", start: start, call: call);
+kr_plugin::plugin!(
+    manifest: "../claude.toml",
+    files: ["files/plugin.json", "files/hooks.json"],
+    start: start,
+    call: call,
+);
 
 async fn start(started: Started) {
     let Started { cx, mut events, start, saved } = started;
