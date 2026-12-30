@@ -154,8 +154,9 @@ pub enum Frames {
 #[serde(tag = "happened", rename_all = "snake_case")]
 pub enum Happened {
     /// A message of a side: the tail. One over 256 KiB comes shortened (`short`) and is still JSON:
-    /// long strings are cut at 1 KiB, and of a long list only the last 8 entries are there. `id` is
-    /// the JSON of its id: `7`, `"kr-1"`.
+    /// long strings are cut at 1 KiB, and of a long list only the last 8 entries are there. If that
+    /// is still over 2 MiB, further fields are missing, inner ones first. A line of [`Frames::Text`]
+    /// is cut at 256 KiB. `id` is the JSON of its id: `7`, `"kr-1"`.
     ///
     /// `of`: the connection that it came on, or for the server the request that started it, so that
     /// nobody takes what the last one still said for a word of the new one.
