@@ -16,6 +16,11 @@ def write(kind, **line):
     log.write(json.dumps({"kind": kind, **line}) + "\n")
 
 
+def did(text):
+    write("did", text=text)
+    write("list", items=items)
+
+
 while True:
     try:
         line = input("todo> ").strip()
@@ -27,19 +32,22 @@ while True:
     word, _, item = line.partition(" ")
     if word == "add":
         items.append(item)
+        did(f"Added {item}")
         answer = f"{len(items)} on the list."
     elif word == "done" and item in items:
         items.remove(item)
+        did(f"Ticked off {item}")
         answer = f"{len(items)} left."
     elif word == "clear":
         question = f"Delete all {len(items)}?"
         write("question", text=question)
         yes = input(f"{question} [y/N] ") == "y"
         write("answered", yes=yes)
-        items = [] if yes else items
-        answer = "Deleted." if yes else "Kept."
+        if yes:
+            items.clear()
+            did("Deleted all")
+        answer = "The list is empty." if yes else "Nothing is deleted."
     else:
         answer = "I know add, done and clear."
-    write("list", items=items)
     write("answer", text=answer)
     print(answer)

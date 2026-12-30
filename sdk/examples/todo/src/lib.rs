@@ -3,7 +3,7 @@
 //! The plugin for `todo`. Its log is the conversation, what it asks in the terminal is a question on
 //! the phone too, and a button offers what is on the list to tick it off.
 
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, Question, Said, SessionState, What, Why};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Question, Ran, Said, SessionState, What, Why};
 use kr_plugin::api::{Did, Not, On, Only, Shown, Type, Typed, Wish};
 use kr_plugin::buttons::{choice, pick};
 use kr_plugin::fs::{Batch, Follow};
@@ -12,12 +12,13 @@ use serde::Deserialize;
 
 kr_plugin::plugin!(manifest: "../todo.toml", start: start);
 
-/// A line of the log.
+/// A line of the log. "Added milk" is what it `did`, and the whole list comes after that.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Line {
     Typed { text: String },
     Answer { text: String },
+    Did { text: String },
     List { items: Vec<String> },
     Question { text: String },
     Answered { yes: bool },
@@ -87,7 +88,11 @@ impl Todo {
                     self.cx.put(id, What::Wrote { text, writing: false });
                     self.cx.state(SessionState::Finished { at: now(), failed: false });
                 }
-                Line::Typed { .. } | Line::Answer { .. } => {}
+                Line::Did { text } if is_new => {
+                    let icon = "edit".to_owned();
+                    self.cx.put(id, What::Ran(Ran { title: text, icon, ..Ran::default() }));
+                }
+                Line::Typed { .. } | Line::Answer { .. } | Line::Did { .. } => {}
                 Line::List { items } => self.list = items,
                 Line::Question { text } => {
                     self.put_question(&id, &text, None);
@@ -180,8 +185,9 @@ mod tests {
 {"kind":"question","text":"Delete all 2?"}
 "#;
     const DELETED: &str = r#"{"kind":"answered","yes":true}
+{"kind":"did","text":"Deleted all"}
 {"kind":"list","items":[]}
-{"kind":"answer","text":"Deleted."}
+{"kind":"answer","text":"The list is empty."}
 "#;
 
     /// A session with a `todo` in it, whose log and screen are these.
@@ -205,6 +211,7 @@ mod tests {
             What::Said(said) => format!("> {}", said.text),
             What::Wrote { text, .. } => text.clone(),
             What::Asked { title, reply, .. } => format!("{title} {reply:?}"),
+            What::Ran(ran) => format!("[{}] {}", ran.icon, ran.title),
             _ => String::new(),
         };
         kr.items.iter().map(row).collect()
@@ -224,7 +231,8 @@ mod tests {
         assert_eq!(kr.all_typed(), "y\r");
         assert!(matches!(&kr.answered[..], [(of, Taken::Taken)] if *of == ask));
         writes(&mut kr, DELETED);
-        assert_eq!(conversation(&kr), ["> clear", "Delete all 2? Some(\"Yes\")", "Deleted."]);
+        let end = ["Delete all 2? Some(\"Yes\")", "[edit] Deleted all", "The list is empty."];
+        assert_eq!(conversation(&kr)[1..], end);
         assert!(kr.asks.is_empty());
     }
 
@@ -239,7 +247,7 @@ mod tests {
         kr.pass(Duration::from_secs(60));
         kr.restart();
         assert!(kr.asks.is_empty());
-        assert_eq!((kr.items.len(), kr.shows.state), (3, finished));
+        assert_eq!((kr.items.len(), kr.shows.state), (4, finished));
     }
 
     #[test]
