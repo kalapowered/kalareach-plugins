@@ -64,6 +64,8 @@ pub enum Act {
     Tell,
     /// The end: the exit code, and a line for the person.
     Leave { code: i32, text: Option<String> },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,4 +105,6 @@ pub enum Happened {
     /// We are asked to go, with this code. `gone`: there is no terminal any more. The host waits
     /// 3 seconds for [`Act::Leave`].
     Signal { code: i32, gone: bool },
+    #[serde(other)]
+    Unknown,
 }

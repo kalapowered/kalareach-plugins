@@ -47,6 +47,8 @@ pub enum Call {
     /// These words only set something, so that the words of [`crate::Reopens`] can follow them.
     /// [`Answer::Yes`].
     OnlySets { words: Vec<String> },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,7 +60,8 @@ pub enum Answer {
     Launch(Launch),
     Aliases { aliases: Vec<Alias> },
     StartFiles { files: Vec<StartFile> },
-    /// Not a question for this plugin.
+    /// Not a question for this plugin, or a new one.
+    #[serde(other)]
     Unknown,
 }
 

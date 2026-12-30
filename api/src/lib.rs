@@ -14,6 +14,8 @@
 //! - The host does them in the order in which they were sent.
 //! - What goes on (a file that grows, a program's output, a socket) is a stream, and the module
 //!   takes from it, see [`Want::Next`]. Nothing that it didn't ask for piles up in it.
+//! - What one side doesn't know yet does no harm: a module gets `Unknown` for an event and drops
+//!   it, the host answers an unknown request with [`Error::NotAllowed`]. New fields have a default.
 //! - Nothing here is a promise that something is safe. Whether a person has to see a change before
 //!   they allow it, whether a key would buy something, whether a file is on another computer: the
 //!   host looks at that itself and no module can turn it off.
@@ -177,6 +179,8 @@ pub enum Event {
     Reply { to: u64, reply: Reply },
     /// Only for [`Role::StandIn`].
     StandIn(stand_in::Happened),
+    #[serde(other)]
+    Unknown,
 }
 
 /// The screen as one consistent picture. Rows come only when they changed; the first time and after
@@ -272,6 +276,8 @@ pub enum Wish {
     Output { item: String },
     /// "Send" on a message that was held. It is this module's now and waits again.
     SendHeld { item: String, message: Message },
+    #[serde(other)]
+    Unknown,
 }
 
 /// Exactly what the hook's process read from its program, and what that process knew.
@@ -314,8 +320,13 @@ pub enum Want {
     Did { person: u64, how: Did },
 
     // ---- Messages that wait. The host owns them: they outlive the module and the main process.
-    /// Shows it as waiting. Before the program gets it, so that a crash between loses nothing.
+    /// Shows it as waiting. Before the program gets it, so that a crash between loses nothing. Also
+    /// puts one back that surely didn't get through.
     Wait { item: String, message: Message },
+    /// From now on the program may have it: whatever hands it over (the Enter, a request) comes
+    /// right behind this one. An instance that starts later sees [`Stands::Sent`] and looks for it
+    /// in the conversation, and never sends it a second time by itself.
+    Sending { item: String },
     /// The program has it: the row stops waiting. [`Reply::Yes`] once, for whoever is first.
     Took { item: String },
     /// Stopped before it was taken: only a person sends it now.
@@ -414,6 +425,8 @@ pub enum Want {
     Cancel { id: u64 },
     /// Only for [`Role::StandIn`].
     StandIn(stand_in::Act),
+    #[serde(other)]
+    Unknown,
 }
 
 /// Only what is there changes.
@@ -480,6 +493,22 @@ pub struct Message {
     /// What the module needs to send it. The host only keeps it.
     #[serde(default)]
     pub send: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    pub item: String,
+    pub stands: Stands,
+    pub message: Message,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stands {
+    Waits,
+    /// It was on its way when the last instance ended.
+    Sent,
+    Held,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -642,7 +671,7 @@ pub enum Reply {
     Stream { stream: u64, #[serde(default)] status: u16 },
     Piece(Piece),
     Written { items: Vec<(String, String)> },
-    Waiting { items: Vec<(String, bool, Message)> },
+    Waiting { items: Vec<Waits> },
     Typed(Typed),
     Kept { value: Option<String> },
     /// The tail. `size` is that of the whole file.
