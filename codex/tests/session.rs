@@ -2,7 +2,7 @@
 
 //! Codex followed in the main process. The test is `kr codex` with the server behind it.
 
-use kr_plugin::api::talk::{Answer, AskWhat, FileRef, SessionState, What};
+use kr_plugin::api::talk::{Answer, AskWhat, DetailIs, FileRef, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -346,6 +346,28 @@ fn a_permission_is_answered_from_either_side() {
     assert!(codex.kr.asks.is_empty());
     let rows: Vec<_> = codex.said();
     assert_eq!(rows, ["No answer needed"], "each run has one row");
+}
+
+#[test]
+fn a_plan_is_asked_about_whole_and_shows_once() {
+    let mut codex = Codex::new();
+    let mut settings = settings();
+    settings["collaborationMode"] = json!({ "mode": "plan" });
+    let thread = json!({ "id": T, "settings": settings });
+    codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
+        "pending": [] }));
+    codex.history(json!([]));
+    codex.starts("t1");
+    let plan = "1. Look\n2. Finish";
+    codex.item("item/completed", "t1", json!({ "type": "plan", "id": "p1", "text": plan }));
+    codex.ends("t1", "completed");
+    let AskWhat::Permission { detail, detail_is, .. } = &codex.kr.asks[0].what else { panic!() };
+    assert_eq!((detail.as_str(), *detail_is), (plan, DetailIs::Text));
+    let asked = codex.kr.items.iter().find_map(|(_, what)| match what {
+        What::Asked { title, detail, .. } => Some((title.as_str(), detail.as_str())),
+        _ => None,
+    });
+    assert_eq!(asked, Some(("Implement this plan", "")), "the plan stands above it");
 }
 
 #[test]

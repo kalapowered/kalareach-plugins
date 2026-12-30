@@ -7,7 +7,7 @@ use crate::asks;
 use crate::follow::Follow;
 use crate::items;
 use crate::waiting::{self, Answered, For, Waiting};
-use kr_plugin::api::talk::{AskWhat, Said, What};
+use kr_plugin::api::talk::{AskWhat, DetailIs, Said, What};
 use kr_plugin::sync::mpsc;
 use kr_plugin::time::now;
 use serde_json::{Value, json};
@@ -54,6 +54,7 @@ impl Follow {
             title: "Implement this plan".into(),
             // Whole: `kr` cuts what is too long to show, and then takes "Allow" away.
             detail: plan,
+            detail_is: DetailIs::Text,
             why: None,
             diff: None,
             always: Vec::new(),
@@ -102,6 +103,10 @@ impl Follow {
         wanted: For,
     ) {
         let (title, detail) = match &what {
+            // The plan is there already, above its line.
+            AskWhat::Permission { title, .. } if matches!(wanted, For::Plan) => {
+                (title.clone(), String::new())
+            }
             AskWhat::Permission { title, detail, .. } => (title.clone(), detail.clone()),
             // A question's line in the conversation is the question, with the answer under it.
             AskWhat::Question { questions } => {
