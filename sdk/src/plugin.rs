@@ -74,32 +74,54 @@ pub fn no_calls(_: call::Call) -> call::Answer {
 /// Makes a module of a crate, and `plugin()`, which is the same linked in.
 ///
 /// ```ignore
-/// kr_plugin::plugin!(manifest: "../opencode.toml", start: start, call: call);
+/// kr_plugin::plugin!(
+///     manifest: "../zsh.toml",
+///     files: ["scripts/start.zsh"],
+///     start: start,
+///     call: call,
+/// );
 ///
 /// async fn start(started: Started) { … }
 /// fn call(call: Call) -> Answer { … }
 /// ```
 ///
-/// `call` can be left out.
+/// All but the manifest can be left out: a shell has no instance, and most programs have no files.
+/// `files` are those that the manifest names in `from`, by the same names, below the crate's folder.
+/// The manifest itself is found from the file that says this.
 #[macro_export]
 macro_rules! plugin {
-    (manifest: $manifest:expr, start: $start:path $(,)?) => {
-        $crate::plugin!(manifest: $manifest, start: $start, call: $crate::no_calls);
-    };
-    (manifest: $manifest:expr, start: $start:path, call: $call:path $(,)?) => {
+    (
+        manifest: $manifest:expr
+        $(, files: [$($file:literal),* $(,)?])?
+        $(, start: $start:path)?
+        $(, call: $call:path)?
+        $(,)?
+    ) => {
         /// This plugin, linked in.
         pub fn plugin() -> $crate::Plugin {
-            $crate::Plugin { start: |started| $crate::begin($start(started)), call: $call }
+            $crate::Plugin {
+                start: $crate::plugin!(@start $($start)?),
+                call: $crate::plugin!(@call $($call)?),
+            }
         }
 
         /// What `kr` reads before any code runs.
         pub const MANIFEST: &str = include_str!($manifest);
+
+        /// The files that the manifest names, each with its name.
+        pub const FILES: &[(&str, &str)] = &[
+            $($(($file, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $file)))),*)?
+        ];
 
         #[cfg(target_family = "wasm")]
         mod exports {
             #[used]
             #[unsafe(link_section = "kalareach")]
             static MANIFEST: [u8; super::MANIFEST.len()] = *super::MANIFEST.as_bytes().as_array().unwrap();
+
+            #[used]
+            #[unsafe(link_section = "kalareach.files")]
+            static FILES: [u8; $crate::files::packed(super::FILES)] = $crate::files::pack(super::FILES);
 
             #[unsafe(no_mangle)]
             extern "C" fn kr_alloc(length: usize) -> *mut u8 {
@@ -126,4 +148,8 @@ macro_rules! plugin {
             }
         }
     };
+    (@start) => { |_| $crate::begin(async {}) };
+    (@start $start:path) => { |started| $crate::begin($start(started)) };
+    (@call) => { $crate::no_calls };
+    (@call $call:path) => { $call };
 }

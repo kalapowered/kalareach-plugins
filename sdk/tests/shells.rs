@@ -8,6 +8,19 @@ use kr_plugin::api::call::{Answer, Call};
 use kr_plugin::testing::check_quoting;
 use kr_plugin::{Plugin, begin};
 
+/// A shell has no instance, only answers, and files that `kr` puts on the disk.
+mod whole {
+    kr_plugin::plugin!(
+        manifest: "../examples/small/small.toml",
+        files: ["examples/small/small.toml", "src/lib.rs"],
+        call: super::right,
+    );
+}
+
+fn right(call: Call) -> Answer {
+    answers(call, |word| format!("'{}'", word.replace('\'', r"'\''")))
+}
+
 fn answers(call: Call, quote: fn(&str) -> String) -> Answer {
     let text = match call {
         Call::Quote { word, .. } => quote(&word),
@@ -24,8 +37,9 @@ fn plugin(call: fn(Call) -> Answer) -> Plugin {
 
 #[test]
 fn a_word_in_single_quotes_is_read_as_it_is() {
-    let right = |call| answers(call, |word| format!("'{}'", word.replace('\'', r"'\''")));
-    assert!(check_quoting(&plugin(right), "sh"));
+    assert!(check_quoting(&whole::plugin(), "sh"));
+    assert!(whole::FILES[0] == ("examples/small/small.toml", whole::MANIFEST));
+    assert_eq!(whole::FILES[1].0, "src/lib.rs");
 }
 
 #[test]

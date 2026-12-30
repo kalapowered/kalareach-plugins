@@ -22,6 +22,8 @@ mod ask;
 pub mod buttons;
 mod clock;
 mod cx;
+#[doc(hidden)]
+pub mod files;
 pub mod fs;
 mod hook;
 pub mod host;
