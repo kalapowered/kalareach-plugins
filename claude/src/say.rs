@@ -373,14 +373,8 @@ fn footer(rows: &[String]) -> String {
 /// Whether Claude Code holds a draft that somebody put aside. It says so below its prompt, or,
 /// where other notices are there, on the row above it.
 pub fn stashed(rows: &[String]) -> bool {
-    let above = rows
-        .iter()
-        .rev()
-        .skip_while(|row| !row.trim_start().starts_with("────"))
-        .skip(1)
-        .skip_while(|row| !row.trim_start().starts_with("────"))
-        .skip(1)
-        .find(|row| !row.trim().is_empty());
+    let top = screen::box_of(rows).map_or(0, |(top, _)| top);
+    let above = rows[..top].iter().rev().find(|row| !row.trim().is_empty());
     let above = above.is_some_and(|row| row.trim_end().ends_with("draft stashed"));
     above || footer(rows).contains("draftstashed")
 }

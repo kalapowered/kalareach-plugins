@@ -266,10 +266,16 @@ pub fn asks_code(rows: &[String]) -> bool {
 }
 
 /// The rows of the two rules that the prompt lies between: the last two.
-fn box_of(rows: &[String]) -> Option<(usize, usize)> {
-    let rule = |row: &String| row.trim_start().starts_with("────");
-    let bottom = rows.iter().rposition(rule)?;
-    Some((rows[..bottom].iter().rposition(rule)?, bottom))
+pub fn box_of(rows: &[String]) -> Option<(usize, usize)> {
+    let rule = |row: &str| row.trim_start().starts_with("────");
+    let bottom = rows.iter().rposition(|row| rule(row))?;
+    // A conversation's name stands in the upper one, and in a narrow terminal little else has room:
+    // " repair the sign-in page an… ─".
+    let name = |at: usize| {
+        rows[at].trim_end().ends_with(" ─") && rows[at + 1].starts_with(['❯', '!', '#'])
+    };
+    let top = (0..bottom).rev().find(|&at| rule(&rows[at]) || name(at))?;
+    Some((top, bottom))
 }
 
 /// The rows that say what takes a key now: the prompt between its rules, or else the row with the
@@ -311,8 +317,8 @@ pub fn input(rows: &[String]) -> bool {
 /// models: it takes the keys, though the prompt and its footer stay below it. Its rows, from the
 /// rule above it.
 pub fn panel(rows: &[String]) -> Option<Range<usize>> {
-    let (top, _) = box_of(rows)?;
-    let width = rows[top].trim().chars().count();
+    let (top, bottom) = box_of(rows)?;
+    let width = rows[bottom].trim().chars().count();
     let end = rows[..top].iter().rposition(|row| !row.trim().is_empty())? + 1;
     // It ends by saying how to close it, maybe over two rows of a narrow terminal.
     let hint = packed(&rows[end.saturating_sub(2)..end]);
@@ -827,6 +833,24 @@ mod tests {
         assert_eq!(named(&other), Some("reply with two"));
         assert_eq!(named(&rows("────────\n❯ \n────────\n  ⏸ manual mode on")), None);
         assert_eq!(named(&rows("─── ultracode ─\n❯ \n────────\n  ⏸ manual mode on")), None);
+    }
+
+    /// As 2.1.358 draws it in 30 columns.
+    #[test]
+    fn a_name_as_long_as_the_terminal_hides_no_prompt() {
+        let line = "─".repeat(30);
+        let shown = |above: &str| {
+            rows(&format!(
+                "● Done\n{above}\n repair the sign-in page an… ─\n❯\u{a0}hello there\n{line}\n  ⏸ manual mode on"
+            ))
+        };
+        for shown in [shown(""), shown("────────"), shown("  1 draft stashed")] {
+            assert!(input(&shown) && !list(&shown));
+            assert_eq!(prompt(&shown).as_deref(), Some("❯hellothere"));
+            assert_eq!(named(&shown), Some("repair the sign-in page an…"));
+        }
+        assert!(crate::say::stashed(&shown("  1 draft stashed")));
+        assert!(!crate::say::stashed(&shown("")));
     }
 
     /// As 2.1.358 draws them.
