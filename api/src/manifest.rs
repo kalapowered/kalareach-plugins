@@ -353,7 +353,8 @@ pub struct Check {
     pub without: Vec<String>,
     /// What it prints, and what that means.
     pub says: BTreeMap<String, Said>,
-    /// It printed something else: no lines, and this for the person.
+    /// It printed something else: no lines, and this for the person, a whole sentence as in
+    /// [`Said::tell`].
     pub otherwise: String,
     /// What takes back what it changed. The host notes the program where it did, and runs that with
     /// this at uninstall.
@@ -367,7 +368,7 @@ pub struct Said {
     pub ok: bool,
     /// It changed something, which uninstall takes back.
     pub changed: bool,
-    /// For the person.
+    /// For the person. `{shell}` stands for the name of this one: "Windows PowerShell".
     pub tell: String,
 }
 

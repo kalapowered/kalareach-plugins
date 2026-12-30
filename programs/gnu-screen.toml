@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 version = 2
-name = 'screen'
+name = 'GNU screen'
 
 [program]
 commands = ['screen']

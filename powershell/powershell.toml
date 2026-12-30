@@ -67,7 +67,7 @@ else { $set }
 ''']
 # One PowerShell started by the other would look for its modules in the wrong places.
 without = ['PSModulePath']
-otherwise = "PowerShell doesn't run its scripts here. To allow that: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser, then kr setup"
+otherwise = "New {shell} windows won't show up by themselves: {shell} may not run scripts here. To allow it, type this in {shell}, and then kr setup:\n\n    Set-ExecutionPolicy RemoteSigned -Scope CurrentUser\n"
 # Not where the person has a profile by now: that would be an error in every window from then on.
 undo = ['-NoProfile', '-NonInteractive', '-Command', '''
 if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned' -and -not (Test-Path $PROFILE)) {
@@ -81,7 +81,7 @@ ok = true
 [shell.check.says.set]
 ok = true
 changed = true
-tell = "So that new windows show up on your phone, PowerShell may now run scripts that are on this computer. kr uninstall sets that back."
+tell = "{shell} may now run scripts that are on this computer, so that its new windows show up on your phone. kr uninstall takes that back."
 
 [shell.check.says.administrator]
-tell = "An administrator of this computer doesn't let PowerShell run scripts."
+tell = "New {shell} windows won't show up by themselves: an administrator of this computer doesn't let {shell} run scripts. To add one, type kr in it."
