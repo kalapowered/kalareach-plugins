@@ -3,7 +3,7 @@
 //! Codex followed in the main process. The test is `kr codex` with the server behind it.
 
 use kr_plugin::api::talk::{Answer, AskWhat, FileRef, SessionState, What};
-use kr_plugin::api::{Did, Phones, Shown, Stands, Taken, Wish};
+use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
