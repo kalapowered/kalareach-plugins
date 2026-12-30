@@ -3,8 +3,8 @@
 //! What `kr` doesn't allow fails a plugin's own tests, and a late word of a person never counts for
 //! something else.
 
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said};
-use kr_plugin::api::{Desk, Did, Event as Told, Message, Not, On, Taken, Type, Typed, Wish};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, What};
+use kr_plugin::api::{Card, Desk, Did, Event as Told, Message, Not, On, Taken, Type, Typed, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Event, Plugin, Started, begin, no_calls};
@@ -21,7 +21,6 @@ macro_rules! kr {
 
 fn permission(detail: &str) -> AskWhat {
     AskWhat::Permission {
-        kind: Kind::Command,
         title: "Run a command".to_owned(),
         detail: detail.to_owned(),
         why: None,
@@ -249,4 +248,43 @@ fn a_question_goes_on_after_a_restart_with_the_same_hook() {
     kr.answer("one", YES);
     assert_eq!(kr.print_of(&hook), Some(b"yes".as_slice()));
     assert!(matches!(&kr.answered[..], [(_, Taken::Taken)]));
+}
+
+#[test]
+fn a_message_that_nobody_wants_any_more_says_so_if_a_phone_has_seen_it() {
+    async fn task(started: Started) {
+        for (id, waits) in [("one", 0), ("two", 1)] {
+            let said = Said { text: id.to_owned(), files: Vec::new() };
+            let message = Message { conversation: String::new(), said, send: String::new() };
+            started.cx.queue(id, message);
+            sleep(Duration::from_secs(waits)).await;
+            started.cx.forget(id, "Taken back at the computer.", false);
+        }
+    }
+    let mut kr = kr!(task);
+    kr.pass(Duration::from_secs(2));
+    assert!(kr.waits.is_empty());
+    assert!(matches!(&kr.items[..], [(id, What::Note { .. })] if id == "two"), "{:?}", kr.items);
+}
+
+#[test]
+fn a_key_of_a_card_can_stand_for_others() {
+    async fn task(started: Started) {
+        sleep(Duration::from_secs(1)).await;
+        let card = Card {
+            picture: started.cx.screen().picture(),
+            rows: vec![0],
+            says: vec!["Send it now?".to_owned()],
+            text: "Send it now?".to_owned(),
+            keys: vec!["1".to_owned(), "2".to_owned()],
+            types: [("2".to_owned(), vec!["down".to_owned(), "enter".to_owned()])].into(),
+            only_back: false,
+        };
+        started.cx.card(Some(card));
+    }
+    let mut kr = kr!(task);
+    kr.pass(Duration::from_secs(2));
+    kr.press("2");
+    kr.press("1");
+    assert_eq!(kr.all_typed(), "\x1b[B\r1");
 }

@@ -336,6 +336,12 @@ impl Default for StartButton {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Button {
     /// Phones keep what a person pinned by it, so it never changes.
+    ///
+    /// Three ids mean the same in every program. `stop` and `save-open` stand first on phones, because
+    /// they are offered for this moment only. `save-open` saves what the program has open and takes
+    /// the message that was refused with [`crate::talk::Why::Held`]; once it has gone well, that
+    /// message counts as sent. `forget` has no button: it comes when the person has deleted that
+    /// message.
     pub id: String,
     pub name: String,
     #[serde(default)]

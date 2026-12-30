@@ -5,7 +5,7 @@
 //! takes words. `tests/session.rs` runs it.
 
 use kr_plugin::api::stand_in::Act;
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said, SessionState, What, Why};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, SessionState, What, Why};
 use kr_plugin::api::{Did, Message, On, Only, Role, Type, Typed, Wish, call};
 use kr_plugin::fs::{Batch, Follow};
 use kr_plugin::sync::mpsc;
@@ -137,7 +137,6 @@ fn row(first: String) -> Only {
 async fn ask(cx: Cx, hook: Hook) {
     let detail = hook.json()["command"].as_str().unwrap_or_default().to_owned();
     let what = AskWhat::Permission {
-        kind: Kind::Command,
         title: "Run a command".to_owned(),
         detail,
         why: None,

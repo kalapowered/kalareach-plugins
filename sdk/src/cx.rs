@@ -223,9 +223,11 @@ impl Cx {
         }
     }
 
-    /// It didn't get to the program after all, and nobody wants it any more.
-    pub fn forget(&self, id: &str) {
-        HERE.with(|here| here.gone(id, Want::Forget { item: id.to_owned() }).let_be());
+    /// It didn't get to the program after all, and nobody wants it any more. If a phone has seen its
+    /// row, that says these words from now on.
+    pub fn forget(&self, id: &str, text: impl Into<String>, bad: bool) {
+        let (item, text) = (id.to_owned(), text.into());
+        HERE.with(|here| here.gone(id, Want::Forget { item, text, bad }).let_be());
     }
 
     /// The program has taken this message. False if nothing is known of it, and then the program's

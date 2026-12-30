@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 const CIRCLE: usize = 100_000;
 /// So long a plugin has to say that it is on a Stop.
 const KEY: Duration = Duration::from_millis(300);
+/// A message that is taken sooner never shows as one that waits.
+const SEEN: Duration = Duration::from_millis(300);
 
 /// Something that the plugin typed.
 #[derive(Clone, Debug)]
@@ -65,6 +67,7 @@ pub struct Kr {
     pub answered: Vec<(String, Taken)>,
     pub unasked: Vec<(String, Over)>,
     pub card: Option<Card>,
+    card_rows: Vec<String>,
     pub waits: Vec<Waits>,
     pub reopens: Option<Reopens>,
     pub at_prompt: Option<AtPrompt>,
@@ -114,6 +117,8 @@ pub struct Kr {
     given_up: HashSet<u64>,
     /// When each message began to wait, counted like the last Stop.
     waited: HashMap<String, u64>,
+    /// From when on phones have a row for it.
+    seen: HashMap<String, Instant>,
     /// The questions whose answer the plugin has, and has said nothing about.
     answering: HashSet<String>,
     /// The hooks that may print words, because a person has answered.
@@ -207,6 +212,7 @@ impl Kr {
             answered: Vec::new(),
             unasked: Vec::new(),
             card: None,
+            card_rows: Vec::new(),
             waits: Vec::new(),
             reopens: None,
             at_prompt: None,
@@ -240,6 +246,7 @@ impl Kr {
             draw_is: 0,
             wished: HashMap::new(),
             waited: HashMap::new(),
+            seen: HashMap::new(),
             answering: HashSet::new(),
             may_print: HashSet::new(),
             streams: BTreeMap::new(),
@@ -554,9 +561,21 @@ impl Kr {
     pub fn press(&mut self, key: &str) {
         let card = self.card.as_ref().expect("there is no card");
         assert!(card.keys.iter().any(|one| one == key), "{key} isn't on the card: {card:?}");
-        let bytes = crate::keys::bytes(key, self.screen.app_cursor).expect("a key");
-        self.press_bytes(bytes, On::Nobody);
+        let now = self.rows(&card.rows);
+        assert_eq!(self.card_rows, now, "the rows of the card read differently now");
+        let keys = card.types.get(key).cloned().unwrap_or_else(|| vec![key.to_owned()]);
+        for key in keys {
+            let bytes = crate::keys::bytes(&key, self.screen.app_cursor);
+            let bytes = bytes.unwrap_or_else(|| panic!("{key} is no key"));
+            self.press_bytes(bytes, On::Nobody);
+        }
         self.settle();
+    }
+
+    /// What stands in these rows.
+    fn rows(&self, rows: &[u16]) -> Vec<String> {
+        let row = |at| self.screen.rows.get(at).map(|row| row.text.clone()).unwrap_or_default();
+        rows.iter().map(row).collect()
     }
 
     /// Another instance of the plugin has taken up this message.
@@ -830,6 +849,7 @@ impl Kr {
             }
             Want::Wait { item, message, .. } => {
                 self.waits_from_now(&item);
+                self.seen.entry(item.clone()).or_insert(Instant::now() + SEEN);
                 self.stands(Waits { item, stands: Stands::Waits, message });
                 self.reply(id, Reply::Done);
             }
@@ -849,8 +869,12 @@ impl Kr {
                 }
                 self.reply(id, if at.is_some() { Reply::Yes } else { Reply::No });
             }
-            Want::Forget { item } => {
+            Want::Forget { item, text, bad } => {
                 self.waits.retain(|one| one.item != item);
+                if self.seen.remove(&item).is_some_and(|at| at <= Instant::now()) {
+                    self.items.retain(|(of, _)| *of != item);
+                    self.items.push((item, What::Note { text, bad }));
+                }
                 self.reply(id, Reply::Done);
             }
             Want::Ask(ask) => {
@@ -878,6 +902,10 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Card { card } => {
+                if let Some(card) = &card {
+                    assert!(card.says.len() <= card.rows.len(), "more words than rows: {card:?}");
+                    self.card_rows = self.rows(&card.rows);
+                }
                 self.card = card;
                 self.reply(id, Reply::Done);
             }

@@ -450,7 +450,8 @@ pub enum Want {
 
     // ---- Messages that wait. The host owns them: they outlive the module and the main process.
     /// Shows it as waiting. Before the program gets it, so that a crash between loses nothing. Also
-    /// puts one back that surely didn't get through.
+    /// puts one back that surely didn't get through. Phones see the row once it has waited for 300
+    /// ms, so one that the program takes at once never says that it waits.
     Wait {
         item: String,
         message: Message,
@@ -477,9 +478,13 @@ pub enum Want {
     Hold {
         item: String,
     },
-    /// Surely not taken and not wanted.
+    /// Surely not taken and not wanted. Its row says this instead, as [`talk::What::Note`] does:
+    /// "Taken back at the computer." If no phone has seen the row yet, there is none.
     Forget {
         item: String,
+        text: String,
+        #[serde(default)]
+        bad: bool,
     },
 
     // ---- Questions to the person
@@ -791,10 +796,18 @@ pub struct Card {
     /// Those that belong to it, without pictures, empty ones and advertising, and without one in
     /// which something turns or counts: a key would never fit it.
     pub rows: Vec<u16>,
+    /// What the person reads in place of these rows, where the program's own words don't say what the
+    /// keys do here. At most as many. Only `rows` are compared before a key goes in.
+    #[serde(default)]
+    pub says: Vec<String>,
     /// Its question in a line.
     pub text: String,
     /// "up", "down", "enter", "esc", "1", "y". The host leaves out what may not be offered.
     pub keys: Vec<String>,
+    /// The keys that go in for one of them, where that isn't the key itself: "2" is "down" and
+    /// "enter".
+    #[serde(default)]
+    pub types: BTreeMap<String, Vec<String>>,
     /// Only a way back: this is about money, or not all of it is in view.
     #[serde(default)]
     pub only_back: bool,

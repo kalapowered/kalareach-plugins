@@ -228,7 +228,6 @@ pub struct Ask {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum AskWhat {
     Permission {
-        kind: Kind,
         /// "Run a command", "Edit a file".
         title: String,
         /// Exactly what it wants to do: the command, the path, the address.
@@ -251,20 +250,6 @@ pub enum AskWhat {
     InTerminal {
         text: String,
     },
-}
-
-/// What a yes covers, for the words of a push.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Command,
-    Change,
-    /// Everything in a folder, from now on.
-    Folder,
-    Page,
-    Tool,
-    Plan,
-    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
