@@ -70,7 +70,7 @@ pub struct Said {
     pub files: Vec<FileRef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ran {
     /// The command line, or what the tool did: "Read Checkout.tsx".
     pub title: String,
@@ -95,10 +95,11 @@ pub struct Ran {
     pub icon: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Running,
+    #[default]
     Good,
     Failed,
     /// Denied, or stopped by a person.
