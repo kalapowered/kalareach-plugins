@@ -10,10 +10,11 @@ use crate::ask;
 use crate::behind::PLACE;
 use crate::follow::{Follow, Msg};
 use crate::shown::Screen;
+use kr_plugin::api::Desk;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
 use kr_plugin::sync::mpsc;
 use kr_plugin::text::short;
-use kr_plugin::time::{Duration, Instant, now, sleep};
+use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
 use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, select, spawn};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ const LOOK: Duration = Duration::from_millis(200);
 /// screen for a key gets a card of its own.
 const DRAWN: Duration = Duration::from_millis(700);
 const SOON: Duration = Duration::from_millis(30);
+/// How long Claude Code may take to tell of a no at the desk.
+const TELLS: Duration = Duration::from_secs(2);
 /// A question that has waited this many milliseconds is about a call that is written down.
 const AGAIN: u64 = 2000;
 /// How long Claude Code waits for a hook that a person answers, in milliseconds: our own
@@ -121,7 +124,7 @@ impl Follow {
             && desk.window
             && desk.last.is_some_and(|typed| now().saturating_sub(typed) < AT_DESK)
         {
-            spawn(unless_at_desk(self.cx.clone(), desk.keys, me, asks));
+            spawn(unless_at_desk(self.cx.clone(), desk, me, asks));
             return;
         }
         // For a subagent in the background there is no dialog.
@@ -383,14 +386,16 @@ impl Follow {
 
 /// Gives the phones a subagent's question, unless a key is pressed at the desk first: then the
 /// hook ends without a word, and Claude Code shows its dialog there.
-async fn unless_at_desk(cx: Cx, keys: u64, me: mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
+async fn unless_at_desk(cx: Cx, before: Desk, me: mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
     let end = Instant::now() + LEAVES;
     while Instant::now() < end {
         select! {
             () = sleep(LOOK) => {}
             () = asks.reply.gone() => return,
         }
-        if cx.desk().keys != keys {
+        // A session that an older version began counts no keys, but knows when the last one came.
+        let desk = cx.desk();
+        if desk.keys != before.keys || desk.last != before.last {
             return;
         }
     }
@@ -554,9 +559,18 @@ async fn wait(
                             reply.taken();
                             End::Taken(words)
                         }
+                        // The hook has gone with it, and may have printed it. A no at the desk shows
+                        // at once, and with a yes there the call goes on just as well.
+                        None => {
+                            reply.unsure();
+                            match timeout(TELLS, heard.recv()).await {
+                                Ok(Some(News::Over(Some(how)))) => End::Over(Some(how)),
+                                _ => End::Taken(words),
+                            }
+                        }
                         // Claude Code reads what a hook has printed once that has ended by itself. It
                         // ends one only when the desk was faster, so then nothing was taken.
-                        Some(false) | None => {
+                        Some(false) => {
                             late = Some(reply);
                             match heard.try_recv() {
                                 // Too late by a moment: it was the desk.
