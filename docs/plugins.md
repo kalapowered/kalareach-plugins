@@ -1,16 +1,16 @@
 # Plugins
 
-What [KalaReach](https://github.com/kalapowered/kalareach) knows about a program is in that program's plugin: its names, how to start it, its buttons, how to read its conversation and how to answer its questions. The program on your computer, `kr`, knows no agent, shell or editor by name. All of our plugins are in this repository. They come with `kr`, and every six hours or so it looks for newer ones, so a new button doesn't have to wait for a new version.
+Each [KalaReach](https://github.com/kalapowered/kalareach) plugin tells it about a program: how it is called, how to run it, its buttons, how to show its conversation and answer its questions. `kr`, the program on your machine, does not know the names of agents, shells or editors. This repository contains all our plugins. They are shipped with `kr`, and `kr` checks for updates to them every six hours or so, so that new buttons don't have to wait for a new version.
 
-There are two kinds of plugin, and most programs only need the first.
+There are two types of plugin, and most programs just need the first.
 
-A [file](#a-file-for-your-program) describes a program: what it is called, how it is started and which keys its buttons press. You can write one in ten minutes and use it at once.
+A [file](#a-file-for-your-program) tells KalaReach what a program is called, how to run it, and what keys its buttons press. You can write one in ten minutes and start using it right away.
 
-A [plugin with code](#a-plugin-with-code) follows the program while it runs. It can show what the program says as a conversation, put its questions on your phone and tell you when it has finished. It is written in Rust and runs in a sandbox. A released `kr` runs only the ones that we have signed, so you try yours in a `kr` that you built yourself, and then send it in.
+A [plugin with code](#a-plugin-with-code) tracks the running program, showing what it says as a conversation, asking its questions on your phone and telling you when it is done. It is written in Rust, and runs in a sandbox. When you are using a released `kr`, only those that we have signed will run, so you test yours with a `kr` that you built yourself, and then send it in.
 
 ## A file for your program
 
-This is a whole plugin. It gives GitUI a button for its help:
+Here is a complete plugin, which adds a button for the help in GitUI:
 
 ```toml
 version = 2
@@ -30,15 +30,15 @@ keys = 'h'
 icon = 'help'
 ```
 
-Save it as `gitui.toml` in the folder `~/.kalareach/plugins` (on Windows `%USERPROFILE%\.kalareach\plugins`), and your phone has the button within a minute, in sessions that are open already too. The name of the file is the plugin's id, in small letters, digits and hyphens. This checks your files and names the line that is wrong:
+Put it in `~/.kalareach/plugins` (on Windows `%USERPROFILE%\.kalareach\plugins`) as `gitui.toml`, and within a minute you will see the button on your phone, including in sessions that are already open. The plugin's id is the name of the file, in small letters, digits and hyphens. This will check your files and tell you the line that is wrong:
 
 ```sh
 kr plugins check ~/.kalareach/plugins
 ```
 
-A file with a mistake in it isn't used, and `kr plugins` says why. One that is right takes the place of ours for the commands that it names. So if you want to change one of [ours](../programs), begin with a copy of it, and try it before you send it in. The plugins with code can't be replaced in this way. For those, a file with the name of the plugin, such as `claude.toml`, changes only the name, the picture and the Start button.
+A file with a mistake in it is not used, and `kr plugins` will tell you why. One that is correct will replace ours for the commands that it names. So if you want to change one of [ours](../programs), start with a copy of it, and test it before sending it in. Plugins with code cannot be replaced like this. For those, a file with the name of the plugin, such as `claude.toml`, can change only the name, the picture and the Start button.
 
-Nothing in a file runs by itself, but its buttons type into your terminal. So read a file that you got from somebody else before you use it.
+Although nothing in a file runs by itself, its buttons will type into your terminal. So if you get a file from somebody else, read it before using it.
 
 ### What a file says
 
@@ -51,7 +51,7 @@ At the top:
 | `icon` | The [picture](#pictures) on its Start button | `start` |
 | `order` | Where that button stands, lower first | `100` |
 
-`[program]` is how `kr` recognises the program, and what it does with the terminal:
+`[program]` tells `kr` how to recognise the program, and what it does with the terminal:
 
 | Line | What it says | If left out |
 |---|---|---|
@@ -68,7 +68,7 @@ At the top:
 
 `kr` goes by the process that runs. For a program written in Python, Node.js or another such language that is the name of its script, with or without the ending. A shell script is only `sh` to it, so it can't have a plugin.
 
-There are a few more lines for programs that start others, such as `sudo`, `npx`, `ssh` and `tmux`. They are described with the [type of the manifest](../api/src/manifest.rs), and our files for those four use them.
+Some more lines are for programs that run other programs, like `sudo`, `npx`, `ssh` and `tmux`. They are described with the [type of the manifest](../api/src/manifest.rs), and our files for those four use them.
 
 `[start]` is its Start button:
 
@@ -90,7 +90,7 @@ There are a few more lines for programs that start others, such as `sudo`, `npx`
 
 Each `[[button]]` needs an `id`, a `name` and `keys`. It can have a `hint` (what the button is in the terminal, such as `^O`), an `icon`, and `ask` or `pick` as above. Your phone remembers a pinned button by its id, so never change one that is in use.
 
-The files in this repository can say more, such as which hooks an agent has. One in your own folder can't, and `kr` leaves it out if it tries. Any program on your computer could write a file there, an agent too, so nothing in it does anything without a tap from you.
+Files in this repository can say more, such as what hooks an agent has. One in your own folder can't, and `kr` leaves it out if it tries. Any program on your computer could write a file there, an agent too, so nothing in it does anything without a tap from you.
 
 ### Arguments
 
@@ -105,7 +105,7 @@ All that a rule names has to be so:
 - `has`: one of these is among the arguments. `-f*` fits everything that begins with `-f`.
 - `also`: and one of these.
 - `no`: and none of these.
-- `first`: the first argument is one of these.
+- `first`: the first argument is one of these. If `takes_value` names the options that have a value, the first word behind them counts too, as in `codex -m gpt login`.
 - `words`: there are no more words than this. Options don't count, and neither do their values if `takes_value` names them.
 - `words_over`: there are more words than this.
 - `shell_after`: the arguments end with a shell, as in `docker exec -it web sh`.
@@ -120,52 +120,52 @@ The named keys are `<enter>`, `<esc>`, `<tab>`, `<space>`, `<backspace>`, `<up>`
 
 ### Pictures
 
-`icon` is one of these names: `clear`, `command` (a terminal), `compact`, `copy`, `edit` (a pencil), `exit`, `file`, `folder`, `help`, `model`, `new`, `paste`, `plan`, `resume`, `review`, `run`, `save`, `search`, `start`, `stop`, `undo` and `web` (a globe). Where an app has no picture for a name, it shows its plain one or none. A button with `exit` ends the program, so it keeps its place however often it is used.
+`icon` is one of these names: `boost` (a bolt), `clear`, `command` (a terminal), `compact`, `context`, `copy`, `edit` (a pencil), `effort`, `exit`, `file`, `folder`, `help`, `model`, `new`, `paste`, `plan`, `resume`, `review`, `run`, `save`, `search`, `start`, `stop`, `undo`, `usage` and `web` (a globe). Where an app has no picture for a name, it shows its plain one or none. A button with `exit` ends the program, so it keeps its place however often it is used.
 
 ## A plugin with code
 
 A file can press keys, but it doesn't see what comes of them. A plugin with code does. It is one WebAssembly module, the same file for macOS, Linux and Windows. When its program starts, `kr` starts an instance of it, and that instance hears
 
-- how the screen of its program looks, row by row
-- which lines are new in a file that it follows
-- what the program's hooks say, if it has some
-- what you want from your phone: words, a button, Stop, the answer to a question
-- that the program has ended.
+- What the UI of its program looks like, line by line
+- What has been added to a file it is watching
+- Messages from the program's hooks, if it has any
+- Your input from your phone: text, a button, Stop, a reply
+- That its program has ended.
 
-It answers with what your phone shows (messages, buttons, questions, "working" and "finished") and with what is to be typed.
+It replies with output to your phone (messages, buttons, questions, "working" and "finished") and input to type.
 
 ### What it may do
 
-By itself it reaches nothing. What it needs is in its manifest under `[allow]`, and `kr` refuses all else:
+It has no access to anything except what is listed as `[allow]` in its manifest, and `kr` blocks all else:
 
 | Line | What it may do |
 |---|---|
-| `types` | Type for its own program |
-| `config` | Read the folders of its program, each under the variable that can move it |
-| `read` | Only these in those folders, because a login may lie beside them |
-| `above` | Read what has these names in the session's folder and in every folder above it |
-| `run` | Start its own program once more, with one of these lines of arguments |
-| `http` | Talk to the server that its own program runs on this computer |
-| `memory` | Use this many megabytes, 256 at most. Without it, 64 |
+| `types` | Input for its program |
+| `config` | Read access to its program's folders (each under the variable that can move it) |
+| `read` | Only these in those folders (in case there are credentials there) |
+| `above` | Files with these names in the working folder for its program, or any parent folder |
+| `run` | Running its program again with one of these lines of arguments |
+| `http` | Access to the server that its program runs on this machine |
+| `memory` | This many megabytes, should it require more than most |
 
-It can always read the session's folder and the files that you sent from your phone, and it has a folder of its own to write in.
+It always has read access to the working folder for its program, the session folder and the files you have uploaded from your phone, and has its own folder to write in.
 
-No line lets it
+It cannot
 
-- reach the internet, or a server of any other program
-- read a file anywhere else, or on another computer
-- start any other program
-- see a password that you type.
+- access the internet or any other server
+- access any other files, or anything on another machine
+- run any other programs
+- see any passwords you enter.
 
-`kr` looks closely at everything that a plugin types. Each time it has to say what the keys are for (a tap, a message, an answer or a Stop of yours) and which rows of the screen it went by. If you have pressed Stop since, or those rows read differently by then, nothing is typed.
+`kr` inspects all input from plugins. They must report what the keys are for (your taps, messages, replies and Stops) and which lines of the screen they have seen. If you have pressed Stop since, or the lines have changed, nothing will be sent. Similarly, a hook that waits for a yes or no only gets one after you have given it.
 
-No sandbox can stop a plugin that may type for its program from typing "yes" to one of that program's questions. That is why we read the code of each one before we sign it.
+Plugins which are allowed to send input for their programs can always answer "yes" to their questions and sandboxing can't prevent this. So we review their code before signing them.
 
-A plugin that fails, or takes too much memory or time, is started again. If that keeps happening, `kr` gives it up and your phone shows the program's plain screen. The program and the session don't notice.
+Plugins which crash or consume excessive memory or time are restarted. When this doesn't help, `kr` stops trying and the program's normal UI is shown on your phone. Neither the program nor the session is aware of this.
 
 ### A whole one
 
-`parrot` is a small program that says what you say. Save it in a folder that is on your `PATH`, and make it executable with `chmod +x parrot`.
+Here is a simple program `parrot` which repeats what you tell it. You can put it in a folder on your `PATH`, and use `chmod +x parrot` to make it executable.
 
 ```python
 #!/usr/bin/env python3
@@ -187,9 +187,9 @@ while True:
     print(said + "!")
 ```
 
-Its plugin shows the log as a conversation, tells you when the parrot has answered, and has one button, which says hello. All of it is in `sdk/examples/parrot` too.
+There is also a plugin for it which displays the log as a conversation, shows when the parrot has responded, and has a button to say hello. You can also find everything in `sdk/examples/parrot`.
 
-Each plugin with code has a folder of its own in this repository. So fork and clone it, make a folder `parrot` there, and add `"parrot"` to the `members` in the `Cargo.toml` at the top. The folder needs three files. `parrot/Cargo.toml` is the same for every plugin but for the name and what else it uses:
+Plugins with code are kept in their own folders in this repository. Fork and clone it, create a folder `parrot` and add `"parrot"` to the `members` in the top-level `Cargo.toml`. Three files are required. The contents of `parrot/Cargo.toml` is the same for all plugins except for the name and dependencies:
 
 ```toml
 [package]
@@ -205,7 +205,7 @@ crate-type = ["cdylib", "rlib"]
 kr-plugin.workspace = true
 ```
 
-`parrot/parrot.toml` is the manifest. It says the same things as a file without code, and three more: the `interface` that the plugin was written for, `events`, which lets it see the screen, and under `[allow]` what it needs.
+The manifest is `parrot/parrot.toml`. In addition to the contents for plugins without code, it specifies the `interface` the plugin was written for, `events` so that it can watch the screen, and its requirements as `[allow]`. The interface specifies everything that can be communicated between `kr` and a plugin, and its version is currently 1. `kr` accepts plugins written for earlier versions, for as long as this is possible.
 
 ```toml
 version = 2
@@ -223,7 +223,7 @@ types = true
 config = { PARROT_HOME = '~/.parrot' }
 ```
 
-`parrot/src/lib.rs` is the plugin and its test:
+The plugin, with a test, is in `parrot/src/lib.rs`:
 
 ```rust
 //! The plugin for `parrot`: its log is the conversation, and one button says hello.
@@ -342,39 +342,39 @@ mod tests {
 }
 ```
 
-It is ordinary async Rust with one thread. A module has no clock, no files, no network and no processes of its own. `std::time`, `std::fs`, `std::path`, `std::net`, `std::process` and `std::thread` still compile, and then fail when the module runs. Use what `kr_plugin` has in their place. `./check.sh` finds each of them.
+This is plain single-threaded async Rust. The module has no clock, files, network or processes; `std::time`, `std::fs`, `std::path`, `std::net`, `std::process` and `std::thread` all still compile but will not work when used. Instead, use what `kr_plugin` offers. `./check.sh` looks for each.
 
-Three things to know before you write your own:
+Before writing one, consider:
 
-- An item needs an id that comes from the program, never from a counter, and that no other item in the session gets later. `kr` can start a plugin again at any time, and then it reads the log from the beginning. Your phone still has the messages, the buttons and "finished" from before. So say "finished" only for an item that is new, which `cx.has` tells you.
-- `Did::Plain` hands something back to `kr`, which then does what it does for a program without code. It types words, but it doesn't put them into the conversation. It doesn't even type them for an agent, because Enter could allow something there, so an agent's plugin types them itself.
-- Every wish gets one answer. Say `Did::No` only if surely nothing happened, and `Did::Unsure` if nobody can tell.
+- Items must have ids that come from the program, not from a counter, and must never be used for a different item in a session. `kr` may restart your plugin at any time, reading the log from the start, while your phone keeps any items, buttons and "finished" that have been seen. So use "finished" only on new items, for which you can check with `cx.has`.
+- `Did::Plain` hands something back to `kr`, which will take the action it would for a program without code: while it will type text, it will not add it to the conversation. It will not even type it for an agent, since that could permit something by pressing Enter; the agent's plugin does that itself.
+- For each wish, there should be a single reply; use `Did::No` only when you know nothing happened, and `Did::Unsure` when it cannot be known.
 
 ### What it can show
 
-`cx.put` puts an item into the conversation, and with the same id it changes that item. These are the kinds of `What`:
+With `cx.put` an item can be added to the conversation, or updated by using the same id. The `What` types are:
 
 | Kind | What it is |
 |---|---|
-| `Said`, `Wrote`, `Thought` | Your words, the program's, and what an agent thinks before it answers |
-| `Ran` | Something that the program did, in one row that opens if there is output |
-| `Edited`, `File` | A change to a file with its lines, or a file to open |
-| `Plan`, `Todo` | A plan, or a list of steps with what is done |
-| `Asked` | A question, and later its answer |
-| `Note` | A line from the program or its plugin |
+| `Said`, `Wrote`, `Thought` | Your own and the program's text and an agent's pre-answer thoughts |
+| `Ran` | An action the program took, as a row that can be expanded to show output |
+| `Edited`, `File` | An edit, showing lines, or a file to view |
+| `Plan`, `Todo` | A plan, or a set of steps showing progress |
+| `Asked` | A question, with the answer when you have one |
+| `Note` | A line from the program or plugin |
 
-A `Ran` has a `title`, such as "Read notes.txt", and says how it went. Its `icon` is one of the [pictures](#pictures) that buttons have: `command` for a command line, `edit` for a change, `file` for reading one, and `search` or `web` for looking something up. If you leave it empty, the row has the app's plain picture.
+A `Ran` has a `title` like "Read notes.txt" and says how it went. Set `icon` to the same [images](#pictures) used for buttons: `command` for running a command, `edit` for editing, `file` for reading a file, and `search` or `web` for finding something. Without one, the row will show the app's plain icon.
 
-`cx.ask` puts a question on your phone. A `Question` has choices, or a field for your words. A `Permission` has Allow and Deny. Its `detail` is exactly what the program wants to do, because that is what you say yes to, and `detail_is` says how to read it:
+`cx.ask` can ask you something on your phone. `Question` can offer options or a text box, while `Permission` offers Allow and Deny. Since this is what you are agreeing to, `detail` should give exactly what the program will do, and `detail_is` says how to read it:
 
 | `detail_is` | What `detail` holds |
 |---|---|
 | `Command` | A command line, as it will run |
-| `Paths` | Full paths, one on each line, and `old -> new` for a move. Words can follow after an empty line |
-| `Text` | Sentences: a plan, or all that a yes lets through |
+| `Paths` | Full paths, one per line, with `old -> new` when moving, and optional text after a blank line |
+| `Text` | A plan or description of what agreeing will do, in prose |
 | `Other` | Anything else |
 
-Your phone then shows a command as a command and a plan as a text, and where there is room for only one line, `kr` can say "Edit a.rs and 1 more".
+Then your phone can display a command as a command and a plan as a text, and `kr` can write "Edit a.rs and 1 more" where only a single line fits.
 
 ### Test it
 
@@ -382,9 +382,9 @@ Your phone then shows a command as a command and a plan as a text, and where the
 cargo test -p kr-parrot
 ```
 
-`Kr` is a `kr` for tests. The test draws the program's screen, writes its files and is the person with the phone. Time costs nothing in it: ten minutes of waiting are over at once. If the plugin does something that the real `kr` refuses, such as typing without saying what for, the test fails and says why. It doesn't look at the manifest, so whether that allows enough shows only in a real `kr`.
+`Kr` behaves like `kr` for testing. The test draws the program's screen, writes its files and plays the person with the phone. Time is free, so ten minutes waiting passes immediately, and the test fails when the plugin does something that is never allowed, like typing without giving a reason. It will also respect your manifest, so files outside it will not be readable here.
 
-Then try it on your phone. The released `kr` runs only modules that we have signed. One that you build yourself, without `--release`, also runs those in its folder `plugins`:
+Once this works, you can see it on your phone. While a `kr` from a release will only run modules we have signed, one that you build without `--release` will also run those in its `plugins` directory:
 
 ```sh
 cargo build --release --target wasm32-unknown-unknown -p kr-parrot
@@ -398,40 +398,40 @@ export KR_HOME=~/kr-try
 target/debug/kr pair
 ```
 
-`KR_HOME` gives this `kr` a home of its own, so the one that you use every day isn't touched. Scan the code, and your phone shows this computer a second time. Start a session on it, type `parrot` there and say something. Your words and its answers are messages, and Say hello is among the buttons.
+`KR_HOME` isolates this instance of `kr` from the one that you use normally. After you scan the code, your phone shows this computer a second time. Open a session on that one, type `parrot`, and send a message. Your words and its answers are messages, and Say hello appears as one of the buttons.
 
-If your plugin isn't there, `target/debug/kr plugins` says why. The lines that it writes with `kr_plugin::info!` are in `~/kr-try/kr.log`. After a change, build and copy the module again, and then restart this `kr` with `target/debug/kr stop` and `target/debug/kr start`.
+If you don't see your plugin, look at the output of `target/debug/kr plugins`, which says why. Anything logged with `kr_plugin::info!` can be found in `~/kr-try/kr.log`. Whenever you edit and rebuild the plugin, copy the module again and restart `target/debug/kr` with `target/debug/kr stop` and `target/debug/kr start`.
 
 ### What else a plugin can do
 
-`cargo doc -p kr-plugin --open` lists every call. These are good places to see them used:
+For an overview of the available API, run `cargo doc -p kr-plugin --open`. For inspiration, have a look at the following examples:
 
-- `sdk/examples/todo` asks on your phone what its program asks in the terminal, shows what the program did in rows with a picture, and has a button that offers what is on a list at that moment.
-- `sdk/examples/small` is for a program with hooks. It keeps your words while the program is busy, has a key of its own for Stop, and lets you allow a command from your phone.
-- `claude` follows an agent by its hooks and its transcript, and `opencode` talks to an agent's own server.
-- `codex` runs in the place of an agent that is a server and a screen, and starts both.
-- `nano` reads all that it knows from the screen.
-- `fish` is a shell: how it quotes, what its aliases mean, and the scripts that mark its prompt. These scripts run in every new window, so a new shell comes only with the next version of `kr`.
+- `sdk/examples/todo` prompts the user on their phone as the terminal program does, displays the program's activity in rows with an icon, and includes a button that offers the current contents of a list.
+- `sdk/examples/small` demonstrates a plugin for a hook-based program. It queues user messages when the program is busy, has a key of its own for Stop, and allows approving a command from the phone.
+- `claude` tracks an agent using its hooks and its transcript, and `opencode` connects to an agent's own server.
+- `codex` runs in place of an agent that is a server and a UI, launching both itself.
+- `nano` extracts its information from the UI.
+- `fish` describes a shell: its quoting, its aliases, and the scripts that mark its prompt. Since these scripts are run in all new windows, support for new shells is only added when releasing a new version of `kr`.
 
 ## Send it in
 
-Make a pull request to this repository. A file goes to `programs/`, and this checks it:
+Submit a pull request to this repository, adding your file to `programs/`. To verify it, run:
 
 ```sh
 kr plugins check programs
 ```
 
-A plugin with code is its folder and a line in three lists: `members` and `[dependencies]` in `Cargo.toml`, and `src/code.rs`. The first of these commands finds a list that you forgot and a mistake in the manifest, and brings `Cargo.lock` up to date, which belongs to the change. The second runs all our checks:
+A plugin with code consists of a directory and an entry in `members` and `[dependencies]` in `Cargo.toml`, and in `src/code.rs`. Running the first command reports any missing entry and manifest error, and updates `Cargo.lock`, which should be included in the change. The second command runs all our checks:
 
 ```sh
 cargo test -p kr-plugins
 ./check.sh
 ```
 
-The first time, you are asked to sign the [contributor agreement](../CLA.md) with a comment.
+The first time, you will be asked to sign the [contributor agreement](../CLA.md) in a comment.
 
-We read it and try it with the real program. Once it is merged, GitHub builds the module from your source and so do we, and the two have to be the same to the byte. Then we sign it with the key that also signs `kr`, and every `kr` fetches it by itself. Nobody else can sign one, and a released `kr` runs code from nowhere else.
+We will review and test your submission against the actual program. After merging, the module is built from your source on GitHub and by us, and both builds must match byte for byte. We then sign the plugin with the same key that is used to sign `kr`, and all instances of `kr` automatically download it. Nobody else can sign plugins, and a released version of `kr` will not run any other code.
 
 ## Licence
 
-Everything here is under [Apache-2.0](../LICENSE), the types and the kit too, and so is what you send in. The crates that it uses need a permissive licence. A plugin that you keep to yourself can have any licence you like: `kr` is under the GPL, with an [exception for plugins](https://github.com/kalapowered/kalareach/blob/main/PLUGIN-EXCEPTION).
+Everything in this repository, including the type and SDK code, as well as your contributions, is [Apache-2.0](../LICENSE) licensed. All dependencies must be permissively licensed. If you are developing a plugin for internal use, you are free to choose any license, as `kr` is GPL with a [plugin exception](https://github.com/kalapowered/kalareach/blob/main/PLUGIN-EXCEPTION).
