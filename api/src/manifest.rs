@@ -411,6 +411,8 @@ pub struct ScreenRules {
     pub edits: bool,
     /// A tap may move the cursor at all.
     pub cursor: bool,
+    /// The names of its files in which no tap may, though it does in the others: `vim.tiny`.
+    pub no_tap: Vec<String>,
     /// The keys that leave it.
     pub quit: Option<String>,
     /// Its own Stop, if that isn't Ctrl+C. Empty: no key at all.
@@ -428,6 +430,7 @@ impl Default for ScreenRules {
             text: false,
             edits: false,
             cursor: true,
+            no_tap: Vec::new(),
             quit: None,
             stop: None,
             buys: Vec::new(),

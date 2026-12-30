@@ -10,6 +10,9 @@ inside = ['VIM_TERMINAL']
 [screen]
 text = true
 edits = true
+# The small vi of a plain Debian takes an arrow for Escape and two letters while text is typed into
+# it, and would open a line with a "B" for each.
+no_tap = ['vim.tiny']
 quit = '<esc>:q<enter>'
 
 [[button]]
