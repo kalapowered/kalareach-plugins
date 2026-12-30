@@ -5,7 +5,7 @@ name = 'Julia'
 [program]
 commands = ['julia']
 stays = false
-shows = [{ words = 0 }]
+shows = [{ no = ['-e', '-E'], words = 0 }]
 waits = false
 takes_value = ['-e', '-E', '-p', '-J', '-t', '-L', '-C']
 scripts = { endings = ['.jl'], code = ['-e', '-E'] }
