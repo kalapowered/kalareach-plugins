@@ -139,7 +139,10 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
     let (output, more) = end_of(&said, BYTES, LINES);
     let output = output.to_owned();
     let icon = icon(tool.name).to_owned();
-    let ran = Ran { title, detail, state, output, more, exit, took, folder: None, icon };
+    // Only where a command runs somewhere else than the conversation works.
+    let at = tool.input["workdir"].as_str().filter(|_| tool.name == "shell");
+    let folder = at.map(|at| path::here().resolved(at, folder)).filter(|at| at != folder);
+    let ran = Ran { title, detail, state, output, more, exit, took, folder, icon };
     vec![(tool.id.to_owned(), What::Ran(ran))]
 }
 
@@ -410,6 +413,25 @@ mod tests {
                 assert_eq!(picture(name), icon, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn says_where_a_command_runs_that_runs_somewhere_else() {
+        let _kr = crate::begun();
+        let folder = |workdir: &str| {
+            let input = json!({ "command": "ls", "workdir": workdir });
+            let message = json!({ "id": "msg_1", "type": "assistant", "content": [
+                { "type": "tool", "id": "call_1", "name": "shell",
+                  "state": { "status": "running", "input": input } },
+            ] });
+            match super::message(&message, "/work").pop() {
+                Some((_, What::Ran(ran))) => ran.folder,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(folder("/tmp").as_deref(), Some("/tmp"));
+        assert_eq!(folder("sub").as_deref(), Some("/work/sub"));
+        assert_eq!(folder("/work"), None);
     }
 
     /// A row has the end of a long output, and a phone can ask for all of it.
