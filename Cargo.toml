@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [workspace]
 resolver = "3"
-members = ["api"]
+members = ["api", "hostile"]
 
 [workspace.package]
 edition = "2024"
@@ -12,3 +12,11 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# A plugin is loaded when its program starts, so it is small. A panic ends it either way.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
