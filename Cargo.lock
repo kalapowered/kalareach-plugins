@@ -179,6 +179,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kr-test-agents"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kr-zsh"
 version = "0.1.0"
 dependencies = [
