@@ -523,6 +523,14 @@ impl Kr {
         self.settle();
     }
 
+    /// How many files `kr` looks at again and again, because the plugin waits for more in them.
+    pub fn watched_files(&self) -> usize {
+        let waits = |stream: &&Stream| {
+            matches!(stream.from, From::File { .. }) && stream.next.is_some_and(|next| !next.now)
+        };
+        self.streams.values().filter(waits).count()
+    }
+
     /// When something happens next that only waits for its time.
     fn next_moment(&self) -> Option<Instant> {
         let alarms = self.alarms.iter().map(|(at, _)| *at);

@@ -261,4 +261,8 @@ fn a_program_that_draws_the_same_again_and_again_wakes_nobody() {
     }
     let woken = scene.kr.woken - before;
     assert!(woken <= 3, "woke {woken} times in a minute");
+    assert_eq!(scene.kr.watched_files(), 0);
+    // It is there again with the first picture that differs.
+    scene.in_the_prompt("x");
+    assert_eq!(scene.kr.watched_files(), 1);
 }

@@ -322,6 +322,23 @@ fn enter_is_never_pressed_a_second_time_after_a_restart() {
     assert_eq!(stands(&scene, &item), None);
 }
 
+/// The message that was being typed is settled once Claude Code is in front again.
+#[test]
+fn a_claude_code_behind_another_program_is_left_alone() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+    scene.in_the_prompt("And then say apple.");
+    scene.kr.behind();
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(60));
+    let before = scene.kr.woken;
+    scene.kr.pass(Duration::from_secs(60));
+    let woken = scene.kr.woken - before;
+    assert!(woken <= 3, "woke {woken} times in a minute");
+    assert_eq!(scene.kr.watched_files(), 0);
+}
+
 #[test]
 fn a_stop_does_not_wait_until_a_message_is_taken() {
     let mut scene = Scene::open("stop_while_writing");

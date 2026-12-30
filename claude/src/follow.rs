@@ -535,6 +535,7 @@ impl Follow {
         let mut looks = 0_u32;
         loop {
             let busy = Instant::now() < busy_until;
+            let rests = !busy && self.can_rest();
             let stirred = select! {
                 event = events.next() => match event {
                     Some(Event::Ended) | None => break,
@@ -549,7 +550,9 @@ impl Follow {
                     }
                     None => break,
                 },
-                written = written(&mut self.lines) => {
+                // While this waits, `kr` looks at the file again and again. At rest a hook or a
+                // picture comes with whatever is written.
+                written = written(&mut self.lines), if !rests => {
                     if let Some(batch) = written {
                         self.take(&batch).await;
                     } else {
