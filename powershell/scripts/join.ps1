@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Asks kr for a session and shows it in this window, unless it is somewhere that shouldn't: an
-# editor or IDE, a terminal that can't draw, or with KR_OFF set.
+# Asks kr for a session and shows it in this window, unless kr says that it is one to be left alone,
+# or KR_OFF is set.
 
-if ($env:KR_OFF -or $env:TERM -eq 'dumb' -or $env:TERM_PROGRAM -eq 'vscode' -or
-    $env:TERM_PROGRAM -eq 'zed' -or $env:ZED_TERM -or "$env:TERMINAL_EMULATOR" -like 'JetBrains*' -or
-    $env:VSAPPIDNAME -or $env:NVIM -or $env:VIM_TERMINAL -or $env:INSIDE_EMACS -or $env:TMUX) {
-    return
-}
+if ($env:KR_OFF) { return }
 
 $gone = 'KalaReach did not start. This is a normal terminal.'
 $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName

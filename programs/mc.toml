@@ -5,6 +5,7 @@ order = 38
 
 [program]
 commands = ['mc']
+inside = ['MC_SID']
 
 [screen]
 quit = '<f10>'

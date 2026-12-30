@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Editors with terminals of their own that have no other file here.
+version = 2
+name = 'Editors'
+
+[program]
+inside = [
+    'TERM_PROGRAM=vscode',
+    'TERM_PROGRAM=zed',
+    'ZED_TERM',
+    'TERMINAL_EMULATOR=JetBrains*',
+    '__CFBundleIdentifier=com.jetbrains.*',
+    '__CFBundleIdentifier=com.apple.dt.Xcode',
+    # Visual Studio
+    'VSAPPIDNAME',
+]

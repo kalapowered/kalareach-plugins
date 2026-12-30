@@ -5,6 +5,7 @@ order = 22
 
 [program]
 commands = ['nvim']
+inside = ['NVIM']
 
 [screen]
 text = true

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# Asks kr for a session and moves this terminal into it, unless it is one that alone.sh names, or
+# Asks kr for a session and moves this terminal into it, unless kr says that it is one to be left alone, or
 # KR_OFF is set.
 
 # A shell that was given back carries the mark that it was asked. Terminals that are started from
 # it must not.
 [[ -n ${__kr_asked-} ]] && export -n __kr_asked
-if [[ -z ${KR_OFF+x}${__kr_asked-} ]] && ! . {root}/shell/alone.sh; then
+if [[ -z ${KR_OFF+x}${__kr_asked-} ]]; then
   __kr_asked=1
   __kr_join() {
     local kr={kr} session= login= int shell=$BASH

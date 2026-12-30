@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Asks kr for a session and moves this terminal into it, unless it is one that alone.sh names, or
+# Asks kr for a session and moves this terminal into it, unless kr says that it is one to be left alone, or
 # KR_OFF is set.
 
 # Up for less than three minutes, or on a Mac: logged in for less than that.
@@ -86,7 +86,7 @@ end
 # A shell that was given back carries the mark that it was asked. Terminals that are started from
 # it must not.
 set -q __kr_asked; and set -gu __kr_asked 1
-if not set -q KR_OFF; and not set -q __kr_asked; and not command sh {root}/shell/alone.sh
+if not set -q KR_OFF; and not set -q __kr_asked
     set -g __kr_asked 1
     __kr_join
 end

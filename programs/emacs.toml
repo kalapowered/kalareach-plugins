@@ -5,6 +5,7 @@ order = 25
 
 [program]
 commands = ['emacs']
+inside = ['INSIDE_EMACS']
 
 [screen]
 text = true
