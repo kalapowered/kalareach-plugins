@@ -123,7 +123,9 @@ impl Here {
                 };
                 did(self.press(id, nano.prompt, keys).await)
             }
-            Wish::MoveTo { row, col, .. } if nano.cursor.is_some() => {
+            Wish::MoveTo { row, col, .. } if nano.prompt == Prompt::Text => {
+                // While nano draws its last rows, the cursor is there and not in the text.
+                self.sees(PICTURE, |nano| nano.cursor).await;
                 did(self.press(id, nano.prompt, |nano, view| moves::to(nano, view, row, col)).await)
             }
             Wish::MoveTo { .. } => no(Why::NotNow, "Answer nano or close its help first."),

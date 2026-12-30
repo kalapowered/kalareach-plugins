@@ -275,6 +275,15 @@ fn a_tap_moves_the_cursor() {
     let down = kr.wish(Wish::Scroll { rows: 2 });
     done(&mut kr, down);
     assert_eq!(&kr.all_typed()[before..], "\x1b=\x1b=");
+    // nano is about to put the cursor back from its last rows.
+    let before = kr.all_typed().len();
+    kr.change(|screen| screen.cursor = (21, 0));
+    let tap = kr.wish(Wish::MoveTo { picture: 0, row: 1, col: 0 });
+    kr.pass(Duration::from_millis(50));
+    assert!(kr.did(tap).is_none());
+    kr.change(|screen| screen.cursor = (2, 0));
+    done(&mut kr, tap);
+    assert_eq!(&kr.all_typed()[before..], "\x1b[A\x01");
 }
 
 /// One without its title, as `set zero` has it, is any program on a screen.
