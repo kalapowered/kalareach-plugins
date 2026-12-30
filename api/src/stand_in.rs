@@ -88,22 +88,34 @@ pub enum Act {
     Proxy { target: String, change: Vec<(String, String)>, show: Vec<String> },
     /// Answers [`Happened::Head`].
     Let { head: u64, pass: bool },
-    /// Sends the tail to a side.
-    Send { to: Side },
+    /// Sends the tail to a side. `conn`: only to this connection of [`Happened::Connected`] or
+    /// [`Happened::Joined`]. One that is gone fails with [`crate::Error::Gone`], so that a late reply
+    /// never reaches the next one, whose ids begin again. The module may not have seen yet that
+    /// another one came, so give it for every reply.
+    Send {
+        to: Side,
+        #[serde(default)]
+        conn: Option<u64>,
+    },
     /// Passes a message on as it came, all of it, also where the module has seen only a short form.
     /// `id`: another id for it, as JSON. `around`: words before and behind it, for a line to
     /// [`Side::Main`]. The host keeps the last 1,024 messages and at most 64 MiB of them, but always
-    /// the newest; one that is gone fails with [`crate::Error::NotFound`].
+    /// the newest; one that is gone fails with [`crate::Error::NotFound`]. `conn`: as with
+    /// [`Act::Send`].
     Pass {
         message: u64,
         to: Side,
+        #[serde(default)]
+        conn: Option<u64>,
         #[serde(default)]
         id: Option<String>,
         #[serde(default)]
         around: Option<(String, String)>,
     },
     /// How to go on by hand, should this module fail later: "To go on with this conversation later,
-    /// run: codex resume 0b1c". The host says it then.
+    /// run: codex resume 0b1c". The host says it then. It also says that the screen has come through,
+    /// so a module with a proxy sends it at the first request of its screen, with `None` while there
+    /// is nothing to go on with.
     Later { text: Option<String> },
     /// The tail, one line of JSON, to the instance that follows this program in the main process. On
     /// the socket `run/<plugin>/<group>` there is nothing around it. What was told before the end
@@ -151,8 +163,9 @@ pub enum Happened {
         #[serde(default)]
         short: bool,
     },
-    /// The screen has connected, with this process.
+    /// The screen has connected, with this process. No other connection has the number `conn`.
     Connected {
+        conn: u64,
         pid: u32,
     },
     Disconnected,
@@ -173,7 +186,9 @@ pub enum Happened {
     },
     /// The main process follows us now, or again. Say everything it has to know. It can come before
     /// [`Act::Go`]: while a server starts, phones have a line about that and a Stop.
-    Joined,
+    Joined {
+        conn: u64,
+    },
     /// The tail is a line of it.
     Told,
     Left,
