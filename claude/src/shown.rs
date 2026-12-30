@@ -7,18 +7,40 @@ use kr_plugin::api::{Not, Only, Os, Type, Typed};
 pub use kr_plugin::api::On;
 use kr_plugin::sync::{Mutex, OwnedMutexGuard};
 use kr_plugin::time::{Duration, Instant, sleep};
-use kr_plugin::{Cx, Keyboard, path};
+use kr_plugin::api::Did;
+use kr_plugin::{Cx, Done, Keyboard, path};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// How long what is typed may wait for the keyboard. A person's wish has 40 seconds in all.
+/// How long what is typed may wait for the keyboard.
 const TURN: Duration = Duration::from_secs(30);
+/// Before the phone gives up, this much is left to close what was opened for it and to say so: no key
+/// goes in for it after that.
+const SPARE: Duration = Duration::from_secs(1);
 /// The time between two pictures of the screen.
 pub const PICTURE: Duration = Duration::from_millis(40);
 /// How long a key waits for a moment in which the rows that it is for stand still.
 const STILL: Duration = Duration::from_secs(2);
+
+/// What a person wishes: what is typed is typed for this, and somebody waits to hear of it.
+pub struct Wished {
+    pub person: u64,
+    /// So long the phone waits.
+    pub by: Instant,
+    done: Done,
+}
+
+impl Wished {
+    pub fn new(person: u64, by: Instant, done: Done) -> Wished {
+        Wished { person, by, done }
+    }
+
+    pub fn say(self, did: Did) {
+        let _ = self.done.send(did);
+    }
+}
 
 #[derive(Clone)]
 pub struct Screen {
@@ -77,9 +99,19 @@ impl Screen {
 
     /// Waits until nothing else types. None if that takes too long.
     pub async fn turn(&self, on: On) -> Option<Turn> {
+        self.turn_by(on, None).await
+    }
+
+    /// The same for what a person wishes, while their phone waits.
+    pub async fn turn_for(&self, wished: &Wished) -> Option<Turn> {
+        self.turn_by(On::Person { person: wished.person }, Some(wished.by)).await
+    }
+
+    async fn turn_by(&self, on: On, by: Option<Instant>) -> Option<Turn> {
         let ours = Arc::clone(&self.typing).lock_owned().await;
-        let keyboard = self.cx.keyboard(TURN).await?;
-        Some(Turn { screen: self.clone(), on, _keyboard: keyboard, _ours: ours })
+        let left = by.map_or(TURN, |by| by.saturating_duration_since(Instant::now()).min(TURN));
+        let keyboard = self.cx.keyboard(left).await?;
+        Some(Turn { screen: self.clone(), on, by, _keyboard: keyboard, _ours: ours })
     }
 }
 
@@ -87,6 +119,7 @@ impl Screen {
 pub struct Turn {
     screen: Screen,
     on: On,
+    by: Option<Instant>,
     _keyboard: Keyboard,
     _ours: OwnedMutexGuard<()>,
 }
@@ -100,6 +133,31 @@ impl Deref for Turn {
 }
 
 impl Turn {
+    /// Looks at the screen until it says something, and gives that. For no longer than `most`, and
+    /// never so long that nothing could be typed after it.
+    pub async fn seen<T>(
+        &self,
+        most: Duration,
+        look: impl Fn(&[String]) -> Option<T>,
+    ) -> Option<T> {
+        let most = Instant::now() + most;
+        let end = self.by.map_or(most, |by| most.min(by - SPARE));
+        loop {
+            if let Some(found) = look(&self.rows()) {
+                return Some(found);
+            }
+            if Instant::now() > end {
+                return None;
+            }
+            sleep(PICTURE).await;
+        }
+    }
+
+    /// The same for what is so or isn't.
+    pub async fn until(&self, most: Duration, so: impl Fn(&[String]) -> bool) -> bool {
+        self.seen(most, |rows| so(rows).then_some(())).await.is_some()
+    }
+
     /// Types keys for this Claude Code and nothing else, for what it shows now. False once it reads
     /// no more: what it hadn't read is gone then, and no shell behind it gets it.
     pub async fn press(&self, keys: &[u8]) -> bool {

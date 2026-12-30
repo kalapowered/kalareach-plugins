@@ -466,14 +466,14 @@ fn card(cx: &Cx, asks: &Asks, back: &str) -> Ask {
     Ask { id, name, folder, what, files: Some(files), hook }
 }
 
-/// The hook that asks, with a number for what is shown: what reads differently is another question.
+/// The hook that asks and what is shown, as one number: what reads differently is another question.
 fn shown_id(from: &str, what: &AskWhat) -> String {
-    let shown = serde_json::to_vec(what).expect("it is all JSON");
+    let shown = serde_json::to_vec(&(from, what)).expect("it is all JSON");
     // FNV-1a: the same in every version, so that a restart finds the question that is open.
-    let number = shown.iter().fold(0xcbf2_9ce4_8422_2325_u64, |number, byte| {
-        (number ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    let number = shown.iter().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |number, byte| {
+        (number ^ u128::from(*byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
     });
-    format!("{from}-{number:016x}")
+    format!("{number:032x}")
 }
 
 enum End {

@@ -4,11 +4,11 @@
 //! No hook says so: only the screen does.
 
 use crate::follow::Follow;
-use crate::shown::On;
+use crate::shown::Wished;
 use crate::{palette, say, screen};
 use kr_plugin::api::talk::{SessionState, What, Why};
 use kr_plugin::time::now;
-use kr_plugin::{Done, no, spawn};
+use kr_plugin::{no, spawn};
 
 impl Follow {
     /// The address is long and wraps on the screen, so Conversation has it as a link. While the
@@ -51,20 +51,20 @@ impl Follow {
 
     /// The code goes into the field that asks for it and nowhere else: Conversation keeps nothing
     /// of it.
-    pub fn send_code(&mut self, person: u64, text: &str, files: &[String], done: Done) {
+    pub fn send_code(&mut self, text: &str, files: &[String], wish: Wished) {
         let code = text.trim().to_owned();
         if !files.is_empty() || code.len() < 20 || !code.chars().all(|c| c.is_ascii_graphic()) {
             let text = "Claude Code didn't take that code. Copy the whole code from the page and send \
                         it again, or tap Cancel sign-in to get a new link.";
-            let _ = done.send(no(Why::NotNow, text));
-            return;
+            return wish.say(no(Why::NotNow, text));
         }
         let screen = self.screen.clone();
         spawn(async move {
-            let _ = done.send(match screen.turn(On::Person { person }).await {
+            let did = match screen.turn_for(&wish).await {
                 Some(screen) => say::code(&screen, &code).await,
                 None => no(Why::NotNow, "Claude Code is busy. Try again."),
-            });
+            };
+            wish.say(did);
         });
     }
 }

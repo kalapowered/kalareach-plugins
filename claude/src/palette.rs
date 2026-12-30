@@ -5,12 +5,12 @@
 use crate::follow::{Changed, Follow, Msg};
 use crate::held::{self, By};
 use crate::say::{How, UNTAKEN};
-use crate::shown::{On, Turn};
+use crate::shown::{Turn, Wished};
 use crate::{drive, say, screen};
 use kr_plugin::api::Did;
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand, What, Why};
 use kr_plugin::time::{Duration, now};
-use kr_plugin::{Done, no, spawn};
+use kr_plugin::{no, spawn};
 use std::rc::Rc;
 
 /// The person's own commands and skills come after ours.
@@ -115,19 +115,18 @@ impl Follow {
         button("mode", &name, "", Does::Pick { choices, now }, order)
     }
 
-    pub async fn command(&mut self, person: u64, command: &str, value: Option<&str>, done: Done) {
+    pub async fn command(&mut self, command: &str, value: Option<&str>, wish: Wished) {
         if let Some(why) = self.may_run(command).await {
-            let _ = done.send(no(Why::NotNow, why));
-            return;
+            return wish.say(no(Why::NotNow, why));
         }
         let value = value.unwrap_or_default();
         match command {
-            "stop" => self.stop(By::Button, Some((person, done))).await,
-            "mode" => self.change_mode(person, value, done),
-            "model" => self.change_model(person, value, done),
-            "effort" => self.change_effort(person, value, done),
-            "ultracode" => self.change_ultracode(person, value, done),
-            _ => self.press_button(person, command, value, done).await,
+            "stop" => self.stop(By::Button, Some(wish)).await,
+            "mode" => self.change_mode(value, wish),
+            "model" => self.change_model(value, wish),
+            "effort" => self.change_effort(value, wish),
+            "ultracode" => self.change_ultracode(value, wish),
+            _ => self.press_button(command, value, wish).await,
         }
     }
 
@@ -152,7 +151,7 @@ impl Follow {
 
     /// A button that types a command of Claude Code. The phone hears of it once the keys are in, or
     /// why they are not.
-    async fn press_button(&mut self, person: u64, command: &str, value: &str, done: Done) {
+    async fn press_button(&mut self, command: &str, value: &str, wish: Wished) {
         let own = ["cmd/", "skill/"].iter().find_map(|id| command.strip_prefix(id));
         let typed = match command {
             "new" => "/clear".to_owned(),
@@ -169,14 +168,12 @@ impl Follow {
                     format!("/{name} {value}").trim_end().to_owned()
                 }
                 _ => {
-                    let _ = done.send(no(Why::Unsupported, "That button isn't there any more."));
-                    return;
+                    return wish.say(no(Why::Unsupported, "That button isn't there any more."));
                 }
             },
         };
         if let Some(why) = self.held().await {
-            let _ = done.send(no(Why::NotNow, why));
-            return;
+            return wish.say(no(Why::NotNow, why));
         }
         self.presses(&typed);
         // The others leave a note of their own in the conversation.
@@ -188,7 +185,7 @@ impl Follow {
         let note = note.map(str::to_owned);
         let (me, screen, stops) = (self.me.clone(), self.screen.clone(), self.stops);
         spawn(async move {
-            let did = match screen.turn(On::Person { person }).await {
+            let did = match screen.turn_for(&wish).await {
                 Some(screen) => match held::now_of(&me).await {
                     Some(now) if now.stops != stops => no(Why::NotNow, UNTAKEN),
                     Some(now) if now.elsewhere.is_some() => {
@@ -211,66 +208,61 @@ impl Follow {
                     let _ = me.send(Msg::Changed(changed));
                 }
             }
-            let _ = done.send(did);
+            wish.say(did);
         });
     }
 
-    fn change_mode(&mut self, person: u64, mode: &str, done: Done) {
+    fn change_mode(&mut self, mode: &str, wish: Wished) {
         if !screen::MODES.iter().any(|(id, ..)| *id == mode) {
-            let _ = done.send(no(Why::Unsupported, "That mode isn't there."));
-            return;
+            return wish.say(no(Why::Unsupported, "That mode isn't there."));
         }
         let mode = mode.to_owned();
-        self.pick("mode", person, done, async move |screen, _| {
+        self.pick("mode", wish, async move |screen, _| {
             let from = drive::mode(&screen, &mode).await?;
             Some(Changed::Mode { from, to: mode })
         })
     }
 
-    fn change_model(&mut self, person: u64, id: &str, done: Done) {
+    fn change_model(&mut self, id: &str, wish: Wished) {
         let Some(model) = self.catalog.models.iter().find(|model| model.id == id).cloned() else {
-            let _ = done.send(no(Why::Unsupported, "That model isn't there."));
-            return;
+            return wish.say(no(Why::Unsupported, "That model isn't there."));
         };
         self.presses("/model");
-        self.pick("model", person, done, async move |screen, at| {
+        self.pick("model", wish, async move |screen, at| {
             drive::model(&screen, &model.name, at).await?;
             Some(Changed::Model { full: model.full, name: model.name })
         })
     }
 
-    fn change_effort(&mut self, person: u64, level: &str, done: Done) {
+    fn change_effort(&mut self, level: &str, wish: Wished) {
         if effort_name(level).is_none() {
-            let _ = done.send(no(Why::Unsupported, "That effort isn't there."));
-            return;
+            return wish.say(no(Why::Unsupported, "That effort isn't there."));
         }
         let level = level.to_owned();
         self.presses("/effort");
-        self.pick("effort", person, done, async move |screen, at| {
+        self.pick("effort", wish, async move |screen, at| {
             drive::effort(&screen, &level, at).await?;
             Some(Changed::Effort(level))
         })
     }
 
-    fn change_ultracode(&mut self, person: u64, value: &str, done: Done) {
+    fn change_ultracode(&mut self, value: &str, wish: Wished) {
         let on = match (value, self.ultracode) {
             ("on", _) => true,
             ("off", _) => false,
             ("", Some(is)) => {
                 if self.ultracode_changed.is_some_and(|at| at.elapsed() < JUST) {
                     let is = if is { "on" } else { "off" };
-                    let _ = done.send(no(Why::NotNow, format!("Ultracode is {is} already.")));
-                    return;
+                    return wish.say(no(Why::NotNow, format!("Ultracode is {is} already.")));
                 }
                 !is
             }
             _ => {
-                let _ = done.send(no(Why::NotNow, "Choose On or Off."));
-                return;
+                return wish.say(no(Why::NotNow, "Choose On or Off."));
             }
         };
         self.presses("/effort");
-        self.pick("Ultracode", person, done, async move |screen, at| {
+        self.pick("Ultracode", wish, async move |screen, at| {
             drive::ultracode(&screen, on, at).await?;
             Some(Changed::Ultracode(on))
         })
@@ -280,8 +272,7 @@ impl Follow {
     fn pick(
         &mut self,
         what: &'static str,
-        person: u64,
-        done: Done,
+        wish: Wished,
         work: impl AsyncFnOnce(Rc<Turn>, How) -> Option<Changed> + 'static,
     ) {
         let draft = self.draft();
@@ -292,11 +283,10 @@ impl Follow {
         let how = How { draft, idle: self.working.is_none(), now: false };
         let (me, screen) = (self.me.clone(), self.screen.clone());
         spawn(async move {
-            let Some(turn) = screen.turn(On::Person { person }).await.map(Rc::new) else {
-                let _ = done.send(no(Why::NotNow, "Claude Code is busy. Try again."));
-                return;
+            let Some(turn) = screen.turn_for(&wish).await.map(Rc::new) else {
+                return wish.say(no(Why::NotNow, "Claude Code is busy. Try again."));
             };
-            let _ = done.send(match work(turn, how).await {
+            wish.say(match work(turn, how).await {
                 Some(changed) => {
                     if let Some(me) = me.upgrade() {
                         let _ = me.send(Msg::Changed(changed));

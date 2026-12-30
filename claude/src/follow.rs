@@ -10,7 +10,7 @@ use crate::held::{self, By};
 use crate::live::{self, Live};
 use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
-use crate::shown::{On, Screen};
+use crate::shown::{Screen, Wished};
 use crate::text::first_words;
 use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
 use crate::{past, say, screen, sessions, tools};
@@ -20,7 +20,7 @@ use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::text::{end_of, short};
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
-use kr_plugin::{Cx, Done, Event, Events, Hook, file_ref, no, path, select, spawn};
+use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -269,11 +269,10 @@ struct Early {
 
 /// A message that waits until Claude Code can take it.
 struct Pending {
-    person: u64,
+    wish: Wished,
     text: String,
     files: Vec<String>,
     now: bool,
-    done: Done,
     since: Instant,
 }
 
@@ -568,7 +567,9 @@ impl Follow {
             }
             // What waits for a key there is another program's.
             Event::Behind => self.card.close(&self.cx),
-            Event::Person { id, wish, done } => self.wished(id, wish, done).await,
+            Event::Person { id, by, wish, done } => {
+                self.wished(wish, Wished::new(id, by, done)).await;
+            }
             Event::Hook(hook) => self.hook(hook).await,
             Event::Screen => {}
             Event::Desk | Event::Phones | Event::Waits => return false,
@@ -577,35 +578,36 @@ impl Follow {
         true
     }
 
-    async fn wished(&mut self, person: u64, wish: Wish, done: Done) {
-        match wish {
+    async fn wished(&mut self, what: Wish, wish: Wished) {
+        match what {
             Wish::Say { text, files, now } => {
                 let files: Vec<String> = files.into_iter().map(|file| file.path).collect();
                 if screen::asks_code(&self.screen.rows()) {
-                    return self.send_code(person, &text, &files, done);
+                    return self.send_code(&text, &files, wish);
                 }
                 let since = Instant::now();
-                self.waiting.push(Pending { person, text, files, now, done, since });
+                self.waiting.push(Pending { wish, text, files, now, since });
                 self.deliver().await;
             }
             Wish::Run { button, value } => {
-                self.command(person, &button, value.as_deref(), done).await;
+                self.command(&button, value.as_deref(), wish).await;
             }
             Wish::Stop => {
-                self.cx.on_it(person);
-                self.command(person, "stop", None, done).await;
+                if self.cx.on_it(wish.person).await {
+                    self.command("stop", None, wish).await;
+                } else {
+                    self.stop(By::Host, Some(wish)).await;
+                }
             }
             // It is also a key, such as the one that leaves a list.
             Wish::Keys { keys } if keys == ["esc"] => {
-                self.stop(By::Key, Some((person, done))).await;
+                self.stop(By::Key, Some(wish)).await;
             }
             Wish::Output { item } => {
-                let _ = done.send(self.output(&item).await);
+                wish.say(self.output(&item).await);
             }
-            Wish::SendHeld { item, .. } => self.send_held(person, item, done).await,
-            _ => {
-                let _ = done.send(Did::Plain);
-            }
+            Wish::SendHeld { item, .. } => self.send_held(item, wish).await,
+            _ => wish.say(Did::Plain),
         }
     }
 
@@ -1058,14 +1060,14 @@ impl Follow {
         if connected {
             if let Some(why) = self.held().await {
                 for pending in std::mem::take(&mut self.waiting) {
-                    let _ = pending.done.send(no(Why::NotNow, why));
+                    pending.wish.say(no(Why::NotNow, why));
                 }
                 return;
             }
             if ready {
                 for pending in std::mem::take(&mut self.waiting) {
-                    let Pending { person, text, files, now, done, .. } = pending;
-                    self.type_message(person, text, files, now, done);
+                    let Pending { wish, text, files, now, .. } = pending;
+                    self.type_message(text, files, now, wish);
                 }
                 return;
             }
@@ -1080,14 +1082,14 @@ impl Follow {
             .partition(|pending| pending.since.elapsed() >= NOT_READY);
         self.waiting = waiting;
         for pending in late {
-            let _ = pending.done.send(no(Why::NotNow, text));
+            pending.wish.say(no(Why::NotNow, text));
         }
     }
 
     /// What still waits for Claude Code was never typed, and isn't now.
     pub fn drop_waiting(&mut self, why: &str) {
         for pending in std::mem::take(&mut self.waiting) {
-            let _ = pending.done.send(no(Why::NotNow, why));
+            pending.wish.say(no(Why::NotNow, why));
         }
     }
 
@@ -1257,18 +1259,11 @@ impl Follow {
         }
     }
 
-    /// `done`: hears whether Claude Code took the message from its prompt.
-    pub fn type_message(
-        &mut self,
-        person: u64,
-        text: String,
-        files: Vec<String>,
-        send_now: bool,
-        done: Done,
-    ) {
+    /// The phone hears whether Claude Code took the message from its prompt.
+    fn type_message(&self, text: String, files: Vec<String>, send_now: bool, wish: Wished) {
         let (stops, screen, me) = (self.stops, self.screen.clone(), self.me.clone());
         spawn(async move {
-            let did = match screen.turn(On::Person { person }).await {
+            let did = match screen.turn_for(&wish).await {
                 Some(screen) => match held::now_of(&me).await {
                     Some(now) if now.stops != stops => no(Why::NotNow, UNTAKEN),
                     Some(Now { elsewhere: Some(why), .. }) => no(Why::NotNow, why),
@@ -1281,7 +1276,7 @@ impl Follow {
                 },
                 None => no(Why::NotNow, "Claude Code is busy. Try again."),
             };
-            let _ = done.send(did);
+            wish.say(did);
         });
     }
 

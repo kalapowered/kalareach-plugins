@@ -3,10 +3,10 @@
 //! A message from a phone, typed into Claude Code as somebody at the desk would.
 
 use crate::screen;
-use crate::shown::{PICTURE, Screen, Turn};
+use crate::shown::Turn;
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Not, Os, Typed};
-use kr_plugin::time::{Duration, Instant, sleep};
+use kr_plugin::time::{Duration, sleep};
 use kr_plugin::{no, path};
 
 /// How long Claude Code may take to draw what was typed.
@@ -84,7 +84,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         if !screen.press(b"\x03").await {
             return Said::Cut;
         }
-        until(screen, DRAW, |rows| screen::prompt(rows) != there).await;
+        screen.until(DRAW, |rows| screen::prompt(rows) != there).await;
     } else if there.as_deref() != Some("❯") {
         // Whatever stands there is somebody's, or an example that Claude Code shows in an empty
         // prompt, where this key does nothing. Ctrl+S puts it aside, and Claude Code brings it
@@ -139,7 +139,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
             && screen::prompt(rows)
                 .is_some_and(|held| held.ends_with(&end) || !aside && pasted_in(&held))
     };
-    let drawn = !end.is_empty() && until(screen, DRAW, held).await;
+    let drawn = !end.is_empty() && screen.until(DRAW, held).await;
     sleep(Duration::from_millis(150)).await;
     // Neither the words nor the footer of the prompt: something else is in front, and Enter would
     // answer it.
@@ -173,11 +173,11 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         };
         gone || marked && !stashed(rows) || screen.ended.get()
     };
-    let mut taken = until(screen, TAKE, sent).await;
+    let mut taken = screen.until(TAKE, sent).await;
     // Once more, if the prompt is still exactly that: no dialog is in front then.
     let rows = screen.rows();
     if !taken && screen::mode(&rows).is_some() && screen::panel(&rows).is_none() {
-        taken = screen.press_on(b"\r", as_seen).await.is_ok() && until(screen, TAKE, sent).await;
+        taken = screen.press_on(b"\r", as_seen).await.is_ok() && screen.until(TAKE, sent).await;
     }
     if taken && now {
         // Claude Code's "send now": Ctrl+X Ctrl+S.
@@ -235,18 +235,6 @@ pub async fn code(screen: &Turn, code: &str) -> Did {
         }
     }
     Did::Done
-}
-
-/// Looks at the screen until it says so, for no longer than `most`.
-pub async fn until(screen: &Screen, most: Duration, so: impl Fn(&[String]) -> bool) -> bool {
-    let end = Instant::now() + most;
-    while !so(&screen.rows()) {
-        if Instant::now() > end {
-            return false;
-        }
-        sleep(PICTURE).await;
-    }
-    true
 }
 
 /// The last words of a message, as the screen is read: enough to know it by.

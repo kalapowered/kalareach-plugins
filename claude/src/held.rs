@@ -7,14 +7,14 @@
 
 use crate::follow::{Back, Follow, Msg, Now, Waiting};
 use crate::say::{How, Said, UNTAKEN};
-use crate::shown::{On, Screen, Turn};
+use crate::shown::{On, Screen, Turn, Wished};
 use crate::transcript::Typed;
 use crate::{say, screen};
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Message};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::time::{Duration, Instant, now, sleep};
-use kr_plugin::{Cx, Done, no, spawn};
+use kr_plugin::{Cx, no, spawn};
 use std::cell::Cell;
 
 const UP: &[u8] = b"\x1b[A";
@@ -38,8 +38,17 @@ pub enum By {
     Button,
     /// Esc as a key, which closes what stands over the prompt and no more.
     Key,
+    /// The person, but `kr` has pressed Esc for it already. A second one could open a list.
+    Host,
     /// A turn began by itself after a person's stop.
     Itself,
+}
+
+impl By {
+    /// The keys for a person's Stop are ours to press. Else only what begins after it is stopped.
+    fn presses(self) -> bool {
+        matches!(self, By::Button | By::Key)
+    }
 }
 
 enum Stopped {
@@ -179,7 +188,7 @@ async fn has_work(screen: &Screen, me: &Follower, by: By, first: bool) -> bool {
     loop {
         let now = look(me).await;
         // The person has said something meanwhile.
-        if by == By::Itself && !now.halted {
+        if !by.presses() && !now.halted {
             return false;
         }
         // Twice in a row, such as from two phones, is too much where it isn't sure.
@@ -253,7 +262,7 @@ async fn clear(screen: &Turn, words: &Option<String>) -> bool {
         if screen.press_on(CLEAR, |rows| !gone(rows)).await.is_err() {
             return false;
         }
-        if say::until(screen, SLOW, gone).await {
+        if screen.until(SLOW, gone).await {
             return true;
         }
     }
@@ -275,11 +284,11 @@ async fn stop_all(
     // person's words back into the box.
     let mut most = now.queued.len() + 5;
     // What began by itself may only be stopped, by the key that stops.
-    let person = by != By::Itself;
+    let person = by.presses();
     let (mut boxed, mut aside, mut up, mut first) = (None, false, person, person);
     let stopped = loop {
         // The person has said something meanwhile, and that turn is theirs.
-        if by == By::Itself && !now.halted {
+        if !by.presses() && !now.halted {
             break Stopped::Rests;
         }
         let rows = screen.rows();
@@ -346,7 +355,7 @@ async fn stop_all(
 impl Follow {
     /// Stops Claude Code, and nothing that waits runs after it. `wish`: the person's, unless a turn
     /// that began by itself is stopped.
-    pub async fn stop(&mut self, by: By, wish: Option<(u64, Done)>) {
+    pub async fn stop(&mut self, by: By, wish: Option<Wished>) {
         let closes = by == By::Key
             && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
         if by != By::Itself && !closes {
@@ -357,14 +366,14 @@ impl Follow {
         }
         let halts = self.halted;
         let (screen, me, holds) = (self.screen.clone(), self.me.clone(), self.cx.shows_held());
-        let (on, done) = match wish {
-            Some((person, done)) => (On::Person { person }, Some(done)),
-            None => (On::Stop, None),
-        };
         spawn(async move {
             // Nothing else is being typed once this has the keyboard, and then it is known what
             // waits.
-            let stopped = match screen.turn(on).await {
+            let turn = match &wish {
+                Some(wish) if by.presses() => screen.turn_for(wish).await,
+                _ => screen.turn(On::Stop).await,
+            };
+            let stopped = match turn {
                 None => Stopped::Gone,
                 Some(screen) if closes => match screen.press(ESC).await {
                     true => Stopped::Rests,
@@ -385,8 +394,8 @@ impl Follow {
                     }
                 },
             };
-            let Some(done) = done else { return };
-            let _ = done.send(match stopped {
+            let Some(wish) = wish else { return };
+            wish.say(match stopped {
                 Stopped::Rests => Did::Done,
                 Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
                 Stopped::Gone => no(Why::Gone, "Claude Code isn't in front now."),
@@ -397,23 +406,22 @@ impl Follow {
 
     /// "Send" on a held message: Claude Code takes it at once, or queues it if it works again. It is
     /// held again where that fails.
-    pub async fn send_held(&mut self, person: u64, id: String, done: Done) {
+    pub async fn send_held(&mut self, id: String, wish: Wished) {
         if let Some(why) = self.held().await {
             self.cx.hold(&id);
-            let _ = done.send(no(Why::NotNow, why));
-            return;
+            return wish.say(no(Why::NotNow, why));
         }
         let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
         let stops = self.stops;
         spawn(async move {
-            let got = match screen.turn(On::Person { person }).await {
+            let got = match screen.turn_for(&wish).await {
                 Some(screen) => claimed(&cx, &screen, &me, &id, stops).await,
                 None => Err(no(Why::NotNow, "Claude Code is busy. Try again.")),
             };
             if got.is_err() && cx.waiting(&id).is_some() {
                 cx.hold(&id);
             }
-            let _ = done.send(got.map_or_else(|why| why, say::did));
+            wish.say(got.map_or_else(|why| why, say::did));
         });
     }
 }
