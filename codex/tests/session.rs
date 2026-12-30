@@ -398,6 +398,7 @@ fn words_with_a_late_no_go_nowhere() {
     let params = json!({ "threadId": T, "turnId": "t1", "itemId": "c1", "command": "ls",
         "cwd": "/w" });
     codex.request(7, "item/commandExecution/requestApproval", params);
+    assert_eq!(codex.kr.asks[0].folder.as_deref(), Some("/w"));
     let ask = codex.kr.asks[0].id.clone();
     codex.kr.answer(&ask, Answer::Deny { say: Some("use the other folder".to_owned()) });
     codex.kr.pass(Duration::from_secs(8));

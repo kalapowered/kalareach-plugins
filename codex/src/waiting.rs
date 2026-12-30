@@ -63,8 +63,9 @@ type Elsewhere = mpsc::UnboundedReceiver<Answered>;
 
 /// What an answer is for.
 pub enum For {
-    /// A request of the server's, with its id and the conversation that it is from.
-    Request { id: Value, kind: Kind, thread: Option<String> },
+    /// A request of the server's, with its id, the conversation that it is from, and the folder that
+    /// a yes does its work in.
+    Request { id: Value, kind: Kind, thread: Option<String>, folder: String },
     /// A question that Codex asked in passing and went on working: its message, and which of that
     /// message's questions.
     Passing { item: String, number: usize, title: String },
@@ -118,7 +119,11 @@ impl Waiting {
     pub async fn run(self, what: AskWhat, mut answered: Elsewhere) {
         self.show(None);
         let (id, files) = (self.ask.clone(), self.files());
-        let ask = Ask { id, name: None, folder: None, what, files, hook: None };
+        let folder = match &self.wanted {
+            For::Request { folder, .. } => Some(folder.clone()).filter(|folder| !folder.is_empty()),
+            _ => None,
+        };
+        let ask = Ask { id, name: None, folder, what, files, hook: None };
         let mut ticket = self.shared.cx.ask(ask);
         let first = kr_plugin::select! {
             biased;

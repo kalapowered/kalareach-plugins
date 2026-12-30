@@ -23,7 +23,7 @@ impl Follow {
             return;
         }
         let item = params["itemId"].as_str().and_then(|item| self.going.get(item));
-        // The folder that the ask is shown under. Any other one is named in the ask.
+        // Any other folder than the session's is named in the ask.
         let Some((what, kind)) = asks::ask(method, params, item, &self.cx.folder()) else {
             return;
         };
@@ -35,7 +35,8 @@ impl Follow {
         let number = id.as_str().map_or_else(|| key.clone(), str::to_owned);
         let thread = params["threadId"].as_str().map(str::to_owned);
         let row = waiting::row(method, params);
-        self.wait(key, number, row, what, For::Request { id, kind, thread });
+        let folder = params["cwd"].as_str().unwrap_or(&self.folder).to_owned();
+        self.wait(key, number, row, what, For::Request { id, kind, thread, folder });
     }
 
     /// Codex's screen asks this by itself after a plan, with nothing from the server.

@@ -226,6 +226,7 @@ pub struct Ask {
     /// Which one asks, if that isn't the program of the session: "Claude Code in shop".
     #[serde(default)]
     pub name: Option<String>,
+    /// Where a yes does its work, if the plugin knows: the phone shows the question under it.
     #[serde(default)]
     pub folder: Option<String>,
     pub what: AskWhat,

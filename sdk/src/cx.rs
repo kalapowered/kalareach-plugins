@@ -31,7 +31,7 @@ impl Cx {
         &self.session
     }
 
-    /// The folder of the session.
+    /// Where the program was started: the folder of the session, in most cases.
     pub fn folder(&self) -> String {
         HERE.with(|here| here.program().folder.clone())
     }

@@ -178,7 +178,7 @@ pub enum Role {
 pub struct Program {
     pub session: String,
     pub process: Process,
-    /// The folder of the session.
+    /// Where the process works: the folder of the session, or its own if that is another one.
     pub folder: String,
     /// It has the terminal. None: a hook came from it, and it is in a pane or behind something.
     pub front: Option<u64>,

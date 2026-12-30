@@ -511,7 +511,7 @@ fn card(cx: &Cx, asks: &Asks, back: &str) -> Ask {
     let event = &asks.event;
     let tool = event["tool_name"].as_str().unwrap_or_default();
     let input = &event["tool_input"];
-    // From where Claude Code is now: a `cd` moves it away from the session's folder.
+    // Where Claude Code is now: a `cd` moves it away from the session's folder.
     let folder = event["cwd"].as_str().unwrap_or_default();
     let suggestions = &event["permission_suggestions"];
     let mut files = ask::files(tool, input, folder);
@@ -537,7 +537,7 @@ fn card(cx: &Cx, asks: &Asks, back: &str) -> Ask {
         "" => "Claude Code".to_owned(),
         place => format!("Claude Code in {place}"),
     });
-    let folder = name.is_some().then(|| folder.to_owned());
+    let folder = (!folder.is_empty()).then(|| folder.to_owned());
     let hook = Some(asks.from.clone());
     let id = shown_id(&asks.from, &what);
     Ask { id, name, folder, what, files: Some(files), hook }
@@ -628,6 +628,7 @@ async fn wait(
                     let (input, ways) = (&event["tool_input"], &event["permission_suggestions"]);
                     let output = ask::output(&reply.answer, tool, input, ways, &back);
                     let words = ask::in_words(&reply.answer);
+                    let came = Instant::now();
                     match asks.reply.send(&reply, output).await {
                         Some(true) => {
                             reply.taken();

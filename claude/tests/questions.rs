@@ -26,6 +26,7 @@ fn a_phone_allows_denies_and_says_always() {
     let ask = scene.asked();
     let AskWhat::Permission { detail, .. } = &ask.what else { panic!("{ask:?}") };
     assert!(detail.starts_with("touch one.txt && echo made"), "{detail}");
+    assert_eq!(ask.folder.as_deref(), Some("/home/me/rec/permission_by_phone"));
     scene.kr.answer(&ask.id, Answer::Allow { always: None });
 
     scene.to("denied with words");
