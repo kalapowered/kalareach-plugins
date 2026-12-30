@@ -6,7 +6,7 @@
 
 use crate::say::{self, How, Said};
 use crate::screen;
-use crate::shown::Screen;
+use crate::shown::{PICTURE, Turn};
 use kr_plugin::time::{Duration, Instant, sleep};
 
 const SHIFT_TAB: &[u8] = b"\x1b[Z";
@@ -19,7 +19,7 @@ const ESC: &[u8] = b"\x1b";
 const DRAW: Duration = Duration::from_secs(3);
 
 /// Looks until the screen says something, and gives that.
-async fn seen<T>(screen: &Screen, look: impl Fn(&[String]) -> Option<T>) -> Option<T> {
+async fn seen<T>(screen: &Turn, look: impl Fn(&[String]) -> Option<T>) -> Option<T> {
     let end = Instant::now() + DRAW;
     loop {
         if let Some(found) = look(&screen.rows()) {
@@ -28,11 +28,11 @@ async fn seen<T>(screen: &Screen, look: impl Fn(&[String]) -> Option<T>) -> Opti
         if Instant::now() > end {
             return None;
         }
-        sleep(Duration::from_millis(40)).await;
+        sleep(PICTURE).await;
     }
 }
 
-async fn press(screen: &Screen, key: &[u8]) -> Option<()> {
+async fn press(screen: &Turn, key: &[u8]) -> Option<()> {
     screen.press(key).await.then_some(())?;
     // One key at a time, or Claude Code takes them for a paste.
     sleep(Duration::from_millis(30)).await;
@@ -40,7 +40,7 @@ async fn press(screen: &Screen, key: &[u8]) -> Option<()> {
 }
 
 /// Goes round the modes until the footer shows the one that is wanted. Gives the one that was on.
-pub async fn mode(screen: &Screen, want: &str) -> Option<&'static str> {
+pub async fn mode(screen: &Turn, want: &str) -> Option<&'static str> {
     let from = seen(screen, screen::mode).await?;
     let mut now = from;
     for _ in 0..screen::MODES.len() {
@@ -54,13 +54,13 @@ pub async fn mode(screen: &Screen, want: &str) -> Option<&'static str> {
 }
 
 /// Opens a picker by its command.
-async fn open(screen: &Screen, command: &str, at: How) -> Option<()> {
+async fn open(screen: &Turn, command: &str, at: How) -> Option<()> {
     let said = say::message(screen, command, &[], at).await;
     matches!(said, Said::Sent).then_some(())
 }
 
 /// Picks the model with this name, for this session.
-pub async fn model(screen: &Screen, name: &str, at: How) -> Option<()> {
+pub async fn model(screen: &Turn, name: &str, at: How) -> Option<()> {
     open(screen, "/model", at).await?;
     let (names, at) = seen(screen, screen::models).await?;
     let Some(want) = names.iter().position(|row| row == name) else {
@@ -81,7 +81,7 @@ pub async fn model(screen: &Screen, name: &str, at: How) -> Option<()> {
 
 /// Takes what the picker stands on, for this session. With a conversation that has to be read
 /// again for it, Claude Code asks whether it really should, and the person has said so.
-async fn for_this_session(screen: &Screen) -> Option<()> {
+async fn for_this_session(screen: &Turn) -> Option<()> {
     press(screen, b"s").await?;
     let asks = seen(screen, |rows| {
         if screen::asks_to_switch(rows) {
@@ -98,14 +98,14 @@ async fn for_this_session(screen: &Screen) -> Option<()> {
 }
 
 /// Turns Ultracode on or off, for this session. Claude Code takes this while it works, too.
-pub async fn ultracode(screen: &Screen, on: bool, at: How) -> Option<()> {
+pub async fn ultracode(screen: &Turn, on: bool, at: How) -> Option<()> {
     let command = if on { "/effort ultracode" } else { "/effort ultracode off" };
     open(screen, command, at).await?;
     seen(screen, |rows| screen::ultracode(rows).filter(|is| *is == on)).await.map(|_| ())
 }
 
 /// Picks the effort, for this session.
-pub async fn effort(screen: &Screen, level: &str, at: How) -> Option<()> {
+pub async fn effort(screen: &Turn, level: &str, at: How) -> Option<()> {
     let want = screen::EFFORTS.iter().position(|one| *one == level)?;
     open(screen, "/effort", at).await?;
     let at = seen(screen, screen::effort).await?;

@@ -3,16 +3,32 @@
 //! The screen of Claude Code as it is now, and its keyboard.
 
 use crate::screen;
-use kr_plugin::api::{Not, Os, Type, Typed};
-use kr_plugin::sync::Mutex;
+use kr_plugin::api::{Not, Only, Os, Type, Typed};
+use kr_plugin::sync::{Mutex, OwnedMutexGuard};
+use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Cx, Keyboard, path};
 use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// How long what is typed may wait for the keyboard. A person's wish has 40 seconds in all.
 const TURN: Duration = Duration::from_secs(30);
+/// The time between two pictures of the screen.
+pub const PICTURE: Duration = Duration::from_millis(40);
+/// How long a key waits for a moment in which the rows that it is for stand still.
+const STILL: Duration = Duration::from_secs(2);
+
+/// What is typed is for this, and ends with it.
+#[derive(Clone, Debug)]
+pub enum On {
+    /// A person's wish.
+    Person { person: u64 },
+    /// The answer to a question.
+    Answer { ask: String },
+    /// The person's last Stop, until they wish or type something: only the key that stops.
+    Stop,
+}
 
 #[derive(Clone)]
 pub struct Screen {
@@ -25,12 +41,6 @@ pub struct Screen {
     pub ended: Rc<Cell<bool>>,
     /// Held while something is typed, so that two things never mix.
     typing: Arc<Mutex<()>>,
-}
-
-/// The keyboard is ours for as long as this is kept.
-pub struct Turn {
-    _ours: kr_plugin::sync::OwnedMutexGuard<()>,
-    _keyboard: Keyboard,
 }
 
 impl Screen {
@@ -76,24 +86,80 @@ impl Screen {
     }
 
     /// Waits until nothing else types. None if that takes too long.
-    pub async fn turn(&self) -> Option<Turn> {
+    pub async fn turn(&self, on: On) -> Option<Turn> {
         let ours = Arc::clone(&self.typing).lock_owned().await;
         let keyboard = self.cx.keyboard(TURN).await?;
-        Some(Turn { _ours: ours, _keyboard: keyboard })
+        Some(Turn { screen: self.clone(), on, _keyboard: keyboard, _ours: ours })
     }
+}
 
-    /// Types keys for this Claude Code and nothing else. False once it reads no more: what it
-    /// hadn't read is gone then, and no shell behind it gets it.
+/// The keyboard is ours for as long as this is kept.
+pub struct Turn {
+    screen: Screen,
+    on: On,
+    _keyboard: Keyboard,
+    _ours: OwnedMutexGuard<()>,
+}
+
+impl Deref for Turn {
+    type Target = Screen;
+
+    fn deref(&self) -> &Screen {
+        &self.screen
+    }
+}
+
+impl Turn {
+    /// Types keys for this Claude Code and nothing else, for what it shows now. False once it reads
+    /// no more: what it hadn't read is gone then, and no shell behind it gets it.
     pub async fn press(&self, keys: &[u8]) -> bool {
-        self.type_as(keys, Type::default()).await.is_ok()
+        self.press_on(keys, |_| true).await.is_ok()
     }
 
-    /// The same for more than keys, or with a guard. Says why nothing more was typed.
-    pub async fn type_as(&self, bytes: &[u8], how: Type) -> Result<(), Not> {
-        match self.cx.type_if(bytes, how).await {
-            Typed::Read => Ok(()),
-            Typed::No { why } => Err(why),
-            Typed::Part { .. } | Typed::Unknown => Err(Not::Late),
+    /// The same, as long as this is so. It is looked at once more in the step in which the key is
+    /// typed: by the rows that say what would take it.
+    pub async fn press_on(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Result<(), Not> {
+        let end = Instant::now() + STILL;
+        loop {
+            let rows = self.rows();
+            if !so(&rows) {
+                return Err(Not::Screen);
+            }
+            match self.type_as(keys, Type { only: self.stands(&rows), ..Type::default() }).await {
+                Typed::Read => return Ok(()),
+                Typed::No { why: Not::Screen } if Instant::now() < end => sleep(PICTURE).await,
+                Typed::No { why } => return Err(why),
+                Typed::Part { .. } | Typed::Unknown => return Err(Not::Late),
+            }
         }
+    }
+
+    /// Types words into the prompt that these rows show. A dialog that opens meanwhile ends it.
+    pub async fn write(&self, words: &str, unless: Vec<String>) -> Typed {
+        let end = Instant::now() + STILL;
+        loop {
+            let only = self.stands(&self.rows());
+            let unless = unless.clone();
+            let how = Type { words: true, by_hand: true, only, unless, ..Type::default() };
+            match self.type_as(words.as_bytes(), how).await {
+                Typed::No { why: Not::Screen } if Instant::now() < end => sleep(PICTURE).await,
+                typed => return typed,
+            }
+        }
+    }
+
+    async fn type_as(&self, bytes: &[u8], how: Type) -> Typed {
+        let person = match &self.on {
+            On::Person { person } => Some(*person),
+            On::Answer { .. } | On::Stop => None,
+        };
+        self.cx.type_if(bytes, Type { person, ..how }).await
+    }
+
+    /// The rows that say what takes a key now, as they stand on the screen itself.
+    fn stands(&self, rows: &[String]) -> Only {
+        let view = self.cx.screen();
+        let at = screen::takes_keys(rows).into_iter().filter_map(|at| u16::try_from(at).ok());
+        Only { rows: at.map(|at| (at, view.row(at).to_owned())).collect(), ..Only::default() }
     }
 }

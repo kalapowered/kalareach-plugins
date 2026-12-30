@@ -270,6 +270,19 @@ fn box_of(rows: &[String]) -> Option<(usize, usize)> {
     Some((rows[..bottom].iter().rposition(rule)?, bottom))
 }
 
+/// The rows that say what takes a key now: the prompt between its rules, or else the row with the
+/// cursor of what is in front of it and the last ones that are drawn. None of them counts seconds.
+pub fn takes_keys(rows: &[String]) -> Vec<usize> {
+    if let Some((top, bottom)) = box_of(rows).filter(|_| input(rows)) {
+        return (top..=bottom).collect();
+    }
+    let drawn = |at: &usize| !rows[*at].trim().is_empty();
+    let mut at: Vec<usize> = (0..rows.len()).rev().filter(drawn).take(2).collect();
+    let cursor = rows.iter().rposition(|row| row.trim_start().starts_with('❯'));
+    at.extend(cursor.filter(|cursor| !at.contains(cursor)));
+    at
+}
+
 /// What stands in the prompt, as words only and with its sign, if the prompt is on the screen.
 pub fn prompt(rows: &[String]) -> Option<String> {
     let (top, bottom) = box_of(rows)?;

@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The questions with a yes and a no that no hook reports: whether to trust a folder, which Claude
+//! Code asks before it starts, and whether auto mode is to be the default. They can be answered
+//! from a phone: the keys go to the dialog while it is in front.
+
+use crate::follow::Follow;
+use crate::say;
+use crate::screen::{self, AUTO, TRUST_ALL, YesNo};
+use crate::shown::{PICTURE, Screen, Turn};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Choice, Question, What};
+use kr_plugin::sync::oneshot;
+use kr_plugin::time::{Duration, Instant, sleep};
+use kr_plugin::{AskTicket, Cx, path, select, spawn};
+
+/// This much of an answer tells it from the other one.
+const START: usize = 10;
+/// How long the screen may take to follow a key.
+const FOLLOWS: Duration = Duration::from_secs(3);
+
+impl Follow {
+    /// Puts the question on the phone and in the conversation. Sending on the returned end says that
+    /// it was answered at the terminal.
+    pub fn ask_yes_no(&self, asks: &'static YesNo, id: String) -> oneshot::Sender<()> {
+        let rows = self.screen.rows();
+        let (title, beside) = if *asks == AUTO {
+            let title = "Make auto mode your default permission mode?".to_owned();
+            (title, screen::auto_facts(&rows))
+        } else {
+            let whole = screen::repository(&rows).filter(|_| *asks == TRUST_ALL);
+            let whole = whole.map(|path| format!("the repository {path}"));
+            let place = whole.unwrap_or_else(|| self.named(self.process.folder.as_deref()));
+            (format!("Do you trust the files in {place}?"), screen::trust_facts(&rows))
+        };
+        let item = format!("ask:{id}");
+        let (cx, detail) = (self.cx.clone(), String::new());
+        let line = What::Asked { ask: id.clone(), title: title.clone(), detail, reply: None };
+        cx.put(item.clone(), line);
+        let what = question(format!("{title}{beside}"), asks);
+        let ask = Ask { id: id.clone(), name: None, folder: None, what, files: None, hook: None };
+        let ticket = cx.ask(ask);
+        let (settle, settled) = oneshot::channel();
+        let asked = Asked { id, item, title };
+        spawn(wait(cx, self.screen.clone(), asks, ticket, settled, asked));
+        settle
+    }
+
+    fn named(&self, folder: Option<&str>) -> String {
+        match folder {
+            Some(folder) if path::here().below(folder, &self.home) == Some("") => {
+                "your home folder".to_owned()
+            }
+            Some(folder) => folder.to_owned(),
+            None => "this folder".to_owned(),
+        }
+    }
+}
+
+struct Asked {
+    id: String,
+    item: String,
+    title: String,
+}
+
+fn question(text: String, asks: &YesNo) -> AskWhat {
+    let choice = |id: &str, name: &str| Choice {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        detail: String::new(),
+    };
+    let question = Question {
+        id: "yes-no".to_owned(),
+        text,
+        choices: vec![choice("yes", asks.yes), choice("no", asks.no)],
+        many: false,
+        free: false,
+        secret: false,
+    };
+    AskWhat::Question { questions: vec![question] }
+}
+
+/// Whether the answer is yes, if it is one of the two.
+fn wanted(answer: &Answer) -> Option<bool> {
+    match answer {
+        Answer::Allow { .. } => Some(true),
+        Answer::Deny { .. } => Some(false),
+        Answer::Replies { replies } => match replies.first()?.choices.first()?.as_str() {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        },
+    }
+}
+
+async fn wait(
+    cx: Cx,
+    screen: Screen,
+    asks: &'static YesNo,
+    mut ticket: AskTicket,
+    // Kept to the end: once it is gone, the watcher knows that this question is over.
+    mut settled: oneshot::Receiver<()>,
+    asked: Asked,
+) {
+    let Asked { id, item, title } = asked;
+    let reply = select! {
+        biased;
+        _ = &mut settled => None,
+        reply = ticket.reply() => reply,
+    };
+    let said = match reply {
+        None => {
+            ticket.answered_here("Answered in Terminal");
+            "Answered in Terminal"
+        }
+        Some(reply) => {
+            let turn = screen.turn(reply.on()).await;
+            match (wanted(&reply.answer), turn) {
+                (Some(yes), Some(screen)) if choose(&screen, asks, yes).await => {
+                    reply.taken();
+                    if yes { asks.yes } else { asks.no }
+                }
+                _ => {
+                    reply.refused("That didn't work. Answer it in Terminal.");
+                    "Not answered"
+                }
+            }
+        }
+    };
+    let reply = Some(said.to_owned());
+    cx.put(item, What::Asked { ask: id, title, detail: String::new(), reply });
+}
+
+/// Moves the cursor to the answer and presses Enter. It presses Enter only while the dialog is in
+/// front and the cursor is seen on that answer. A later Claude Code that draws it otherwise is left
+/// to the person.
+async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> bool {
+    let words = say::packed(if yes { asks.yes } else { asks.no });
+    let arrow: &[u8] = if yes == asks.yes_first { b"\x1b[A" } else { b"\x1b[B" };
+    let on = |rows: &[String]| screen::dialog(rows).is_some_and(|one| one.asks == Some(asks));
+    // Both from one look. A narrow terminal breaks an answer, and shows its start beside the
+    // cursor.
+    let cursor = |rows: &[String]| screen::cursor(rows).filter(|_| on(rows));
+    for _ in 0..3 {
+        let Some(at) = cursor(&screen.rows()) else { return false };
+        let start = at.trim_start_matches('❯');
+        let same = |rows: &[String]| cursor(rows).as_ref() == Some(&at);
+        if at.contains(&words) || start.chars().count() >= START && words.starts_with(start) {
+            // "No" ends Claude Code, and its screen then stays as it was.
+            return screen.press_on(b"\r", same).await.is_ok()
+                && until(|| !on(&screen.rows()) || screen.ended.get()).await;
+        }
+        if screen.press_on(arrow, same).await.is_err() {
+            return false;
+        }
+        until(|| cursor(&screen.rows()).is_some_and(|now| now != at)).await;
+    }
+    false
+}
+
+async fn until(done: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + FOLLOWS;
+    while !done() {
+        if Instant::now() > end {
+            return false;
+        }
+        sleep(PICTURE).await;
+    }
+    true
+}

@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Stop, and the messages that waited then. Esc alone would run them at once, so Stop first takes
+//! them back into the box, as Up does at the desk, and clears it. Where that can't be, as under a
+//! dialog, it presses Esc again until nothing runs. Nothing sends them then until the person says
+//! so. What it takes to send one is kept with its row.
+
+use crate::follow::{Back, Follow, Msg, Now, Waiting};
+use crate::say::{How, Said, UNTAKEN};
+use crate::shown::{On, Screen, Turn};
+use crate::transcript::Typed;
+use crate::{say, screen};
+use kr_plugin::api::talk::Why;
+use kr_plugin::api::{Did, Message};
+use kr_plugin::sync::{mpsc, oneshot};
+use kr_plugin::time::{Duration, Instant, now, sleep};
+use kr_plugin::{Cx, Done, no, spawn};
+use std::cell::Cell;
+
+const UP: &[u8] = b"\x1b[A";
+const DOWN: &[u8] = b"\x1b[B";
+const ESC: &[u8] = b"\x1b";
+/// Puts a half-typed line aside, and brings it back.
+const STASH: &[u8] = b"\x13";
+const CLEAR: &[u8] = b"\x03";
+
+/// How long Claude Code may take to close what stood over its prompt after Esc, to begin what
+/// waited, and to end a turn that a command holds up.
+const CLOSES: Duration = Duration::from_millis(400);
+const BEGINS: Duration = Duration::from_millis(150);
+/// How long it may take to show what a key did, on a computer that is busy.
+const SLOW: Duration = Duration::from_millis(1500);
+const ENDS: Duration = Duration::from_secs(4);
+
+/// Who stops Claude Code.
+#[derive(Clone, Copy, PartialEq)]
+pub enum By {
+    Button,
+    /// Esc as a key, which closes what stands over the prompt and no more.
+    Key,
+    /// A turn began by itself after a person's stop.
+    Itself,
+}
+
+enum Stopped {
+    Rests,
+    GoesOn,
+    /// Claude Code isn't in front.
+    Gone,
+    /// Something else is on the screen.
+    Elsewhere(&'static str),
+}
+
+type Follower = mpsc::WeakUnboundedSender<Msg>;
+
+fn tell(me: &Follower, message: Msg) {
+    if let Some(me) = me.upgrade() {
+        let _ = me.send(message);
+    }
+}
+
+/// The number of the next message that is typed.
+pub fn serial() -> u64 {
+    thread_local!(static SERIAL: Cell<u64> = const { Cell::new(0) });
+    SERIAL.replace(SERIAL.get() + 1)
+}
+
+/// How things are, for whoever has the keyboard in hand: neither a stop nor a button that changes
+/// the conversation comes between this and what is typed then.
+pub async fn now_of(me: &Follower) -> Option<Now> {
+    let (reply, answer) = oneshot::channel();
+    tell(me, Msg::Now(reply));
+    answer.await.ok()
+}
+
+/// Types a phone's message, told to the follower first, so that it knows it when Claude Code
+/// writes it down. `id` is the row of a message that was held.
+pub async fn type_told(
+    screen: &Turn,
+    me: &Follower,
+    id: Option<String>,
+    (text, files): (&str, &[String]),
+    how: How,
+) -> Said {
+    let serial = serial();
+    let held = id.is_some();
+    let words = say::typed(text).trim().to_owned();
+    // A command that was held, sent at rest.
+    let command = held && how.idle && words.starts_with(['/', '!']);
+    let typed = Typed { serial, id, words, files: files.to_vec(), at: now(), taken: false };
+    let (heard, told) = oneshot::channel();
+    tell(me, Msg::Typing(typed, heard));
+    let _ = told.await;
+    let said = say::message(screen, text, files, how).await;
+    let in_box = match said {
+        Said::Sent => {
+            tell(me, Msg::Sent { serial, command });
+            return said;
+        }
+        // A held message would be there twice, and one that was stopped isn't wanted, so the box is
+        // emptied of it where that is sure.
+        Said::Kept if held => !say::take_out(screen, how.idle).await,
+        Said::Stopped => !say::take_out(screen, how.idle).await,
+        _ => false,
+    };
+    tell(me, Msg::Unsent { serial, in_box });
+    said
+}
+
+/// What waits in Claude Code's queue now, and whether it works.
+async fn look(me: &Follower) -> Waiting {
+    let (reply, answer) = oneshot::channel();
+    tell(me, Msg::Queue(reply));
+    answer.await.unwrap_or_default()
+}
+
+/// The same, once what a phone sent just before is written down.
+async fn waiting(me: &Follower) -> Waiting {
+    let end = Instant::now() + say::DRAW;
+    loop {
+        let waiting = look(me).await;
+        if !waiting.coming || Instant::now() > end {
+            return waiting;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// What stands in the box at the desk, if it is these words: a long message shows its end, and a
+/// picture alone has no words to look for. `was`: what stood there before. If that was somebody's,
+/// it has to be all of the words, or a draft that ends the same would count.
+fn in_box(screen: &Screen, words: &str, was: Option<&str>) -> Option<String> {
+    let words = say::typed(words);
+    let end = say::tail(&words);
+    let clean = was.is_none_or(say::empty);
+    let these = |held: &String| match end.is_empty() {
+        true => clean && held.contains("[image#"),
+        false if clean => held.ends_with(&end) || say::pasted_in(held),
+        false => was != Some(held) && held.strip_prefix('❯') == Some(&say::packed(&words)),
+    };
+    screen::prompt(&screen.rows()).filter(these)
+}
+
+/// Takes what waits into the box, as Up does at the desk. Gives what the box shows then.
+async fn take_back(
+    screen: &Turn,
+    me: &Follower,
+    waits: &Waiting,
+) -> Option<String> {
+    let last = waits.queued.last()?;
+    if !screen.press(UP).await {
+        return None;
+    }
+    // Claude Code writes down each message that it takes back.
+    let until = Instant::now() + say::DRAW;
+    while Instant::now() < until {
+        sleep(Duration::from_millis(100)).await;
+        let now = look(me).await;
+        // It began them before the key came, which then only recalls the last one.
+        if now.left > waits.left {
+            break;
+        }
+        if now.queued.is_empty()
+            && let Some(back) = in_box(screen, last, None)
+        {
+            return Some(back);
+        }
+    }
+    // Up did something else, such as recall an earlier message: undo it.
+    screen.press(DOWN).await;
+    None
+}
+
+/// Whether there is something for an Esc to end. At rest two of them open the list of what to go
+/// back to, so only a person's first may go where that isn't sure. What just began takes a moment
+/// to show.
+async fn has_work(screen: &Screen, me: &Follower, by: By, first: bool) -> bool {
+    let until = Instant::now() + CLOSES;
+    loop {
+        let now = look(me).await;
+        // The person has said something meanwhile.
+        if by == By::Itself && !now.halted {
+            return false;
+        }
+        // Twice in a row, such as from two phones, is too much where it isn't sure.
+        let unsure = first && !now.just && (!now.rests || !screen::input(&screen.rows()));
+        if now.works || now.begun.is_some() || unsure {
+            return true;
+        }
+        if Instant::now() > until {
+            return false;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// What an Esc came to.
+enum After {
+    Rests,
+    /// It only closed something in front of the work, or Claude Code went on with what waited.
+    Again,
+    GoesOn,
+}
+
+/// `over`: something stood over the prompt. `before`: how things were. `was`: what stood in the
+/// box.
+async fn after_esc(
+    screen: &Screen,
+    me: &Follower,
+    over: bool,
+    before: &Waiting,
+    was: Option<&str>,
+) -> After {
+    let pressed = Instant::now();
+    loop {
+        sleep(Duration::from_millis(50)).await;
+        let now = look(me).await;
+        let back = now.begun.as_ref().and_then(|last| in_box(screen, last, was));
+        // The next turn: for what waited, or because work in the background has ended.
+        let unasked = now.unasked > before.unasked;
+        let quiet = !now.works && now.queued.is_empty() && now.begun.is_none() && !unasked;
+        if back.is_some() || quiet {
+            return After::Rests;
+        }
+        let since = pressed.elapsed();
+        if (now.left > before.left || unasked) && since > BEGINS {
+            return After::Again;
+        }
+        // What still waits may take longer to begin on a computer that is busy.
+        let calm = if now.queued.is_empty() { CLOSES } else { SLOW };
+        if since > calm && !now.works {
+            return After::Rests;
+        }
+        // Not before the key has done something: the next one would come too late, and be one of
+        // two at rest.
+        let closed = screen::input(&screen.rows());
+        if over && since > if closed { calm } else { SLOW } {
+            return After::Again;
+        }
+        if since > ENDS {
+            return After::GoesOn;
+        }
+    }
+}
+
+/// Empties the box of these words. Just after an Esc, Claude Code may still take this key for the
+/// turn that it stopped, so it is pressed once more. Never a third time: two on an empty box quit.
+async fn clear(screen: &Turn, words: &Option<String>) -> bool {
+    let gone = |rows: &[String]| screen::prompt(rows) != *words;
+    for _ in 0..2 {
+        sleep(CLOSES).await;
+        // Only with the words in the box: on an empty one this key is the first of two that quit.
+        if screen.press_on(CLEAR, |rows| !gone(rows)).await.is_err() {
+            return false;
+        }
+        if say::until(screen, SLOW, gone).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// Stops Claude Code, and what waited doesn't run after it.
+async fn stop_all(
+    screen: &Turn,
+    me: &Follower,
+    // Whether the phones can show a held message as one: an app from before shows it as one that
+    // waits, with no way to send it.
+    (by, draft, holds): (By, bool, bool),
+    back: &mut Back,
+) -> Stopped {
+    let mut now = waiting(me).await;
+    // Claude Code takes what still waits after an Esc, one after another or all at once, also the
+    // news of what ended in the background. Stopped again before it has answered, it puts a
+    // person's words back into the box.
+    let mut most = now.queued.len() + 5;
+    // What began by itself may only be stopped, by the key that stops.
+    let person = by != By::Itself;
+    let (mut boxed, mut aside, mut up, mut first) = (None, false, person, person);
+    let stopped = loop {
+        // The person has said something meanwhile, and that turn is theirs.
+        if by == By::Itself && !now.halted {
+            break Stopped::Rests;
+        }
+        let rows = screen.rows();
+        let over = !screen::input(&rows);
+        // Under a dialog nobody sees the box, and the keys at the desk tell whether it is empty.
+        let mut was = screen::prompt(&rows).or_else(|| draft.then(String::new));
+        // Where a dialog takes the keys, Up moves in it. What can't all be held stays with Claude
+        // Code, which has more of it than kr.
+        if !over && up && now.keeps && !now.queued.is_empty() {
+            up = false;
+            // What somebody left in the box at the desk is put aside and stays. Where a draft is
+            // put aside already that would lose it, and then nothing can come back into the box.
+            let theirs = was.as_deref().is_some_and(|held| !say::empty(held));
+            if theirs && !say::stashed(&rows) {
+                if !screen.press(STASH).await {
+                    break Stopped::Gone;
+                }
+                aside = true;
+                sleep(Duration::from_millis(150)).await;
+                was = screen::prompt(&screen.rows());
+            }
+            if was.as_deref().is_none_or(say::empty) {
+                boxed = take_back(screen, me, &now).await;
+                now = look(me).await;
+            }
+        }
+        // As a key it goes where the person sends it.
+        let key = first && by == By::Key;
+        let after = match key || has_work(screen, me, by, first).await {
+            false => After::Rests,
+            true if !screen.press(ESC).await => break Stopped::Gone,
+            true => after_esc(screen, me, over, &now, was.as_deref()).await,
+        };
+        (first, most) = (false, most - 1);
+        now = look(me).await;
+        match after {
+            After::Again if most > 0 => {}
+            After::Again | After::GoesOn => break Stopped::GoesOn,
+            After::Rests => {
+                if boxed.is_none() {
+                    let last = now.begun.as_ref();
+                    boxed = last.and_then(|last| in_box(screen, last, was.as_deref()));
+                }
+                break Stopped::Rests;
+            }
+        }
+    };
+    if boxed.is_some() {
+        *back = Back::InBox;
+        // These words are the person's now: the next message mustn't take them for its own.
+        *screen.last.borrow_mut() = None;
+        let rests = matches!(stopped, Stopped::Rests);
+        if holds && now.keeps && rests && clear(screen, &boxed).await {
+            *back = Back::Held;
+        }
+    }
+    // Where something stands in the box, this key would put that aside and lose what is aside.
+    if aside && screen::prompt(&screen.rows()).is_some_and(|held| say::empty(&held)) {
+        screen.press(STASH).await;
+    }
+    stopped
+}
+
+impl Follow {
+    /// Stops Claude Code, and nothing that waits runs after it. `wish`: the person's, unless a turn
+    /// that began by itself is stopped.
+    pub async fn stop(&mut self, by: By, wish: Option<(u64, Done)>) {
+        let closes = by == By::Key
+            && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
+        if by != By::Itself && !closes {
+            self.stops += 1;
+            self.halted |= self.working.is_some() || !self.asks.is_empty();
+            self.drop_waiting(UNTAKEN);
+            self.keep();
+        }
+        let halts = self.halted;
+        let (screen, me, holds) = (self.screen.clone(), self.me.clone(), self.cx.shows_held());
+        let (on, done) = match wish {
+            Some((person, done)) => (On::Person { person }, Some(done)),
+            None => (On::Stop, None),
+        };
+        spawn(async move {
+            // Nothing else is being typed once this has the keyboard, and then it is known what
+            // waits.
+            let stopped = match screen.turn(on).await {
+                None => Stopped::Gone,
+                Some(screen) if closes => match screen.press(ESC).await {
+                    true => Stopped::Rests,
+                    false => Stopped::Gone,
+                },
+                Some(screen) => match now_of(&me).await {
+                    None => Stopped::Gone,
+                    // Its keys would reach another conversation, or close the list.
+                    Some(Now { elsewhere: Some(why), .. }) => Stopped::Elsewhere(why),
+                    Some(now) => {
+                        let mut back = Back::Begun;
+                        tell(&me, Msg::Taking { halts: halts && by != By::Itself });
+                        let how = (by, now.draft, holds);
+                        let stopped = stop_all(&screen, &me, how, &mut back).await;
+                        let rests = matches!(stopped, Stopped::Rests);
+                        tell(&me, Msg::Took { back, rests });
+                        stopped
+                    }
+                },
+            };
+            let Some(done) = done else { return };
+            let _ = done.send(match stopped {
+                Stopped::Rests => Did::Done,
+                Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
+                Stopped::Gone => no(Why::Gone, "Claude Code isn't in front now."),
+                Stopped::Elsewhere(why) => no(Why::NotNow, why),
+            });
+        });
+    }
+
+    /// "Send" on a held message: Claude Code takes it at once, or queues it if it works again. It is
+    /// held again where that fails.
+    pub async fn send_held(&mut self, person: u64, id: String, done: Done) {
+        if let Some(why) = self.held().await {
+            self.cx.hold(&id);
+            let _ = done.send(no(Why::NotNow, why));
+            return;
+        }
+        let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
+        let stops = self.stops;
+        spawn(async move {
+            let got = match screen.turn(On::Person { person }).await {
+                Some(screen) => claimed(&cx, &screen, &me, &id, stops).await,
+                None => Err(no(Why::NotNow, "Claude Code is busy. Try again.")),
+            };
+            if got.is_err() && cx.waiting(&id).is_some() {
+                cx.hold(&id);
+            }
+            let _ = done.send(got.map_or_else(|why| why, say::did));
+        });
+    }
+}
+
+/// Types a message that was held, if it may be sent now.
+async fn claimed(
+    cx: &Cx,
+    screen: &Turn,
+    me: &Follower,
+    id: &str,
+    stops: u64,
+) -> Result<Said, Did> {
+    let now = now_of(me).await;
+    if now.as_ref().is_some_and(|now| now.stops != stops) {
+        return Err(no(Why::NotNow, UNTAKEN));
+    }
+    let Some(Now { conversation: Some(conversation), elsewhere: None, draft, idle, .. }) = now
+    else {
+        let text = "Claude Code is in another conversation, so this wasn't sent.";
+        return Err(no(Why::NotNow, text));
+    };
+    let message = cx.claim(id, &conversation)?;
+    let files = files_of(&message);
+    cx.sending(id);
+    let what = (message.said.text.as_str(), files.as_slice());
+    let how = How { draft, idle, now: false };
+    Ok(type_told(screen, me, Some(id.to_owned()), what, how).await)
+}
+
+/// The files of a message that waits, as the phone sent them.
+fn files_of(message: &Message) -> Vec<String> {
+    message.said.files.iter().map(|file| file.path.clone()).collect()
+}

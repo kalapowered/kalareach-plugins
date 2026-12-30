@@ -3,15 +3,14 @@
 //! Which models and commands this Claude Code has: what it answers a program that drives it, with
 //! no call to a model. The person's own commands and skills are in it.
 
-use crate::really::away;
-use crate::system::Program;
+use kr_plugin::api::{Process, Run};
+use kr_plugin::io::{AsyncBufReadExt, BufReader};
+use kr_plugin::{fs, path, process};
 use serde_json::{Value, json};
-use std::path::Path;
-use std::process::Stdio;
-use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
-use tokio::time::timeout;
+use std::collections::BTreeMap;
+
+/// How long it may take to answer, in milliseconds.
+const ANSWERS: u32 = 20_000;
 
 #[derive(Clone, Default, Debug)]
 pub struct Model {
@@ -45,56 +44,77 @@ pub struct Catalog {
 }
 
 /// `config` is Claude Code's own folder, where the person's commands for every project are.
-pub async fn fetch(program: Program, folder: &Path, config: &Path) -> Option<Catalog> {
-    let mut command = Command::new(&program.path);
-    // Installed with npm, it is a script that node runs.
-    let runtime = program.path.file_stem().is_some_and(|name| name == "node" || name == "bun");
-    if runtime {
-        command.arg(program.args.get(1)?);
-    }
-    command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json"]);
-    command.args(["--verbose", "--strict-mcp-config", "--no-session-persistence"]);
-    // Only a list is wanted: nothing of the person's runs for it.
-    command.args(["--settings", r#"{"disableAllHooks":true}"#]);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("CLAUDE_CODE") || name == "CLAUDECODE" {
-            command.env_remove(name);
-        }
-    }
-    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped());
-    command.stderr(Stdio::null()).kill_on_drop(true);
-    let ask = async {
-        let mut child = command.spawn().ok()?;
-        let request = json!({
-            "type": "control_request",
-            "request_id": "1",
-            "request": { "subtype": "initialize" },
-        });
-        let mut stdin = child.stdin.take()?;
-        stdin.write_all(format!("{request}\n").as_bytes()).await.ok()?;
-        let mut lines = BufReader::new(child.stdout.take()?).lines();
-        while let Some(line) = lines.next_line().await.ok()? {
-            let record: Value = serde_json::from_str(&line).unwrap_or_default();
-            if record["type"] == "control_response" {
-                return Some(read(&record["response"]["response"]));
-            }
-        }
-        None
+pub async fn fetch(process: &Process, folder: &str, config: &str) -> Option<Catalog> {
+    let args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        // Only a list is wanted: nothing of the person's runs for it.
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ];
+    let run = Run {
+        args: args.map(str::to_owned).to_vec(),
+        folder: folder.to_owned(),
+        set: BTreeMap::new(),
+        unset: ["CLAUDE_CODE*", "CLAUDECODE"].map(str::to_owned).to_vec(),
+        within: ANSWERS,
     };
-    let mut catalog: Catalog = timeout(Duration::from_secs(20), ask).await.ok()??;
+    let request = json!({
+        "type": "control_request",
+        "request_id": "1",
+        "request": { "subtype": "initialize" },
+    });
+    let output = process::start(run, format!("{request}\n").as_bytes()).await.ok()?;
+    let mut lines = BufReader::new(output).lines();
+    let mut catalog = loop {
+        let record: Value =
+            serde_json::from_str(&lines.next_line().await.ok()??).unwrap_or_default();
+        if record["type"] == "control_response" {
+            break read(&record["response"]["response"]);
+        }
+    };
+    let places = commands_in(folder, config).await;
     for own in &mut catalog.commands {
-        own.skill = !written(&own.name, folder, config);
+        own.skill = !written(&own.name, &places).await;
     }
     Some(catalog)
 }
 
+/// The folders of commands that somebody wrote: the person's, and those of the project.
+async fn commands_in(folder: &str, config: &str) -> Vec<String> {
+    let paths = path::here();
+    let mut places = vec![paths.join(config, "commands")];
+    let mut above = Some(folder);
+    while let Some(folder) = above {
+        places.push(paths.join(&paths.join(folder, ".claude"), "commands"));
+        above = paths.parent(folder);
+    }
+    let mut there = Vec::new();
+    for place in places {
+        if fs::exists(&place).await {
+            there.push(place);
+        }
+    }
+    there
+}
+
 /// Whether this is a command that somebody wrote: it is a file in a `commands` folder. Claude
-/// Code's list doesn't say which of them are skills. A project names its own, and so may name one
-/// as if it were on another computer.
-fn written(name: &str, folder: &Path, config: &Path) -> bool {
-    let file = format!("{}.md", name.replace(':', "/"));
-    let places = folder.ancestors().map(|above| above.join(".claude")).chain([config.into()]);
-    places.map(|place| place.join("commands").join(&file)).any(|at| !away(&at) && at.is_file())
+/// Code's list doesn't say which of them are skills.
+async fn written(name: &str, places: &[String]) -> bool {
+    let paths = path::here();
+    for place in places {
+        let folder = name.split(':').fold(place.clone(), |folder, part| paths.join(&folder, part));
+        if fs::exists(&format!("{folder}.md")).await {
+            return true;
+        }
+    }
+    false
 }
 
 /// Takes the lists out of the answer. The rest of it is about the account, and stays there.
