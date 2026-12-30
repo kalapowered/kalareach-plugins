@@ -5,6 +5,7 @@
 
 use crate::api::Os;
 use crate::instance::HERE;
+use crate::text;
 
 /// The rules of one system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,55 @@ impl Paths {
         let end = folder.as_bytes().last().is_some_and(|last| self.splits(*last));
         let between = if end { String::new() } else { self.separator().to_string() };
         format!("{folder}{between}{name}")
+    }
+
+    /// A path in full, as a program that works in `folder` means it. One that we can't be sure of
+    /// stays as it is.
+    pub fn resolved(self, path: &str, folder: &str) -> String {
+        let unsure = path.starts_with('~') || path.trim() != path;
+        if unsure || !self.is_full(folder) { path.to_owned() } else { self.join(folder, path) }
+    }
+
+    /// The address of a file: "file:///home/me/a%20b". None if the path isn't a full one.
+    pub fn to_address(self, path: &str) -> Option<String> {
+        if !self.is_full(path) {
+            return None;
+        }
+        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+        let slashes = if self.0 == Os::Windows { path.replace('\\', "/") } else { path.to_owned() };
+        // "//server/share" names the server itself, and "C:/x" needs one more slash before it.
+        let start = match slashes.strip_prefix("//") {
+            Some(_) if self.0 == Os::Windows => "file:",
+            _ if self.0 == Os::Windows => "file:///",
+            _ => "file://",
+        };
+        let part = |part: &str| match part.ends_with(':') && self.0 == Os::Windows {
+            true => part.to_owned(),
+            false => text::percent(part),
+        };
+        let parts: Vec<_> = slashes.split('/').map(part).collect();
+        Some(format!("{start}{}", parts.join("/")))
+    }
+
+    /// The path of such an address. None if it is another kind of address, or leads to another
+    /// computer where a path can't.
+    pub fn from_address(self, address: &str) -> Option<String> {
+        let rest = address.strip_prefix("file:")?;
+        let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+        let (server, path) = match rest.strip_prefix("//") {
+            Some(rest) => rest.split_at(rest.find('/')?),
+            None => ("", rest),
+        };
+        let path = text::from_percent(path).filter(|path| !path.contains('\0'))?;
+        let server = if server == "localhost" { "" } else { server };
+        if self.0 != Os::Windows {
+            return Some(path).filter(|path| server.is_empty() && self.is_full(path));
+        }
+        let path = match server {
+            "" => path.strip_prefix('/')?.replace('/', "\\"),
+            server => format!(r"\\{server}{}", path.replace('/', "\\")),
+        };
+        Some(path).filter(|path| self.is_full(path))
     }
 
     /// Without the separators at its end, unless it is only a root.
@@ -186,6 +236,26 @@ mod tests {
         assert_eq!(UNIX.stem("/a/.zshrc"), Some(".zshrc"));
         assert_eq!(UNIX.extension("/a/.zshrc"), None);
         assert_eq!(UNIX.extension("/a/b.tar.gz"), Some("gz"));
+    }
+
+    #[test]
+    fn addresses_of_files() {
+        for (paths, path, address) in [
+            (UNIX, "/home/me/a b#1.txt", "file:///home/me/a%20b%231.txt"),
+            (WINDOWS, r"C:\Users\me\ü.txt", "file:///C:/Users/me/%C3%BC.txt"),
+            (WINDOWS, r"\\server\share\a", "file://server/share/a"),
+        ] {
+            assert_eq!(paths.to_address(path).as_deref(), Some(address));
+            assert_eq!(paths.from_address(address).as_deref(), Some(path));
+        }
+        assert_eq!(UNIX.to_address("a"), None);
+        assert_eq!(UNIX.from_address("file://server/a"), None);
+        assert_eq!(UNIX.from_address("file://localhost/a"), Some("/a".to_owned()));
+        assert_eq!(UNIX.from_address("https://x/a"), None);
+        assert_eq!(UNIX.from_address("file:///a%00b"), None);
+        assert_eq!(UNIX.resolved("b/c", "/a"), "/a/b/c");
+        assert_eq!(UNIX.resolved("~/c", "/a"), "~/c");
+        assert_eq!(WINDOWS.resolved(r"D:\x", r"C:\a"), r"D:\x");
     }
 
     #[test]

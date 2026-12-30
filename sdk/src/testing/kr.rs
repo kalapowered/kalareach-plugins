@@ -518,8 +518,8 @@ impl Kr {
     /// Goes on until nobody has anything to say.
     fn settle(&mut self) {
         for _ in 0..CIRCLE {
-            self.feed_streams();
-            let Some((event, tail)) = self.todo.pop_front() else { return };
+            let next = self.todo.pop_front().or_else(|| self.next_piece());
+            let Some((event, tail)) = next else { return };
             let Some(native) = &mut self.native else { return };
             let message = api::pack(&event, &tail).expect("an event is JSON");
             let requests = native.handle(&message);
@@ -528,12 +528,13 @@ impl Kr {
         panic!("the plugin and kr talk without an end:\n{self:?}");
     }
 
-    fn feed_streams(&mut self) {
+    /// What a stream has is taken from it only as it is handed over, so whoever gives up a request
+    /// loses nothing.
+    fn next_piece(&mut self) -> Option<(Event, Vec<u8>)> {
         let files = &self.files;
-        let ready = self.streams.values_mut().filter_map(|stream| stream.answer(files));
-        for (id, reply, tail) in ready.collect::<Vec<_>>() {
-            self.reply_with(id, reply, tail);
-        }
+        let (to, reply, tail) =
+            self.streams.values_mut().find_map(|stream| stream.answer(files))?;
+        Some((Event::Reply { to, reply }, tail))
     }
 
     fn take(&mut self, requests: Vec<Vec<u8>>) {
@@ -690,7 +691,7 @@ impl Kr {
             },
             Want::Follow { path, from, .. } => {
                 let from = From::File { path, at: from };
-                self.open(id, 0, Stream { from, over: None, next: VecDeque::new() });
+                self.open(id, 0, Stream { from, over: None, next: None });
             }
             Want::LineBefore { path, at, lines } => match self.files.get(&path) {
                 Some(bytes) => {
@@ -762,7 +763,10 @@ impl Kr {
                 self.joined = Some(stream);
             }
             Want::Next { of, most, lines, now } => match self.streams.get_mut(&of) {
-                Some(stream) => stream.next.push_back(Next { id, most, lines, now }),
+                Some(stream) => {
+                    assert!(stream.next.is_none(), "one Next at a time for each stream");
+                    stream.next = Some(Next { id, most, lines, now });
+                }
                 None => self.fail(id, Error::Gone, "that stream isn't open"),
             },
             Want::Tell { to } => match self.streams.contains_key(&to) {
@@ -783,7 +787,7 @@ impl Kr {
             Want::Cancel { id } => {
                 self.alarms.retain(|(_, of)| *of != id);
                 for stream in self.streams.values_mut() {
-                    stream.next.retain(|next| next.id != id);
+                    stream.next.take_if(|next| next.id == id);
                 }
                 self.todo.retain(|(event, _)| {
                     !matches!(event, Event::Reply { to, reply } if *to == id

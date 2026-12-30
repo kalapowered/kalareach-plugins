@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Small things done to text that more than one plugin needs.
+
+/// The first line, at most this many characters, with "…" where something is left out.
+pub fn line(text: &str, most: usize) -> String {
+    short(text.lines().next().unwrap_or_default(), most)
+}
+
+/// At most this many characters, with "…" where something is left out.
+pub fn short(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// The start of a text, at most this many bytes.
+pub fn start_of(text: &str, most: usize) -> &str {
+    &text[..text.floor_char_boundary(most)]
+}
+
+/// The end of a text, at most this many bytes and lines, and whether something is left out.
+pub fn end_of(text: &str, bytes: usize, lines: usize) -> (&str, bool) {
+    let text = text.trim_end();
+    let mut start = text.ceil_char_boundary(text.len().saturating_sub(bytes));
+    if let Some((at, _)) = text[start..].rmatch_indices('\n').nth(lines.max(1) - 1) {
+        start += at + 1;
+    }
+    (&text[start..], start > 0)
+}
+
+/// The text as it reads, without what tells a terminal how to show it.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\x1b') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let skip = match rest.chars().next() {
+            // A control sequence ends at a letter or sign of this range.
+            Some('[') => {
+                let end = rest[1..].find(|c| matches!(c, '\x40'..='\x7e'));
+                // Colour, weight, modes and clearing a line leave what follows where it is.
+                // Anything else may put it somewhere else.
+                if end.is_some_and(|end| !rest[1 + end..].starts_with(['m', 'K', 'h', 'l'])) {
+                    out.push(' ');
+                }
+                end.map_or(rest.len(), |end| end + 2)
+            }
+            // A title or a link's target: up to BEL, or to the escape that ends it.
+            Some(']' | 'P' | '^' | '_') => rest
+                .find(['\x07', '\x1b'])
+                .map_or(rest.len(), |end| end + usize::from(rest.as_bytes()[end] == 0x07)),
+            // The choice of a character set has one more.
+            Some('(' | ')') => rest.char_indices().nth(2).map_or(rest.len(), |(at, _)| at),
+            Some(other) => other.len_utf8(),
+            None => 0,
+        };
+        rest = &rest[skip..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// "2026-12-29T10:50:33.488Z" as milliseconds since 1970.
+pub fn millis(time: &str) -> Option<u64> {
+    let part = |from: usize, to: usize| time.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let (hour, minute, second) = (part(11, 13)?, part(14, 16)?, part(17, 19)?);
+    let thousandths = if time.get(19..20) == Some(".") { part(20, 23)? } else { 0 };
+    // Days since 1970, counted in years that start in March so that the leap day comes last.
+    let year = if month <= 2 { year - 1 } else { year };
+    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + in_year - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    u64::try_from(seconds * 1000 + thousandths).ok()
+}
+
+/// The bytes as base64, for a `Basic` password or a picture in a request.
+pub fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let all =
+            part.iter().fold(0, |all, byte| all << 8 | u32::from(*byte)) << (8 * (3 - part.len()));
+        for at in 0..4 {
+            let sign = SIGNS[(all >> (18 - 6 * at) & 63) as usize];
+            out.push(if at <= part.len() { char::from(sign) } else { '=' });
+        }
+    }
+    out
+}
+
+/// The bytes of base64, also without the "=" at its end and with the signs of addresses. None if it
+/// isn't any.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    for part in text.chunks(4) {
+        let mut all = 0_u32;
+        for sign in part {
+            let six = match sign {
+                b'A'..=b'Z' => sign - b'A',
+                b'a'..=b'z' => sign - b'a' + 26,
+                b'0'..=b'9' => sign - b'0' + 52,
+                b'+' | b'-' => 62,
+                b'/' | b'_' => 63,
+                _ => return None,
+            };
+            all = all << 6 | u32::from(six);
+        }
+        if part.len() == 1 {
+            return None;
+        }
+        let bytes = (all << (6 * (4 - part.len()))).to_be_bytes();
+        out.extend(&bytes[1..part.len()]);
+    }
+    Some(out)
+}
+
+/// For one name or value in the query of an address, or one part of its path.
+pub fn percent(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte.into());
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// The text that [`percent`] was made of. None if that isn't text.
+pub fn from_percent(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => {
+                let mut digit = || char::from(bytes.next()?).to_digit(16);
+                (digit()? * 16 + digit()?) as u8
+            }
+            byte => byte,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+/// An address with these names and values in its query, behind those that it has.
+pub fn with_query(address: &str, query: &[(&str, &str)]) -> String {
+    let mut out = address.to_owned();
+    for (name, value) in query {
+        out.push(if out.contains('?') { '&' } else { '?' });
+        out.push_str(&format!("{}={}", percent(name), percent(value)));
+    }
+    out
+}
+
+/// The keys to offer for a dialog that a program draws: the ones that every dialog takes, and what
+/// its rows name.
+pub fn dialog_keys<T: AsRef<str>>(rows: &[T]) -> Vec<String> {
+    let mut keys: Vec<String> =
+        ["up", "down", "left", "right", "enter", "esc"].map(str::to_owned).to_vec();
+    let rows: Vec<_> = rows.iter().map(|row| row.as_ref().to_lowercase()).collect();
+    let text: Vec<char> = rows.join("\n").chars().collect();
+    // A screen that only waits for Enter numbers its notes, not its choices.
+    let words: String = text.iter().filter(|c| !c.is_whitespace()).collect();
+    let numbered = if words.contains("pressentertocontinue") { 0 } else { text.len() };
+    let digits = (0..numbered).filter(|&at| {
+        let starts = at == 0 || " \n❯›([".contains(text[at - 1]);
+        let marked = text.get(at + 1).is_some_and(|c| ".):]".contains(*c));
+        let ends = text.get(at + 2).is_none_or(|c| c.is_whitespace());
+        starts && marked && ends && text[at].is_ascii_digit()
+    });
+    let mut digits: Vec<String> = digits.map(|at| text[at].to_string()).collect();
+    digits.sort();
+    digits.dedup();
+    keys.append(&mut digits);
+    let text: String = text.into_iter().collect();
+    for (words, more) in [("y/n", &["y", "n"][..]), ("tab ", &["tab"]), ("space to", &["space"])] {
+        if text.contains(words) {
+            keys.extend(more.iter().map(|key| (*key).to_owned()));
+        }
+    }
+    keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_long_is_cut_between_letters() {
+        assert_eq!(line("äöü\nmore", 2), "äö…");
+        assert_eq!(line("", 2), "");
+        assert_eq!(start_of("aä", 2), "a");
+        assert_eq!(end_of("one\ntwo\nthree\n", 100, 2), ("two\nthree", true));
+        assert_eq!(end_of("one\ntwo", 100, 2), ("one\ntwo", false));
+        assert_eq!(end_of("äb", 2, 9), ("b", true));
+    }
+
+    #[test]
+    fn a_text_is_read_through_what_styles_and_places_it() {
+        let printed = "\x1b]0;web\x07\x1b[2K\x1b(B\x1b[1mLocal:\x1b[0m http://\x1b[1mlocalhost\x1b[m\x1b[K:5173/\x1b[40Gready";
+        assert_eq!(plain(printed), "Local: http://localhost:5173/ ready");
+    }
+
+    #[test]
+    fn times_are_counted_from_1970() {
+        assert_eq!(millis("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(millis("2026-12-29T10:50:33.488Z"), Some(1_798_541_433_488));
+        assert_eq!(millis("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
+        assert_eq!(millis("yesterday"), None);
+    }
+
+    #[test]
+    fn base64_there_and_back() {
+        for (bytes, text) in [
+            ("", ""),
+            ("a", "YQ=="),
+            ("ab", "YWI="),
+            ("abc", "YWJj"),
+            ("opencode:x", "b3BlbmNvZGU6eA=="),
+        ] {
+            assert_eq!(base64(bytes.as_bytes()), text);
+            assert_eq!(from_base64(text).as_deref(), Some(bytes.as_bytes()));
+        }
+        assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
+        assert_eq!(from_base64("-_8"), Some(vec![0xfb, 0xff]));
+        assert_eq!(from_base64("YQ=x"), None);
+        assert_eq!(from_base64("Y"), None);
+    }
+
+    #[test]
+    fn addresses() {
+        let address = with_query("http://127.0.0.1:1/x?a=1", &[("location[directory]", "/a b/ü&")]);
+        assert_eq!(
+            address,
+            "http://127.0.0.1:1/x?a=1&location%5Bdirectory%5D=%2Fa%20b%2F%C3%BC%26"
+        );
+        assert_eq!(from_percent("%2Fa%20b%2F%C3%BC%26").as_deref(), Some("/a b/ü&"));
+        assert_eq!(from_percent("50%"), None);
+        assert_eq!(from_percent("%ff"), None);
+    }
+
+    #[test]
+    fn a_dialog_offers_what_its_rows_name() {
+        let rows = [" Do you want to go on? (y/n)", "❯ 1. Yes", "  2. No", " Tab to amend"];
+        let keys = dialog_keys(&rows);
+        assert_eq!(keys[6..], ["1", "2", "y", "n", "tab"]);
+        let notes = [" 1. It can make mistakes.", " Press Enter to continue"];
+        assert_eq!(dialog_keys(&notes).len(), 6);
+    }
+}

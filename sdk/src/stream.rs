@@ -6,7 +6,6 @@
 
 use crate::api::{Piece, Reply, Want};
 use crate::host::{self, Asked, Failed};
-use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
@@ -19,9 +18,8 @@ const MOST: u32 = 64 * 1024;
 #[derive(Debug)]
 pub struct Stream {
     id: u64,
-    /// Asked for, and not here yet, with whether it comes at once. They stay when whoever waits for
-    /// them gives up, so nothing is lost. `kr` answers them in this order.
-    asked: VecDeque<(Asked, bool)>,
+    /// Asked for, and not here yet. It stays when whoever waits for it gives up, so nothing is lost.
+    next: Option<Asked>,
     /// Came, and not taken yet, from `taken` on.
     here: Vec<u8>,
     taken: usize,
@@ -40,33 +38,41 @@ impl Stream {
         let (Reply::Stream { stream, status }, _) = host::ask(want, tail).await? else {
             return Err(Failed::odd());
         };
-        let (asked, told, here) = (VecDeque::new(), None, Vec::new());
-        let stream = Stream { id: stream, asked, here, taken: 0, over: false, exit: None, told };
+        let (next, told, here) = (None, None, Vec::new());
+        let stream = Stream { id: stream, next, here, taken: 0, over: false, exit: None, told };
         Ok((status, stream))
     }
 
     /// What comes next, as `kr` gives it. None once nothing more comes. Safe to give up: the next
     /// call gets what this one would have.
     pub async fn piece(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
-        poll_fn(|cx| self.poll_piece(cx, false)).await
+        poll_fn(|cx| self.poll_piece(cx, false, false)).await
     }
 
     /// The same with whole lines only.
     pub async fn lines(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
-        poll_fn(|cx| self.poll_piece(cx, true)).await
+        poll_fn(|cx| self.poll_piece(cx, true, false)).await
     }
 
     /// The whole lines that are there at this moment, also when there are none.
     pub async fn lines_now(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
-        self.ask(true, true);
-        poll_fn(|cx| self.poll_piece(cx, true)).await
+        if self.next.is_some() {
+            let here = poll_fn(|cx| Poll::Ready(self.poll_piece(cx, true, true))).await;
+            if let Poll::Ready(piece) = here {
+                return piece;
+            }
+            // One that waits is given up, and has taken nothing.
+            self.next = None;
+        }
+        if !self.over {
+            self.ask(true, true);
+        }
+        poll_fn(|cx| self.poll_piece(cx, true, true)).await
     }
 
     fn ask(&mut self, lines: bool, now: bool) {
-        if !self.over {
-            let next = Want::Next { of: self.id, most: MOST, lines, now };
-            self.asked.push_back((host::ask(next, &[]), now));
-        }
+        let next = Want::Next { of: self.id, most: MOST, lines, now };
+        self.next = Some(host::ask(next, &[]));
     }
 
     /// The next line without its end. None once nothing more comes.
@@ -94,20 +100,23 @@ impl Stream {
         self.exit
     }
 
+    /// `now`: a piece without anything in it is an answer too.
     fn poll_piece(
         &mut self,
         cx: &mut Context<'_>,
         lines: bool,
+        now: bool,
     ) -> Poll<Result<Option<(Piece, Vec<u8>)>, Failed>> {
-        if self.over {
-            return Poll::Ready(Ok(None));
-        }
-        if self.asked.is_empty() {
-            self.ask(lines, false);
-        }
-        while let Some((next, now)) = self.asked.front_mut() {
-            let (now, answer) = (*now, ready!(Pin::new(next).poll(cx)));
-            self.asked.pop_front();
+        loop {
+            if self.next.is_none() {
+                if self.over {
+                    return Poll::Ready(Ok(None));
+                }
+                self.ask(lines, false);
+            }
+            let Some(next) = &mut self.next else { continue };
+            let answer = ready!(Pin::new(next).poll(cx));
+            self.next = None;
             let (piece, bytes) = match answer {
                 Ok((Reply::Piece(piece), bytes)) => (piece, bytes),
                 Ok(_) => return Poll::Ready(Err(Failed::odd())),
@@ -118,18 +127,10 @@ impl Stream {
             };
             self.over = piece.over;
             self.exit = piece.exit;
-            if bytes.is_empty() && !piece.again {
-                if piece.over {
-                    return Poll::Ready(Ok(None));
-                }
-                // One that waited was answered only because somebody asked for what is there.
-                if !now {
-                    continue;
-                }
+            if !bytes.is_empty() || piece.again || now && !piece.over {
+                return Poll::Ready(Ok(Some((piece, bytes))));
             }
-            return Poll::Ready(Ok(Some((piece, bytes))));
         }
-        Poll::Ready(Ok(None))
     }
 
     fn poll_told(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Failed>> {
@@ -148,7 +149,7 @@ impl AsyncRead for Stream {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         while this.taken == this.here.len() {
-            match ready!(this.poll_piece(cx, false)) {
+            match ready!(this.poll_piece(cx, false, false)) {
                 Ok(Some((_, bytes))) => (this.here, this.taken) = (bytes, 0),
                 Ok(None) => return Poll::Ready(Ok(())),
                 Err(failed) => return Poll::Ready(Err(failed.into())),
@@ -187,7 +188,7 @@ impl AsyncWrite for Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         // What was asked for goes first.
-        self.asked.clear();
+        self.next = None;
         // What was told is on its way and isn't given up with us: only nobody hears how it went.
         if let Some(told) = self.told.take() {
             told.let_be();

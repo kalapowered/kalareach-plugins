@@ -44,6 +44,7 @@ pub mod sync;
 pub mod task;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
+pub mod text;
 pub mod time;
 
 pub use ask::{AskTicket, Reply};
