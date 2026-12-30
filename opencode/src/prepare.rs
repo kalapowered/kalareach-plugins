@@ -169,9 +169,14 @@ impl Prepare {
 
     async fn note(&self, session: &str) -> Option<()> {
         let mut told = self.told.lock().await;
-        if told.insert(session.to_owned()) && !write(&self.record, &told).await {
-            told.remove(session);
-            return None;
+        if !told.contains(session) {
+            // It counts only once it is written: whoever waits for this may give up meanwhile.
+            let mut with = told.clone();
+            with.insert(session.to_owned());
+            if !write(&self.record, &with).await {
+                return None;
+            }
+            *told = with;
         }
         Some(())
     }
