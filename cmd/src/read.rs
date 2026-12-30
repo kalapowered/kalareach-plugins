@@ -31,7 +31,7 @@ fn conditional(word: &str) -> bool {
 /// The commands of a text, and whether the rest of it is still to come. `dir |` and `dir &&` are
 /// mistakes here and don't go on.
 pub fn read(text: &str) -> (Split, bool) {
-    let split = Split { commands: Vec::new(), sure: true };
+    let split = Split { sure: true, ..Split::default() };
     let rest = text.chars().peekable();
     let mut reader = Reader { rest, words: Vec::new(), word: None, depth: 0, joined: false, split };
     reader.read();

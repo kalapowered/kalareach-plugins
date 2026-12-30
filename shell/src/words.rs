@@ -13,11 +13,13 @@ pub struct Split {
     /// False where only the shell can tell what a word becomes, as with `$NAME`. What stands
     /// before a program doesn't count.
     pub sure: bool,
+    /// What `<` and `>` read from and write to.
+    pub files: Vec<String>,
 }
 
 impl From<Split> for Answer {
     fn from(split: Split) -> Answer {
-        Answer::Split { commands: split.commands, sure: split.sure }
+        Answer::Split { commands: split.commands, sure: split.sure, files: split.files }
     }
 }
 
@@ -88,7 +90,7 @@ struct Reader<'a> {
 }
 
 pub fn split(line: &str, syntax: &Syntax) -> Split {
-    let all = Split { commands: Vec::new(), sure: true };
+    let all = Split { sure: true, ..Split::default() };
     let (words, documents) = (Vec::new(), Vec::new());
     let (word, unsure, next) = (None, false, Next::Word);
     let chars = line.chars().peekable();
@@ -185,7 +187,9 @@ impl Reader<'_> {
         let Some(word) = self.word.take() else { return };
         match std::mem::replace(&mut self.next, Next::Word) {
             Next::Word => self.words.push((word, !unsure)),
-            Next::File => {}
+            // `2>&1` names no file.
+            Next::File if word.chars().all(|c| c.is_ascii_digit()) => {}
+            Next::File => self.all.files.push(word),
             Next::End => self.documents.push(word),
         }
     }

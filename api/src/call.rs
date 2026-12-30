@@ -117,6 +117,9 @@ pub enum Answer {
     Split {
         commands: Vec<Words>,
         sure: bool,
+        /// What `<` and `>` read from and write to.
+        #[serde(default)]
+        files: Vec<String>,
     },
     Aliases {
         aliases: Vec<Alias>,

@@ -21,7 +21,7 @@ pub fn read(text: &str) -> Read {
         groups: Vec::new(),
         slip: false,
         open: false,
-        split: Split { commands: Vec::new(), sure: true },
+        split: Split { sure: true, ..Split::default() },
     };
     reader.statements(None);
     Read { split: reader.split, open: reader.open }
