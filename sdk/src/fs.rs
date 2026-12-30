@@ -129,9 +129,16 @@ impl Lines {
         Ok(self.0.lines().await?.map(Batch::from))
     }
 
-    /// Those that are there at this moment, also when there are none.
-    pub async fn now(&mut self) -> Result<Option<Batch>, Failed> {
-        Ok(self.0.lines_now().await?.map(Batch::from))
+    /// All that are there at this moment, in as many batches as they came. Empty: there are none.
+    pub async fn now(&mut self) -> Result<Vec<Batch>, Failed> {
+        let mut all = Vec::new();
+        while let Some(batch) = self.0.lines_now().await?.map(Batch::from) {
+            if batch.is_empty() && !batch.again {
+                break;
+            }
+            all.push(batch);
+        }
+        Ok(all)
     }
 }
 

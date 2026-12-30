@@ -2,7 +2,7 @@
 
 //! The files of a plugin, as they stand in the section `kalareach.files` of its module: for each of
 //! them the length of its name (4 bytes, the lowest first), the name, the length of the file in the
-//! same way, and the file.
+//! same way, and the file. A plugin without files has no such section.
 
 /// How long the section is.
 pub const fn packed(files: &[(&str, &str)]) -> usize {

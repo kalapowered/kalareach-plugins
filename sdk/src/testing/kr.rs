@@ -4,7 +4,7 @@
 //! real behind them. It keeps what a phone would show, answers each request as `kr` does, and fails
 //! the test when the plugin does what `kr` doesn't allow.
 
-use super::streams::{From, Next, Stream};
+use super::streams::{From, MOST, Next, Stream};
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
 use crate::api::talk::{Answer, Ask, AskWhat, What, Why};
 use crate::api::{
@@ -805,7 +805,7 @@ impl Kr {
             Want::Read { path, from, most } => match self.files.get(&path) {
                 Some(bytes) => {
                     let from = bytes.len().min(from as usize);
-                    let end = bytes.len().min(from + most as usize);
+                    let end = bytes.len().min(from + most.min(MOST) as usize);
                     let (part, size) = (bytes[from..end].to_vec(), bytes.len() as u64);
                     self.reply_with(id, Reply::Bytes { size }, part);
                 }

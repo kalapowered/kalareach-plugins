@@ -150,7 +150,7 @@ fn files_are_read_looked_at_and_listed() {
         let lines = follow.next().await.unwrap().unwrap();
         let places: Vec<_> = lines.lines().map(|(at, _)| at).collect();
         assert_eq!(places, [4, 8]);
-        assert!(follow.now().await.unwrap().unwrap().is_empty());
+        assert!(follow.now().await.unwrap().is_empty());
         says(names.collect::<Vec<_>>().join(" ")).await;
         // The file is another one now.
         let lines = follow.next().await.unwrap().unwrap();
@@ -163,6 +163,27 @@ fn files_are_read_looked_at_and_listed() {
     kr.files.insert("/work/a.txt".into(), b"new\n".to_vec());
     kr.pass(FAST);
     assert_eq!(kr.written.len(), 0);
+}
+
+#[test]
+fn what_is_long_comes_in_pieces_and_whole() {
+    async fn task(_: Started) {
+        let all = fs::read("/work/long", 1 << 20).await.unwrap();
+        let mut follow = fs::Follow::new("/work/long").open().await.unwrap();
+        let batches = follow.now().await.unwrap();
+        assert!(batches.len() > 1);
+        let mut end = 0;
+        for (at, line) in batches.iter().flat_map(|batch| batch.lines()) {
+            assert_eq!((at, line), (end, &all[end as usize..][..line.len()]));
+            end += line.len() as u64 + 1;
+        }
+        assert_eq!(end, all.len() as u64);
+        says("all").await;
+    }
+    let line = |length: usize| "x".repeat(length) + "\n";
+    let long = [100, 3000, 3000, 9000, 1].map(line).concat();
+    let kr = plugin!(task).file("/work/long", long).start();
+    assert_eq!(said(&kr), "all");
 }
 
 #[test]

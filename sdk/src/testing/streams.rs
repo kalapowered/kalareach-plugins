@@ -5,6 +5,10 @@
 use crate::api::{Piece, Reply};
 use std::collections::BTreeMap;
 
+/// `kr` may always give less than was asked for, so a test does: a plugin that takes the first piece
+/// for all of it finds out here.
+pub const MOST: u32 = 4096;
+
 /// Where the bytes of a stream come from.
 pub enum From {
     /// This file, from this place on.
@@ -49,10 +53,14 @@ impl Stream {
                 (*at, &file[*at as usize..])
             }
         };
-        let mut end = rest.len().min(most as usize);
-        // Half a line waits for its rest, unless none comes.
+        let most = most.min(MOST) as usize;
+        let mut end = rest.len().min(most);
+        // Half a line waits for its rest, unless none comes. One that is longer than `most` comes
+        // alone.
         if lines && !(self.over.is_some() && end == rest.len()) {
-            end = rest[..end].iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
+            let first = || rest.iter().position(|byte| *byte == b'\n');
+            let last = rest[..end].iter().rposition(|byte| *byte == b'\n');
+            end = last.or_else(first).map_or(0, |last| last + 1);
         }
         let ends = self.over.is_some() && end == rest.len();
         if end == 0 && !ends && !again && !now {

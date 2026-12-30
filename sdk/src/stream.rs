@@ -57,7 +57,8 @@ impl Stream {
         poll_fn(|cx| self.poll_piece(cx, true, false)).await
     }
 
-    /// The whole lines that are there at this moment, also when there are none.
+    /// The whole lines that are there at this moment, or the first of them if they are many. Empty
+    /// when there are none.
     pub async fn lines_now(&mut self) -> Pieces {
         if self.next.is_some() {
             let here = poll_fn(|cx| Poll::Ready(self.poll_piece(cx, true, true))).await;
