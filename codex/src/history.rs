@@ -7,7 +7,7 @@ use crate::files;
 use crate::follow::{Follow, News};
 use crate::items;
 use crate::queue;
-use crate::shared::Shared;
+use crate::shared::{Refused, Shared};
 use kr_plugin::api::Made;
 use kr_plugin::api::talk::What;
 use kr_plugin::file_ref;
@@ -34,6 +34,8 @@ pub struct History {
     made: Vec<MadeBack>,
     /// There are older ones, which weren't read.
     more: bool,
+    /// Nothing of it came in time, so nobody knows what is in it.
+    silent: bool,
     /// The messages of ours that waited, and those that wait in Codex's queue, if it could be read
     /// whole. That was before the items were, so one that Codex has taken since is among those.
     queue: Option<(Vec<String>, HashSet<String>)>,
@@ -87,16 +89,17 @@ impl Follow {
             // A conversation that nothing was said in yet has no history to give.
             let read = history(&shared, &thread).await;
             // Not knowing what is in it, nobody can say of a message that it isn't.
-            let queue = queue.filter(|_| read.is_some());
+            let queue = queue.filter(|_| read.is_ok());
+            let silent = matches!(read, Err(Refused::Unheard));
             let (items, more) = read.unwrap_or_default();
             let looks = made_back(&shared, &items, &folder, going.as_deref());
             let made = timeout(LOOKING, looks).await.unwrap_or_default();
-            let _ = news.send(News::History(History { thread, items, made, more, queue }));
+            let _ = news.send(News::History(History { thread, items, made, more, silent, queue }));
         });
     }
 
     pub fn history(&mut self, read: History) {
-        let History { thread, items: mut listed, mut made, mut more, queue } = read;
+        let History { thread, items: mut listed, mut made, mut more, silent, queue } = read;
         if self.thread.as_deref() != Some(&thread) {
             return;
         }
@@ -122,9 +125,10 @@ impl Follow {
                 .as_ref()
                 .and_then(|thread| thread.settings["name"].as_str().map(str::to_owned));
             let text = match (items.is_empty(), name) {
-                (true, _) => "New conversation".to_owned(),
-                (false, Some(name)) => format!("Resumed: {name}"),
-                (false, None) => "Resumed an earlier conversation".to_owned(),
+                (true, None) if silent => "Another conversation".to_owned(),
+                (true, _) if !silent => "New conversation".to_owned(),
+                (_, Some(name)) => format!("Resumed: {name}"),
+                (_, None) => "Resumed an earlier conversation".to_owned(),
             };
             // Not a count: a later Codex in this session would write over the note.
             self.note(text, false);
@@ -136,8 +140,13 @@ impl Follow {
         // update. What is older than that and isn't there would be added after the newest, so it
         // stays out.
         let newest = newest_held(&items, &held);
-        if more && newest.is_none() {
-            let text = "Older messages are only in the terminal.".to_owned();
+        let missing = match newest {
+            _ if silent => "Codex didn't send its messages in time. Look at the terminal for them.",
+            None if more => "Older messages are only in the terminal.",
+            _ => "",
+        };
+        if !missing.is_empty() {
+            let text = missing.to_owned();
             self.cx.put(format!("older:{thread}"), What::Note { text, bad: false });
         }
         let older = |at: usize| newest.is_some_and(|newest| at < newest);
@@ -236,12 +245,17 @@ fn made_of(items: &[Listed], folder: &str) -> Made {
     made
 }
 
-/// The last items of a conversation, oldest first, and whether there are more before them. None if
-/// they couldn't be read.
-async fn history(shared: &Shared, thread: &str) -> Option<(Vec<Listed>, bool)> {
+/// The last items of a conversation, oldest first, and whether there are more before them. Or why
+/// none could be read.
+async fn history(shared: &Shared, thread: &str) -> Result<(Vec<Listed>, bool), Refused> {
     let until = Instant::now() + READING;
+    let read = async |method: &str, params: Value| {
+        let read = timeout_at(until, shared.read(method, params)).await;
+        read.unwrap_or(Err(Refused::Unheard))
+    };
     let mut items = Vec::new();
-    let (mut cursor, mut read) = (Value::Null, false);
+    let mut cursor = Value::Null;
+    let mut none = None;
     while items.len() < HISTORY {
         let params = json!({
             "threadId": thread,
@@ -249,9 +263,13 @@ async fn history(shared: &Shared, thread: &str) -> Option<(Vec<Listed>, bool)> {
             "sortDirection": "desc",
             "cursor": cursor,
         });
-        let listed = timeout_at(until, shared.read("thread/items/list", params)).await;
-        let Ok(Ok(mut listed)) = listed else { break };
-        read = true;
+        let mut listed = match read("thread/items/list", params).await {
+            Ok(listed) => listed,
+            Err(why) => {
+                none = items.is_empty().then_some(why);
+                break;
+            }
+        };
         let page = listed["data"].as_array_mut().into_iter().flatten();
         items.extend(page.map(Listed::of));
         cursor = listed["nextCursor"].take();
@@ -264,21 +282,24 @@ async fn history(shared: &Shared, thread: &str) -> Option<(Vec<Listed>, bool)> {
     if items.is_empty() {
         // An older conversation keeps its items another way. Asked for that way, a newer one
         // makes Codex warn the person, so which kind this is comes first.
-        let about = shared.read("thread/read", json!({ "threadId": thread }));
-        let kind = timeout_at(until, about).await;
-        if !matches!(kind, Ok(Ok(read)) if read["thread"]["historyMode"] != "paginated") {
-            return read.then_some((items, false));
+        let about = read("thread/read", json!({ "threadId": thread })).await;
+        if !about.is_ok_and(|about| about["thread"]["historyMode"] != "paginated") {
+            return none.map_or(Ok((items, false)), Err);
         }
         let params = json!({ "threadId": thread, "includeTurns": true });
-        if let Ok(Ok(mut read)) = timeout_at(until, shared.read("thread/read", params)).await {
-            let turns = read["thread"]["turns"].as_array_mut().map(std::mem::take);
-            items = of_turns(turns.unwrap_or_default());
-            more = items.len() > HISTORY;
-            items.drain(..items.len().saturating_sub(HISTORY));
-            return Some((items, more));
+        match read("thread/read", params).await {
+            Ok(mut read) => {
+                let turns = read["thread"]["turns"].as_array_mut().map(std::mem::take);
+                items = of_turns(turns.unwrap_or_default());
+                more = items.len() > HISTORY;
+                items.drain(..items.len().saturating_sub(HISTORY));
+                none = None;
+            }
+            Err(Refused::Unheard) => none = Some(Refused::Unheard),
+            Err(_) => {}
         }
     }
-    read.then_some((items, more))
+    none.map_or(Ok((items, more)), Err)
 }
 
 /// The items of a conversation that is kept turn by turn.

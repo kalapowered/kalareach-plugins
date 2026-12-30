@@ -478,6 +478,29 @@ fn a_long_history_of_many_files_comes_in_as_far_as_it_fits() {
 }
 
 #[test]
+fn a_history_that_never_comes_is_no_new_conversation() {
+    let mut codex = Codex::opened();
+    codex.up(json!({ "kind": "thread", "thread": { "id": "th-2", "settings": settings() } }));
+    codex.kr.pass(Duration::from_secs(12));
+    let said = codex.said();
+    let has = |start: &str| said.iter().any(|text| text.starts_with(start));
+    assert!(has("Another conversation") && has("Codex didn't send its messages"), "{said:?}");
+    assert!(!has("New conversation"), "{said:?}");
+    // One that nothing was said in yet is refused by the server.
+    codex.up(json!({ "kind": "thread", "thread": { "id": "th-3", "settings": settings() } }));
+    codex.kr.pass(Duration::from_millis(200));
+    for method in ["thread/items/list", "thread/read"] {
+        let calls = codex.calls(method);
+        for (id, _) in calls {
+            codex.refuse(&id, "nothing there");
+        }
+        codex.kr.pass(Duration::from_millis(200));
+    }
+    let new = codex.said().into_iter().filter(|text| *text == "New conversation").count();
+    assert_eq!(new, 1);
+}
+
+#[test]
 fn a_question_that_came_shortened_is_for_the_terminal() {
     let mut codex = Codex::opened();
     codex.starts("t1");
