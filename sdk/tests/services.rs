@@ -107,6 +107,28 @@ fn giving_up_a_read_loses_nothing() {
 }
 
 #[test]
+fn a_line_whose_beginning_was_read_another_way_comes_whole() {
+    async fn task(_: Started) {
+        let mut line = process::join().await.unwrap();
+        let mut byte = [0];
+        line.read_exact(&mut byte).await.unwrap();
+        let one = line.line().await.unwrap().unwrap();
+        line.read_exact(&mut byte).await.unwrap();
+        let (_, two) = line.lines().await.unwrap().unwrap();
+        let three = line.line().await.unwrap().unwrap();
+        assert!(line.line().await.unwrap().is_none());
+        says(String::from_utf8([one, two, three].join(&b'|')).unwrap()).await;
+    }
+    let mut kr = plugin!(task).start();
+    kr.stand_in_says("abc");
+    kr.stand_in_says("d\nefg");
+    kr.stand_in_says("h\ni");
+    kr.stand_in_says("j");
+    kr.stand_in_leaves();
+    assert_eq!(said(&kr), "bcd|fgh\n|ij");
+}
+
+#[test]
 fn a_server_answers_or_goes_on_or_is_not_there() {
     async fn task(_: Started) {
         let get = |url: &str| Http { method: "GET".into(), url: url.into(), ..Http::default() };

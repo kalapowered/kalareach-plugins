@@ -23,10 +23,14 @@ pub struct Stream {
     id: u64,
     /// Asked for, and not here yet. It stays when whoever waits for it gives up, so nothing is lost.
     next: Option<Asked>,
+    /// Whether whole lines were asked for with that.
+    lines: bool,
     /// Came, and not taken yet, from `taken` on. The piece says where it stood.
     here: Vec<u8>,
     piece: Piece,
     taken: usize,
+    /// It may end inside a line, as nobody asked for whole ones.
+    part: bool,
     over: bool,
     exit: Option<i32>,
     /// On its way to the other side.
@@ -42,9 +46,19 @@ impl Stream {
         let (Reply::Stream { stream, status }, _) = host::ask(want, tail).await? else {
             return Err(Failed::odd());
         };
-        let (next, told, here) = (None, None, Vec::new());
-        let (piece, taken, over, exit) = (Piece::default(), 0, false, None);
-        Ok((status, Stream { id: stream, next, here, piece, taken, over, exit, told }))
+        let stream = Stream {
+            id: stream,
+            next: None,
+            lines: false,
+            here: Vec::new(),
+            piece: Piece::default(),
+            taken: 0,
+            part: false,
+            over: false,
+            exit: None,
+            told: None,
+        };
+        Ok((status, stream))
     }
 
     /// What comes next, as `kr` gives it. None once nothing more comes. Safe to give up: the next
@@ -61,7 +75,7 @@ impl Stream {
     /// The whole lines that are there at this moment, or the first of them if they are many. Empty
     /// when there are none.
     pub async fn lines_now(&mut self) -> Pieces {
-        if let Some(left) = self.left() {
+        if let Some(left) = self.left(true) {
             return Ok(Some(left));
         }
         if self.next.is_some() {
@@ -80,14 +94,16 @@ impl Stream {
 
     fn ask(&mut self, lines: bool, now: bool) {
         let next = Want::Next { of: self.id, most: MOST, lines, now };
-        self.next = Some(host::ask(next, &[]));
+        (self.next, self.lines) = (Some(host::ask(next, &[])), lines);
     }
 
     /// The next line without its end. None once nothing more comes.
     pub async fn line(&mut self) -> Result<Option<Vec<u8>>, Failed> {
-        while self.taken == self.here.len() {
-            let Some((piece, bytes)) = self.lines().await? else { return Ok(None) };
-            (self.piece, self.here, self.taken) = (piece, bytes, 0);
+        while !self.has(true) {
+            let Some((piece, bytes)) = poll_fn(|cx| self.poll_next(cx, true, false)).await? else {
+                return Ok(None);
+            };
+            self.keep(piece, bytes);
         }
         let rest = &self.here[self.taken..];
         let end = rest.iter().position(|byte| *byte == b'\n');
@@ -114,14 +130,40 @@ impl Stream {
         self.exit
     }
 
-    /// What another way of reading has left of the last piece.
-    fn left(&mut self) -> Option<(Piece, Vec<u8>)> {
-        let bytes = self.here.split_off(self.taken);
+    /// Whether something is here to be taken, with `lines` at least one that is whole.
+    fn has(&self, lines: bool) -> bool {
+        let rest = &self.here[self.taken..];
+        let part = lines && self.part && !self.over;
+        if part { rest.contains(&b'\n') } else { !rest.is_empty() }
+    }
+
+    /// Puts what came behind what is here still: the beginning of a line, if there is something.
+    fn keep(&mut self, piece: Piece, bytes: Vec<u8>) {
+        if self.taken == self.here.len() {
+            (self.piece, self.here, self.taken) = (piece, bytes, 0);
+        } else {
+            self.here.extend(bytes);
+            (self.piece.over, self.piece.exit) = (piece.over, piece.exit);
+        }
+        self.part = !self.lines;
+    }
+
+    /// What another way of reading has left of the last piece, with `lines` up to the end of a line.
+    fn left(&mut self, lines: bool) -> Option<(Piece, Vec<u8>)> {
+        if !self.has(lines) {
+            return None;
+        }
+        let mut bytes = self.here.split_off(self.taken);
         let gone = std::mem::take(&mut self.here);
         self.taken = 0;
         let mut piece = std::mem::take(&mut self.piece);
-        if bytes.is_empty() {
-            return None;
+        if lines
+            && self.part
+            && !self.over
+            && let Some(end) = bytes.iter().rposition(|byte| *byte == b'\n')
+        {
+            self.here = bytes.split_off(end + 1);
+            self.piece.at = piece.at + (gone.len() + bytes.len()) as u64;
         }
         if !gone.is_empty() {
             let lines = gone.iter().filter(|byte| **byte == b'\n').count();
@@ -134,9 +176,26 @@ impl Stream {
 
     /// `now`: a piece without anything in it is an answer too.
     fn poll_piece(&mut self, cx: &mut Context<'_>, lines: bool, now: bool) -> Poll<Pieces> {
-        if let Some(left) = self.left() {
-            return Poll::Ready(Ok(Some(left)));
+        loop {
+            if let Some(left) = self.left(lines) {
+                return Poll::Ready(Ok(Some(left)));
+            }
+            let part = self.taken < self.here.len();
+            let next = ready!(self.poll_next(cx, lines, now));
+            match next {
+                // The rest of a line that another way of reading has taken apart.
+                Ok(Some((piece, bytes))) if (part || lines && !self.lines) && !bytes.is_empty() => {
+                    self.keep(piece, bytes);
+                }
+                // It ends inside a line.
+                Ok(None) if self.has(lines) => {}
+                next => return Poll::Ready(next),
+            }
         }
+    }
+
+    /// What comes after what is here.
+    fn poll_next(&mut self, cx: &mut Context<'_>, lines: bool, now: bool) -> Poll<Pieces> {
         loop {
             if self.next.is_none() {
                 if self.over {
@@ -157,6 +216,10 @@ impl Stream {
             };
             self.over = piece.over;
             self.exit = piece.exit;
+            if piece.again {
+                // What is left was in the file before this one.
+                (self.here, self.taken) = (Vec::new(), 0);
+            }
             if !bytes.is_empty() || piece.again || now && !piece.over {
                 return Poll::Ready(Ok(Some((piece, bytes))));
             }
@@ -178,11 +241,9 @@ impl AsyncRead for Stream {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        while this.taken == this.here.len() {
-            match ready!(this.poll_piece(cx, false, false)) {
-                Ok(Some((piece, bytes))) => {
-                    (this.piece, this.here, this.taken) = (piece, bytes, 0);
-                }
+        while !this.has(false) {
+            match ready!(this.poll_next(cx, false, false)) {
+                Ok(Some((piece, bytes))) => this.keep(piece, bytes),
                 Ok(None) => return Poll::Ready(Ok(())),
                 Err(failed) => return Poll::Ready(Err(failed.into())),
             }
