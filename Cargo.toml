@@ -3,7 +3,7 @@
 # WebAssembly modules, with settings of their own.
 [workspace]
 resolver = "3"
-members = ["api", "hostile", "sdk"]
+members = ["all", "api", "hostile", "sdk"]
 
 [workspace.package]
 version = "0.1.0"

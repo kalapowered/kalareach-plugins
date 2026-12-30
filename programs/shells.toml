@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+# We have nothing for them but their names.
+name = 'Other shells'
+
+[start]
+offer = false
+
+[shell]
+kinds = [
+    { name = 'csh' },
+    { name = 'tcsh' },
+    { name = 'nu' },
+    { name = 'xonsh' },
+    { name = 'elvish' },
+    { name = 'ion' },
+]

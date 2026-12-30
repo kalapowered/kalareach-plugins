@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "kr-plugins"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kr-bash = { path = "../bash" }
+kr-cmd = { path = "../cmd" }
+kr-fish = { path = "../fish" }
+kr-plugin.workspace = true
+kr-powershell = { path = "../powershell" }
+kr-sh = { path = "../sh" }
+kr-zsh = { path = "../zsh" }

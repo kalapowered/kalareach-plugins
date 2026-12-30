@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'caffeinate'
+
+[program]
+commands = ['caffeinate']
+stays = false
+leads = true
+takes_value = ['-tw']
+
+[start]
+offer = false

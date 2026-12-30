@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'nice'
+
+[program]
+commands = ['nice', 'nohup', 'setsid']
+stays = false
+leads = true
+takes_value = ['-n', '--adjustment']
+
+[start]
+offer = false

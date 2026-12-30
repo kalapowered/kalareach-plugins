@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'npx'
+
+[program]
+commands = ['npx', 'bunx', 'pnpx']
+stays = false
+leads = true
+takes_value = ['-p', '--package']
+
+[start]
+offer = false

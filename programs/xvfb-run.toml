@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'xvfb-run'
+
+[program]
+commands = ['xvfb-run']
+stays = false
+leads = true
+takes_value = ['-efnpsw', '--error-file', '--auth-file', '--server-num', '--xauth-protocol', '--server-args', '--wait']
+
+[start]
+offer = false

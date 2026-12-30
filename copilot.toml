@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-version = 1
-name = 'Copilot CLI'
-commands = ['copilot']
-order = 8
-agent = true
