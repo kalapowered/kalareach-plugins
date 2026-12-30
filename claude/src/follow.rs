@@ -22,7 +22,7 @@ use kr_plugin::text::end_of;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::pin::pin;
 
@@ -1169,7 +1169,8 @@ impl Follow {
             // taken in that time, and until then the words would be gone from the phone.
             let id = format!("{LATER}{}-{}", now(), held::serial());
             self.cx.put(&*id, What::Said(said.clone()));
-            let message = Message { conversation: conversation.clone(), said, send: String::new() };
+            let send = files_before(&said.files);
+            let message = Message { conversation: conversation.clone(), said, send };
             self.cx.queue(&id, message);
             pending.wish.say(Did::Done);
         }
@@ -1744,7 +1745,8 @@ impl Follow {
                         entry.phone.clone().unwrap_or_else(|| (said.text.clone(), Vec::new()));
                     let files: Vec<FileRef> = paths.into_iter().map(file_ref).collect();
                     let said = Said { text, files };
-                    let message = Message { conversation, said, send: String::new() };
+                    let send = files_before(&said.files);
+                    let message = Message { conversation, said, send };
                     self.cx.queue(&entry.id, message);
                     // It is in Claude Code's own queue, and only a Stop of ours gets it out again.
                     let (cx, id) = (self.cx.clone(), entry.id.clone());
@@ -1918,6 +1920,13 @@ pub async fn written(lines: &mut Option<Lines>) -> Option<Batch> {
         Some(lines) => lines.next().await.ok().flatten(),
         None => std::future::pending().await,
     }
+}
+
+/// Where a version from before plugins looks for the files of a message that waits, if an update is
+/// taken back. Remove it once no such version can come back any more.
+fn files_before(files: &[FileRef]) -> String {
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    if paths.is_empty() { String::new() } else { json!({ "files": paths }).to_string() }
 }
 
 /// The next of those that are there at this moment.
