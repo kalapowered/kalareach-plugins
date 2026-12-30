@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Builds KalaReach with the plugins from here instead of the commit that it names:
-#   cargo build -p kr --config ../kalareach-plugins/.cargo/kalareach.toml
+# With these lines KalaReach builds with the plugins from here, instead of the commit that it names. Its
+# scripts/plugins-local.sh puts them where cargo finds them.
 [patch."https://github.com/kalapowered/kalareach-plugins"]
+kr-plugin = { path = "sdk" }
 kr-plugin-api = { path = "api" }
 kr-plugins = { path = "." }
