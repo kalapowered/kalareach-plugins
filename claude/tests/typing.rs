@@ -6,14 +6,18 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, SessionState, What};
-use kr_plugin::api::{Did, Not, Phones, Stands, Typed, Wish};
+use kr_plugin::api::{Did, Not, Phones, Row, Stands, Typed, Wish};
 use kr_plugin::file_ref;
 use kr_plugin::time::Duration;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::Scene;
 
 fn waits(scene: &Scene) -> Vec<(String, Stands)> {
     scene.kr.waits.iter().map(|one| (one.message.said.text.clone(), one.stands)).collect()
+}
+
+fn kept(scene: &Scene) -> Value {
+    serde_json::from_slice(&scene.kr.saved.as_ref().unwrap().1).unwrap()
 }
 
 fn slow(seconds: u32) -> String {
@@ -417,14 +421,42 @@ fn a_message_behind_a_question_that_was_taken_before_the_restart_is_not_sent_aga
         "type": "user", "uuid": "b7c1", "timestamp": at,
         "message": { "role": "user", "content": "And then say apple." },
     });
+    // Much more may follow it before the next instance comes.
+    let result = json!({ "type": "attachment", "timestamp": at, "text": "x".repeat(1 << 20) });
     // Nobody follows the file in that moment.
     let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
     transcript.extend(format!("{said}\n").as_bytes());
+    (0..6).for_each(|_| transcript.extend(format!("{result}\n").as_bytes()));
     scene.kr.restart();
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     assert_eq!(waits(&scene), [("And then say pear.".to_owned(), Stands::Waits)]);
     let apples = scene.said().into_iter().filter(|said| said == "And then say apple.");
     assert_eq!(apples.count(), 1);
+}
+
+/// Claude Code has it in its own queue, from the instance that ended before it could say so.
+#[test]
+fn a_message_behind_a_question_that_waits_in_claude_code_is_not_sent_again() {
+    let mut scene = Scene::open("behind_a_question");
+    scene.to("asks for a command");
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: touch \
+         one.txt . If it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("two messages come");
+    scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.say("And then say apple.");
+    let session = scene.transcript.rsplit('/').next().unwrap().trim_end_matches(".jsonl");
+    let queued = json!({
+        "type": "queue-operation", "operation": "enqueue", "timestamp": "2026-01-01T00:01:00.500Z",
+        "sessionId": session, "content": "And then say apple.",
+    });
+    let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
+    transcript.extend(format!("{queued}\n").as_bytes());
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(1));
+    assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Sent)]);
 }
 
 #[test]
@@ -443,10 +475,11 @@ fn a_stop_holds_what_waits_behind_a_question() {
     assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Held)]);
 }
 
-/// A version from before plugins sends it with the files that it finds there.
-// Remove this with `files_before`.
+/// A version from before plugins sends it with the files that it finds there, and only if it is in its
+/// list too.
+// Remove this with `files_before` and `later_before`.
 #[test]
-fn a_message_that_waits_has_its_files_where_a_version_from_before_plugins_looks() {
+fn a_message_that_waits_is_where_a_version_from_before_plugins_looks() {
     let mut scene = Scene::open("plain_no");
     scene.to("asks for a command");
     scene.kr.say(
@@ -460,6 +493,13 @@ fn a_message_that_waits_has_its_files_where_a_version_from_before_plugins_looks(
     let text = "And then read this.".to_owned();
     scene.kr.wish(Wish::Say { text, files, now: false });
     assert_eq!(scene.kr.waits[0].message.send, r#"{"files":["/home/me/notes one.txt"]}"#);
+    let later = &kept(&scene)["later"];
+    assert_eq!(later.as_array().unwrap().len(), 1);
+    assert_eq!(later[0]["id"], *scene.kr.waits[0].item);
+    assert_eq!(later[0]["words"], "And then read this.");
+    assert_eq!(later[0]["files"], json!(["/home/me/notes one.txt"]));
+    scene.kr.stop();
+    assert_eq!(kept(&scene)["later"], json!([]));
 }
 
 /// One left arrow at the desk opens the list of conversations, whose prompt starts another one. It
@@ -481,22 +521,26 @@ fn nothing_is_typed_into_the_list_of_conversations() {
     );
 }
 
-/// The word for Ultracode stands in the same place, where a conversation has no name.
+/// The word for Ultracode stands in the same place, where a conversation has no name. And a name that
+/// has room there is whole: "App" is no "Apple".
 #[test]
-fn nothing_is_typed_into_another_conversation_that_is_called_ultracode() {
-    let mut scene = Scene::open("background");
-    scene.to("ready");
-    scene.kr.say("Say apple.");
-    scene.to("opened again");
-    scene.kr.change(|screen| {
-        let named = screen.rows.values_mut().find(|row| row.text.ends_with(" Apple ─")).unwrap();
-        named.text = named.text.replace(" Apple ─", " ultracode ─");
-    });
-    let wish = scene.kr.say("This is for the conversation.");
-    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
-    let did = scene.kr.did(wish);
-    assert!(
-        matches!(&did, Some(Did::No { text, .. }) if text.contains("another conversation")),
-        "{did:?}"
-    );
+fn nothing_is_typed_into_another_conversation() {
+    for other in ["ultracode", "App", "Apples"] {
+        let mut scene = Scene::open("background");
+        scene.to("ready");
+        scene.kr.say("Say apple.");
+        scene.to("opened again");
+        scene.kr.change(|screen| {
+            let named = |row: &&mut Row| row.text.ends_with(" Apple ─");
+            let named = screen.rows.values_mut().find(named).unwrap();
+            named.text = named.text.replace(" Apple ─", &format!(" {other} ─"));
+        });
+        let wish = scene.kr.say("This is for the conversation.");
+        assert_eq!(scene.typed_now(Duration::from_secs(5)), "", "{other}");
+        let did = scene.kr.did(wish);
+        assert!(
+            matches!(&did, Some(Did::No { text, .. }) if text.contains("another conversation")),
+            "{other}: {did:?}"
+        );
+    }
 }

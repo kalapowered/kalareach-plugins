@@ -106,7 +106,7 @@ impl Follow {
             Some(Some(LIST))
         } else if screen::prompt(&rows).is_some() {
             let ours = match screen::above(&rows).filter(|_| self.moved.viewer.is_some()) {
-                Some(shown) => self.is_called(shown.trim_end_matches('…')).await,
+                Some(shown) => self.is_called(shown).await,
                 None => true,
             };
             Some((!ours).then_some(OTHER))
@@ -129,7 +129,12 @@ impl Follow {
     }
 
     async fn is_called(&mut self, shown: &str) -> bool {
-        if !self.moved.name.starts_with(shown) {
+        // Only a name that has no room is cut. "shop" is another conversation than "shop tests".
+        let is = |name: &str| match shown.strip_suffix('…') {
+            Some(cut) => name.trim_start().starts_with(cut.trim_end()),
+            None => name.trim() == shown,
+        };
+        if !is(&self.moved.name) {
             // Claude Code names a conversation when it has read enough of it.
             self.read_about().await;
             let name = self.about.as_ref().and_then(|about| about.name.clone());
@@ -139,7 +144,7 @@ impl Follow {
         // somebody has called so.
         let job = self.about.as_ref().and_then(|about| about.job_id.as_ref());
         let unnamed = self.moved.name.is_empty() || Some(&self.moved.name) == job;
-        self.moved.name.starts_with(shown) || shown == screen::ULTRACODE && unnamed
+        is(&self.moved.name) || shown == screen::ULTRACODE && unnamed
     }
 
     /// Says in Conversation that the terminal shows something else, once it stays.

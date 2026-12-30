@@ -55,7 +55,7 @@ async fn start(started: Started) {
     let mut place = None;
     let mut first = None;
     if !saved.is_empty() && matches!(program.saved, Some(KEPT | KEPT_BEFORE)) {
-        follow.restore(&saved).await;
+        follow.restore(&saved, program.saved == Some(KEPT_BEFORE)).await;
         // One in a pane goes on there.
         place = follow.behind.is_some().then_some(Place::Pane);
     } else if program.front.is_none() {

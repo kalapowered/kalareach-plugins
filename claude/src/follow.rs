@@ -94,6 +94,8 @@ pub enum Msg {
     Changed(Changed),
     /// A question that the desk did not take, or whose dialog has been read by now.
     Ask(Box<Asks>),
+    /// The question of this hook doesn't come any more, unless it is there.
+    NotAsked(String),
     /// What a phone sends now, told before it is typed.
     Typing(Typed, oneshot::Sender<()>),
     /// Claude Code didn't take it. A held message is held again, unless its words may still be in
@@ -261,9 +263,8 @@ pub struct Kept {
     stopping: bool,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
-    /// The messages that waited behind a question in a version from before plugins, which are still
-    /// to be typed. Remove it with `KEPT_BEFORE`.
-    #[serde(skip_serializing)]
+    /// The messages that wait behind a question. A version from before plugins knows only by these
+    /// that it is to type them, and we know them by their rows. Remove it with `KEPT_BEFORE`.
     later: Vec<Typed>,
 }
 
@@ -502,7 +503,8 @@ impl Follow {
     /// Nothing that it times is under way.
     fn can_rest(&self) -> bool {
         self.waiting.is_empty()
-            && self.left.is_empty()
+            // Nothing is typed while something else is in front, and that this changes is an event.
+            && (self.left.is_empty() || self.cx.front().is_none())
             && self.calm.is_none()
             && self.born.elapsed() > SETTLING
             && self.differs_since.is_none()
@@ -652,6 +654,10 @@ impl Follow {
         match message {
             Msg::Changed(changed) => self.changed(changed),
             Msg::Ask(asks) => self.ask_phones(*asks),
+            Msg::NotAsked(from) => {
+                self.asking.remove(&from);
+                self.keep();
+            }
             Msg::AskOver { ask, reply } => self.ask_over(ask, reply),
             Msg::AskAgain { old, asks } => self.ask_again(&old, *asks),
             Msg::Typing(typed, heard) => {
@@ -1179,6 +1185,7 @@ impl Follow {
             self.cx.queue(&id, message);
             pending.wish.say(Did::Done);
         }
+        self.keep();
     }
 
     /// Gives Claude Code the first of them once it has its answer.
@@ -1442,6 +1449,11 @@ impl Follow {
         // A conversation that is opened anew is read back until there is enough to scroll
         // through: pictures and large results make a few entries of many bytes.
         let mut back = TAIL;
+        if shown > 0 {
+            // All that was written while no instance was there, also if that is much: it says which
+            // messages Claude Code has taken.
+            back = back.max(length.saturating_sub(shown)).min(FURTHEST);
+        }
         let (mut entries, end, whole) = loop {
             let start = start_of(&path, length.saturating_sub(back)).await;
             let (entries, end) = self.read_from(&path, start, shown).await;
@@ -1742,6 +1754,11 @@ impl Follow {
             if entry.waits {
                 // Its row may be further on than what is read again: held, sent or deleted.
                 if self.cx.has(&entry.id) {
+                    // Claude Code has it, which the last instance could not say any more.
+                    if self.later().contains(&entry.id) {
+                        let (cx, id) = (self.cx.clone(), entry.id.clone());
+                        spawn(async move { cx.sending(&id).await });
+                    }
                     return;
                 }
                 if let Some(conversation) = self.conversation() {
@@ -1802,7 +1819,7 @@ impl Follow {
             asked: self.asked_calls(),
             asked_rows: self.asked_rows(),
             stopping: self.stopping,
-            later: Vec::new(),
+            later: self.later_before(),
         };
         let kept = serde_json::to_vec(&kept).expect("it is all JSON");
         if kept != self.kept {
@@ -1811,9 +1828,30 @@ impl Follow {
         }
     }
 
-    /// Goes on where the last instance for this process was.
-    pub async fn restore(&mut self, blob: &[u8]) {
-        let Ok(kept) = serde_json::from_slice::<Kept>(blob) else { return };
+    /// See [`Kept::later`].
+    fn later_before(&self) -> Vec<Typed> {
+        // One that is typed at this moment is among those.
+        let typed = |id: &str| self.reading.typed.iter().any(|one| one.id.as_deref() == Some(id));
+        let waits = self.cx.all_waiting().into_iter();
+        let later = waits.filter(|one| {
+            one.stands == Stands::Waits && one.item.starts_with(LATER) && !typed(&one.item)
+        });
+        let typed = later.map(|one| Typed {
+            id: Some(one.item),
+            words: say::typed(&one.message.said.text).trim().to_owned(),
+            files: one.message.said.files.into_iter().map(|file| file.path).collect(),
+            ..Typed::default()
+        });
+        typed.collect()
+    }
+
+    /// Goes on where the last instance for this process was. `before`: that was a version from before
+    /// plugins.
+    pub async fn restore(&mut self, blob: &[u8], before: bool) {
+        let kept = match serde_json::from_slice::<Kept>(blob) {
+            Ok(kept) => kept,
+            Err(why) => return kr_plugin::error!("what was kept can't be read: {why}"),
+        };
         self.behind = kept.behind;
         self.connected = kept.transcript.is_some().then(Instant::now);
         self.submitted = kept.submitted;
@@ -1848,7 +1886,7 @@ impl Follow {
             // Only its questions count there, and the hooks that ask them come again.
             return;
         }
-        for id in kept.later.into_iter().filter_map(|typed| typed.id) {
+        for id in kept.later.into_iter().filter(|_| before).filter_map(|typed| typed.id) {
             // `kr` takes every message of that version for one that is on its way.
             if let Some(message) = self.cx.waiting(&id).filter(|_| !self.cx.is_held(&id)) {
                 self.cx.queue(&id, message);

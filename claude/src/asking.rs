@@ -25,6 +25,8 @@ const AT_DESK: u64 = 120_000;
 /// How long it waits for a key: as long as a push does for somebody who is there.
 const LEAVES: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(200);
+/// An answer that is older than this when the hook gets it isn't printed any more.
+const OLD: Duration = Duration::from_secs(10);
 /// How long the desk's dialog for a question may take to be drawn. Well before what waits on the
 /// screen for a key gets a card of its own.
 const DRAWN: Duration = Duration::from_millis(700);
@@ -137,7 +139,11 @@ impl Follow {
             && desk.window
             && desk.last.is_some_and(|typed| now().checked_sub(typed).is_some_and(|since| since < AT_DESK))
         {
-            spawn(unless_at_desk(self.cx.clone(), desk, me, asks));
+            let (cx, from) = (self.cx.clone(), from.clone());
+            spawn(async move {
+                unless_at_desk(cx, desk, &me, asks).await;
+                never_asked(&me, from);
+            });
             return;
         }
         // For a subagent in the background there is no dialog.
@@ -147,7 +153,11 @@ impl Follow {
         }
         // The dialog of one with a terminal of its own isn't on this screen.
         let screen = self.behind.is_none().then(|| self.screen.clone());
-        spawn(with_reason(screen, me, asks));
+        let from = from.clone();
+        spawn(async move {
+            with_reason(screen, &me, asks).await;
+            never_asked(&me, from);
+        });
     }
 
     /// The desk shows one question at a time, so why it asks the others comes to light later.
@@ -435,9 +445,17 @@ impl Follow {
     }
 }
 
+/// Its hook is over or its card is there: nothing waits for this one to be asked any more. After the
+/// question itself, if that comes.
+fn never_asked(me: &mpsc::WeakUnboundedSender<Msg>, from: String) {
+    if let Some(me) = me.upgrade() {
+        let _ = me.send(Msg::NotAsked(from));
+    }
+}
+
 /// Gives the phones a subagent's question, unless a key is pressed at the desk first: then the
 /// hook ends without a word, and Claude Code shows its dialog there.
-async fn unless_at_desk(cx: Cx, before: Desk, me: mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
+async fn unless_at_desk(cx: Cx, before: Desk, me: &mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
     let end = Instant::now() + LEAVES;
     while Instant::now() < end {
         select! {
@@ -461,7 +479,7 @@ const CALL: &str = "kr_call";
 const WHY: &str = "kr_why";
 
 /// Gives the phones a question once the desk's dialog for it has been read.
-async fn with_reason(screen: Option<Screen>, me: mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
+async fn with_reason(screen: Option<Screen>, me: &mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
     let began = Instant::now();
     let tool = asks.event["tool_name"].as_str().unwrap_or_default().to_owned();
     let read = |event: &Value| screen.is_none() || event[WHY].is_string();
@@ -484,6 +502,7 @@ async fn with_reason(screen: Option<Screen>, me: mpsc::WeakUnboundedSender<Msg>,
 const MORE: &str = "There is more to read now. Look again.";
 /// What a phone hears whose answer came after somebody at the desk had decided.
 const LATE: &str = "That was answered at the computer already.";
+const OLD_ANSWER: &str = "This came too late. Claude Code asks at the computer now.";
 
 /// What a phone is shown of a request for permission now, under an id that says so. `back` is the
 /// permission mode before a plan. `kr` looks itself at the files that it names, and again as the
@@ -539,6 +558,10 @@ enum End {
     Phone(Option<Reply>),
     /// Claude Code has the phone's answer, in these words.
     Taken(String),
+    /// Nobody can say whether Claude Code has it.
+    Unsure(String),
+    /// The phone's answer was too old by the time that it got to the hook, and the desk asks.
+    TooLate,
     HookGone,
     Over(Option<String>),
     Why(String),
@@ -605,6 +628,7 @@ async fn wait(
                     let (input, ways) = (&event["tool_input"], &event["permission_suggestions"]);
                     let output = ask::output(&reply.answer, tool, input, ways, &back);
                     let words = ask::in_words(&reply.answer);
+                    let came = Instant::now();
                     match asks.reply.send(output).await {
                         Some(true) => {
                             reply.taken();
@@ -616,7 +640,7 @@ async fn wait(
                             reply.unsure();
                             match timeout(TELLS, heard.recv()).await {
                                 Ok(Some(News::Over(Some(how)))) => End::Over(Some(how)),
-                                _ => End::Taken(words),
+                                _ => End::Unsure(words),
                             }
                         }
                         // Claude Code reads what a hook has printed once that has ended by itself. It
@@ -626,6 +650,8 @@ async fn wait(
                             match heard.try_recv() {
                                 // Too late by a moment: it was the desk.
                                 Ok(News::Over(how)) => End::Over(how),
+                                // `kr` prints no answer that is as old as this one.
+                                _ if came.elapsed() >= OLD => End::TooLate,
                                 _ => End::HookGone,
                             }
                         }
@@ -636,9 +662,11 @@ async fn wait(
         End::Why(why) => return again(asks, why),
         end => end,
     };
+    let too_late = matches!(end, End::TooLate);
     let reply = match end {
         End::Taken(words) => Some(words),
-        End::Phone(_) | End::Over(None) | End::Why(_) => None,
+        End::Unsure(words) => Some(format!("{words}, but it may not have arrived")),
+        End::TooLate | End::Phone(_) | End::Over(None) | End::Why(_) => None,
         // Claude Code also ends a hook that has waited as long as it may. Its dialog is still open
         // then, and nobody has decided.
         End::HookGone if waited_out => None,
@@ -653,7 +681,7 @@ async fn wait(
         }
     };
     if let Some(late) = late {
-        late.refused(LATE);
+        late.refused(if too_late { OLD_ANSWER } else { LATE });
     }
     if let Some(me) = me.upgrade() {
         let _ = me.send(Msg::AskOver { ask: id, reply });

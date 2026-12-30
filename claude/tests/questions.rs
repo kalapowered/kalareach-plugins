@@ -279,6 +279,10 @@ fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
     scene.kr.pass(Duration::from_millis(300));
     assert!(scene.kr.asks.is_empty());
     assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
+    // What waits behind a question goes out after it, so this one must not stay open for ever.
+    let kept: serde_json::Value =
+        serde_json::from_slice(&scene.kr.saved.as_ref().unwrap().1).unwrap();
+    assert_eq!(kept["asked"], json!({}));
     scene.finish();
 }
 

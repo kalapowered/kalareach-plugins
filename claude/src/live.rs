@@ -115,8 +115,16 @@ impl Live {
 
     /// The transcript has a message with this text. Gives the id of the item that shows it.
     pub fn taken(&mut self, text: &str) -> Option<String> {
+        // One whose words the transcript said in an earlier turn is that one, also while pieces of it
+        // are still missing.
+        let earlier = |one: &Message| {
+            let mut told = self.told.iter();
+            told.any(|(text, until)| until.is_some_and(|until| one.since < until) && one.fits(text))
+        };
         let which = |all: bool| {
-            let fits = |one: &Message| !one.done && one.complete() == all && one.fits(text);
+            let fits = |one: &Message| {
+                !one.done && one.complete() == all && one.fits(text) && !earlier(one)
+            };
             self.messages.iter().position(fits)
         };
         // The end of one that isn't all here can be the end of another one too.
@@ -298,6 +306,20 @@ mod tests {
             assert_eq!(shown.as_deref(), Some("live:m2"));
             assert_eq!(live.taken("It is there."), shown);
         }
+    }
+
+    /// The first piece of the earlier one comes when the next turn has begun, and its last one never.
+    #[test]
+    fn a_reply_that_never_came_in_full_takes_no_later_one() {
+        let piece = |id: &str, text: &str, last: bool| json!({ "message_id": id, "index": 0, "delta": text, "final": last });
+        let mut live = Live::default();
+        live.new_turn(1);
+        assert_eq!(live.taken("OK"), None);
+        live.new_turn(5);
+        assert!(live.piece(&piece("m1", "O", false), 3).is_none());
+        // The transcript is the faster one again.
+        assert_eq!(live.taken("OK"), None);
+        assert!(live.piece(&piece("m2", "OK", true), 7).is_none());
     }
     /// A busy computer passes on the hook of the first reply only when the next turn has begun.
     #[test]
