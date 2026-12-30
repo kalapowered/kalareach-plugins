@@ -109,9 +109,7 @@ impl Follow {
                     queue::confirmed(&self.shared, id);
                     self.shared.state().taking.remove(id);
                 } else if self.cx.waiting(id).is_some() && !self.cx.is_held(id) {
-                    self.cx.forget(id);
-                    let text = "A queued message was taken back.".to_owned();
-                    self.cx.put(id, What::Note { text, bad: false });
+                    self.cx.forget(id, "A queued message was taken back.", false);
                 }
             }
             "session.text.started" => {

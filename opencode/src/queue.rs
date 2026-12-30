@@ -35,7 +35,7 @@ pub async fn prompt(shared: &Rc<Shared>, api: &Api, session: &str, mut body: Val
         Err(_) if cx.is_held(&id) => Did::Done,
         Err(refused) => {
             if !refused.unsure {
-                cx.forget(&id);
+                cx.forget(&id, "This wasn't sent.", true);
             }
             failed(refused)
         }

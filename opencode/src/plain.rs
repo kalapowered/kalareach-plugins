@@ -7,6 +7,7 @@ use crate::screen;
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Card, Did, On, Type, Typed, Wish};
 use kr_plugin::{Cx, Event, Events, no};
+use std::collections::BTreeMap;
 
 /// Runs until it has ended.
 pub async fn run(cx: &Cx, events: &mut Events) {
@@ -49,6 +50,8 @@ fn dialog(cx: &Cx) -> Option<Card> {
         text: "Answer this one in the terminal.".to_owned(),
         keys: vec!["esc".to_owned()],
         only_back: true,
+        says: Vec::new(),
+        types: BTreeMap::new(),
     })
 }
 

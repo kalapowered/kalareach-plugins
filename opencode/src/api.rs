@@ -16,8 +16,8 @@ const ANSWER: Duration = Duration::from_secs(15);
 /// The server says something at least every few seconds.
 const QUIET: Duration = Duration::from_secs(60);
 /// Longer strings than this come cut: the picture in a message has megabytes, and nothing here
-/// needs them.
-const LONGEST: u32 = 1 << 20;
+/// needs them. OpenCode itself keeps less of an output.
+const LONGEST: u32 = 256 << 10;
 
 #[derive(Clone)]
 pub struct Api {

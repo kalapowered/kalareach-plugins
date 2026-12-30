@@ -20,7 +20,7 @@ use kr_plugin::text::dialog_keys;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
 use kr_plugin::{Cx, Event, Started, spawn};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// What our own tasks bring back.
@@ -283,6 +283,8 @@ impl Follow {
             text: String::new(),
             keys: dialog_keys(&rows),
             only_back: false,
+            says: Vec::new(),
+            types: BTreeMap::new(),
         }));
     }
 

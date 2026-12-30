@@ -3,7 +3,7 @@
 //! OpenCode's permissions and questions as asks, and the person's answers as what its API takes.
 
 use crate::runs::{self, resolved};
-use kr_plugin::api::talk::{Answer, AskWhat, Choice, Files, Kind, Question, QuestionReply};
+use kr_plugin::api::talk::{Answer, AskWhat, Choice, Files, Question, QuestionReply};
 use serde_json::{Map, Number, Value, json};
 
 /// What a request wants, which says how to answer it.
@@ -41,16 +41,16 @@ pub fn permission(
     call: Option<&Value>,
 ) -> (AskWhat, Wanted) {
     let action = asked["action"].as_str().unwrap_or_default();
-    let (kind, title) = match action {
-        "shell" => (Kind::Command, "Run a command"),
-        "edit" => (Kind::Change, "Change a file"),
-        "read" => (Kind::Other, "Read a file"),
-        "webfetch" => (Kind::Page, "Open a web page"),
-        "websearch" => (Kind::Page, "Search the web"),
-        "external_directory" => (Kind::Folder, "Use another folder"),
-        "doom_loop" => (Kind::Other, "Keep trying the same step"),
-        "subagent" | "task" => (Kind::Tool, "Start a helper"),
-        _ => (Kind::Tool, ""),
+    let title = match action {
+        "shell" => "Run a command",
+        "edit" => "Change a file",
+        "read" => "Read a file",
+        "webfetch" => "Open a web page",
+        "websearch" => "Search the web",
+        "external_directory" => "Use another folder",
+        "doom_loop" => "Keep trying the same step",
+        "subagent" | "task" => "Start a helper",
+        _ => "",
     };
     let title = match title {
         "" => format!("Use {action}"),
@@ -169,7 +169,6 @@ pub fn permission(
         why = Some(UNSAID.to_owned());
     }
     let what = AskWhat::Permission {
-        kind,
         title,
         detail: shown,
         why,
