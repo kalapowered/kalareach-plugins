@@ -330,8 +330,9 @@ impl Act<'_> {
         self.shared.follow(session);
         let came = self.shared.state().came;
         let desk = self.shared.cx.desk();
-        let typed =
-            desk.last.is_some_and(|last| last > came && now().saturating_sub(last) < AT_DESK);
+        // One that is still to come is from before the clock went back.
+        let lately = |last: u64| now().checked_sub(last).is_some_and(|since| since < AT_DESK);
+        let typed = desk.last.is_some_and(|last| last > came && lately(last));
         if !(desk.window && typed) {
             self.shared.ask(self.on(), Down::Show { session: session.to_owned() }).await;
         }
