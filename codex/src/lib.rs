@@ -41,7 +41,8 @@ async fn start(started: Started) {
         Role::Program(program) => follow::run(started, &program).await,
         Role::StandIn(about) => {
             let Started { events, start, .. } = started;
-            stand_in::run(about, &start.host.home, events).await;
+            let home = start.host.config.get("CODEX_HOME").map(String::as_str);
+            stand_in::run(about, home, events).await;
         }
     }
 }

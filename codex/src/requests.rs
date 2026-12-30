@@ -17,14 +17,20 @@ use serde_json::{Value, json};
 pub const PLAN: &str = "plan";
 
 impl Follow {
-    pub fn request(&mut self, id: Value, method: &str, params: &Value) {
+    /// `shortened`: not all of it got here.
+    pub fn request(&mut self, id: Value, method: &str, params: &Value, shortened: bool) {
         let key = id.to_string();
         if self.asks.contains_key(&key) {
             return;
         }
         let item = params["itemId"].as_str().and_then(|item| self.going.get(item));
         // The folder that the ask is shown under. Any other one is named in the ask.
-        let Some((what, kind)) = asks::ask(method, params, item, &self.cx.folder()) else { return };
+        let Some((mut what, kind)) = asks::ask(method, params, item, &self.cx.folder()) else {
+            return;
+        };
+        if let AskWhat::Permission { partly, .. } = &mut what {
+            *partly |= shortened;
+        }
         // The screen shows it, and the card shows the screen with its keys.
         if let AskWhat::InTerminal { text } = what {
             self.desk.insert(key, text);

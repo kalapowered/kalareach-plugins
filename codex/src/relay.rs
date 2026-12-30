@@ -8,10 +8,14 @@
 
 use crate::link::{Down, Thread, Up};
 use crate::settings::{self, QUESTIONS};
-use kr_plugin::random;
+use kr_plugin::api::Want;
 use kr_plugin::stand_in::{Act, Happened, Side, StandIn, tell};
+use kr_plugin::{host, random, spawn};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The requests that say something to Codex.
+const SAYS: [&str; 4] = ["turn/start", "turn/steer", "thread/queue/add", "review/start"];
 
 /// What whoever runs the screen needs to know.
 #[derive(Debug, PartialEq)]
@@ -22,7 +26,8 @@ pub enum News {
     Restart(Option<String>),
     /// End the screen: the person quit from a phone.
     Quit,
-    /// The conversation on the screen, once there is something in it to go on with.
+    /// Codex can't run plainly with the same words any more. With the conversation on the screen,
+    /// once there is something in it to go on with.
     Conversation(Option<String>),
 }
 
@@ -50,6 +55,13 @@ struct Held {
     number: u64,
     short: bool,
     request: Value,
+}
+
+/// A request of the server's that nobody has answered.
+struct Pending {
+    request: Value,
+    /// Its number, where the request here is a shortened one.
+    whole: Option<u64>,
 }
 
 /// Whose request a reply answers.
@@ -95,11 +107,13 @@ pub struct Relay {
     /// The turn that runs in each conversation. A screen that opens one again is not told.
     turns: HashMap<String, String>,
     /// The server's requests that nobody has answered, by id.
-    pending: BTreeMap<String, Value>,
+    pending: BTreeMap<String, Pending>,
     answered: Vec<String>,
     instance: String,
     /// The server's own folder.
     folder: String,
+    /// `kr` knows that plain Codex can't take our place any more.
+    no_way_back: bool,
     /// The person chose no folder, so a conversation that was saved with another one keeps it.
     keep_saved_folder: bool,
     news: Vec<News>,
@@ -124,6 +138,7 @@ impl Relay {
             answered: Vec::new(),
             instance: random::hex(8),
             folder: about.folder.clone(),
+            no_way_back: false,
             keep_saved_folder,
             news: Vec::new(),
         }
@@ -151,6 +166,9 @@ impl Relay {
             Happened::Message { from, of, message: number, id, method, short, .. } => {
                 let message = Message { number, id, method, short, bytes: tail };
                 match from {
+                    // The one before it has nothing to say any more: this one has begun anew, and
+                    // the numbers of its requests too.
+                    Side::Screen if self.screen != Some(of) => {}
                     Side::Screen => self.screen_said(of, &message),
                     Side::Server => self.server_said(&message),
                     Side::Main => {}
@@ -192,6 +210,7 @@ impl Relay {
             short: message.short,
             request: message.read(),
         };
+        self.says(method);
         match method.as_str() {
             "initialize" => {
                 if let Some(result) = &self.initialized {
@@ -250,6 +269,7 @@ impl Relay {
         let Some(at) = self.others.iter().position(|thread| *id == thread.id.as_str()) else {
             return;
         };
+        self.conversation(id.as_str().map(str::to_owned));
         let mut back = self.others.remove(at);
         back.turn = self.turns.get(&back.id).cloned();
         self.others.extend(self.thread.replace(back));
@@ -260,6 +280,21 @@ impl Relay {
     fn forward(&mut self, message: u64, from: From) {
         let id = Some(self.expect(from).to_string());
         tell(Act::Pass { message, to: Side::Server, conn: None, id, around: None }, &[]);
+    }
+
+    /// The same for one that waited here. `kr` may not have it any more, and then the screen gets an
+    /// answer all the same.
+    fn forward_late(&mut self, message: u64, conn: u64, id: String, method: String) {
+        let error = json!({ "code": -32000, "message": "KalaReach lost this request. Try again." });
+        let sorry = json!({ "id": json(&id), "error": error });
+        let ours = Some(self.expect(From::Screen { conn, id, method }).to_string());
+        let pass = Act::Pass { message, to: Side::Server, conn: None, id: ours, around: None };
+        let passed = host::ask(Want::StandIn(pass), &[]);
+        spawn(async move {
+            if passed.await.is_err() {
+                show(conn, &sorry);
+            }
+        });
     }
 
     fn expect(&mut self, from: From) -> Value {
@@ -286,7 +321,8 @@ impl Relay {
                     request["params"]["isBlocking"] = true.into();
                     new = Some(request.clone());
                 }
-                self.pending.insert(id.clone(), request);
+                let whole = message.short.then_some(message.number);
+                self.pending.insert(id.clone(), Pending { request, whole });
             }
             Some(_) => {}
             // Most of them are pieces of an answer, which nobody has to read here.
@@ -310,6 +346,13 @@ impl Relay {
         let Some(from) = message.id.as_ref().and_then(|id| self.waiting.remove(id)) else {
             return;
         };
+        // A screen that has gone, or is about to, asked for this. Another one has its place, and must
+        // not get into that one's conversation.
+        if let From::Saved(Held { conn, .. }) | From::Config(Held { conn, .. }) = &from
+            && self.screen != Some(*conn)
+        {
+            return;
+        }
         match from {
             From::Us => self.news.push(News::Ready),
             From::Saved(mut held) => {
@@ -333,21 +376,25 @@ impl Relay {
                     if message.short { Value::Null } else { message.read()["result"].take() };
                 self.our_questions = read["config"]["features"][QUESTIONS].is_null();
                 let Held { conn, id, method, number, short, mut request } = held;
-                let from = From::Screen { conn, id, method };
                 if short {
-                    return self.forward(number, from);
+                    return self.forward_late(number, conn, id, method);
                 }
+                let from = From::Screen { conn, id, method };
                 settings::adjust(&mut request["params"], &read);
                 request["id"] = self.expect(from);
                 self.ask_server(&request);
             }
             From::Main { conn, id } => around(message, conn, Some(id), "reply"),
             From::Screen { conn, id, method } => {
+                // The server takes this one once, whichever screen it was from.
+                if method == "initialize" {
+                    let result = message.read()["result"].take();
+                    self.initialized = Some(result).filter(Value::is_object);
+                }
+                if self.screen != Some(conn) {
+                    return;
+                }
                 match method.as_str() {
-                    "initialize" => {
-                        let result = message.read()["result"].take();
-                        self.initialized = Some(result).filter(Value::is_object);
-                    }
                     "thread/start" | "thread/resume" | "thread/fork" => {
                         // All but a new one have something in them to go on with.
                         self.opened(&message.read()["result"], method != "thread/start");
@@ -390,8 +437,16 @@ impl Relay {
         self.tell(&Up::Thread { thread: self.thread.clone() });
     }
 
+    /// Before the first words go to the server, `kr` has to know. Plain Codex would say them again.
+    fn says(&mut self, method: &str) {
+        if !self.no_way_back && SAYS.contains(&method) {
+            self.conversation(None);
+        }
+    }
+
     /// The screen can say the person's words from now on, so `kr` has to know that first.
     fn conversation(&mut self, id: Option<String>) {
+        self.no_way_back = true;
         tell(Act::Later { text: id.as_deref().map(go_on_later) }, &[]);
         self.news.push(News::Conversation(id));
     }
@@ -466,6 +521,7 @@ impl Relay {
                     let error = json!({ "message": "Codex is still starting." });
                     return self.tell(&Up::Reply { message: json!({ "id": id, "error": error }) });
                 }
+                self.says(message["method"].as_str().unwrap_or_default());
                 message["id"] = self.expect(From::Main { conn, id: id.to_string() });
                 self.ask_server(&message);
             }
@@ -479,7 +535,10 @@ impl Relay {
                     self.tell(&Up::Answered { id, here: false, result });
                 }
             }
-            Ok(Down::Restart { resume }) => self.news.push(News::Restart(resume)),
+            Ok(Down::Restart { resume }) => {
+                self.screen = None;
+                self.news.push(News::Restart(resume));
+            }
             Ok(Down::Quit) => self.news.push(News::Quit),
             Ok(Down::Unknown) | Err(_) => {}
         }
@@ -490,14 +549,37 @@ impl Relay {
             return;
         }
         self.greeted = true;
-        let pending = self
-            .pending
-            .iter()
-            .filter(|(key, _)| !self.answered.contains(key))
-            .map(|(_, request)| request.clone())
-            .collect();
+        let open = self.pending.iter().filter(|(key, _)| !self.answered.contains(key));
+        let (mut pending, mut whole) = (Vec::new(), Vec::new());
+        for (id, one) in open {
+            // One that isn't whole here follows by itself, and is named so that it is known to wait.
+            pending.push(match one.whole {
+                Some(_) => json!({ "id": json(id) }),
+                None => one.request.clone(),
+            });
+            whole.extend(one.whole.map(|number| (number, one.request.clone())));
+        }
         let (instance, thread) = (self.instance.clone(), self.thread.clone());
         self.tell(&Up::Hello { instance, thread, pending, quits: true });
+        for (number, shortened) in whole {
+            self.tell_whole(number, shortened);
+        }
+    }
+
+    /// Passes a request of the server's on once more. If `kr` doesn't have it any more, what is left of
+    /// it goes instead, and says that it isn't all.
+    fn tell_whole(&self, message: u64, mut shortened: Value) {
+        let Some(conn) = self.main else { return };
+        let around = Some(around_as("server"));
+        let pass = Act::Pass { message, to: Side::Main, conn: Some(conn), id: None, around };
+        let passed = host::ask(Want::StandIn(pass), &[]);
+        spawn(async move {
+            if passed.await.is_err() {
+                shortened["shortened"] = true.into();
+                let line = serde_json::to_vec(&Up::Server { message: shortened });
+                tell(Act::Send { to: Side::Main, conn: Some(conn) }, &line.unwrap_or_default());
+            }
+        });
     }
 
     fn tell(&self, what: &Up) {
@@ -535,9 +617,13 @@ fn pass(message: &Message, to: Side, conn: Option<u64>) {
 
 /// Passes one on to the main process, as the line of this kind that it is there.
 fn around(message: &Message, conn: u64, id: Option<String>, kind: &str) {
-    let around = Some((format!(r#"{{"kind":"{kind}","message":"#), "}".to_owned()));
+    let around = Some(around_as(kind));
     let (message, to, conn) = (message.number, Side::Main, Some(conn));
     tell(Act::Pass { message, to, conn, id, around }, &[]);
+}
+
+fn around_as(kind: &str) -> (String, String) {
+    (format!(r#"{{"kind":"{kind}","message":"#), "}".to_owned())
 }
 
 /// Whether a request of the server's waits for a person. The server says when one of these is

@@ -19,12 +19,16 @@ const QUIET: Duration = Duration::from_secs(2);
 /// A configuration that is larger isn't one.
 const CONFIG: u64 = 1 << 20;
 
-pub async fn run(about: StandIn, home: &str, mut events: Events) {
+/// `home`: Codex's own folder.
+pub async fn run(about: StandIn, home: Option<&str>, mut events: Events) {
     let Some(plan) = args::plan(&about.args) else { return plain().await };
     let _ = act(Act::Go, &[]).await;
     let resume_cwd = match &plan.resume_cwd {
         Some(set) => Some(set.clone()),
-        None => configured_resume_cwd(&about, home).await,
+        None => match home {
+            Some(home) => configured_resume_cwd(home).await,
+            None => None,
+        },
     };
     let current = resume_cwd.as_deref() == Some("current");
     let mut relay = Relay::new(&about, !plan.folder && !current);
@@ -60,7 +64,13 @@ pub async fn run(about: StandIn, home: &str, mut events: Events) {
         };
         let Some(Event::StandIn(happened, tail)) = event else { return };
         let goes_on = match happened {
-            Happened::Signal { code, .. } => leave(code, None).await,
+            Happened::Signal { code, .. } => {
+                // In the middle of its first start it may hold a lock, as above.
+                if !show.started {
+                    let _ = act(Act::EndServer { leave: true }, &[]).await;
+                }
+                leave(code, None).await
+            }
             Happened::Ended { side: Side::Screen, of, code } => show.ended(of, code).await,
             Happened::Ended { .. } => show.server_ended().await,
             other => {
@@ -88,12 +98,8 @@ async fn leave(code: i32, text: Option<String>) -> bool {
 }
 
 /// `tui.resume_cwd` of the person's configuration.
-async fn configured_resume_cwd(about: &StandIn, home: &str) -> Option<String> {
-    let folder = match about.env.get("CODEX_HOME").filter(|set| !set.is_empty()) {
-        Some(set) => set.clone(),
-        None => path::here().join(home, ".codex"),
-    };
-    let text = fs::read_to_string(&path::here().join(&folder, "config.toml"), CONFIG).await.ok()?;
+async fn configured_resume_cwd(home: &str) -> Option<String> {
+    let text = fs::read_to_string(&path::here().join(home, "config.toml"), CONFIG).await.ok()?;
     let config: toml::Table = toml::from_str(&text).ok()?;
     config.get("tui")?.get("resume_cwd")?.as_str().map(str::to_owned)
 }
@@ -232,6 +238,11 @@ impl Show {
         }
         // A screen without its server only tries to reach it again and again.
         let _ = act(Act::EndScreen, &[]).await;
+        if !self.begun {
+            // Nothing was said, so plain Codex can take the same words.
+            plain().await;
+            return false;
+        }
         let id = self.conversation.as_deref().unwrap_or_default();
         leave(1, Some(format!("codex: stopped unexpectedly. Go on with: codex resume {id}"))).await
     }

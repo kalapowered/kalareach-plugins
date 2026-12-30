@@ -108,6 +108,7 @@ fn leaves_alone_what_has_no_screen() {
 #[test]
 fn an_old_conversation_keeps_its_folder_and_the_setting_decides() {
     let kr = Kr::in_place(plugin(), stand_in("codex", &["resume", "abc"]));
+    let kr = kr.config("CODEX_HOME", "/home/me/.codex");
     let config = "[tui]\nresume_cwd = \"current\"\n";
     let mut kr = kr.file("/home/me/.codex/config.toml", config).start();
     let knock = sent(&acts(&mut kr), Side::Server).remove(0).1;
@@ -260,4 +261,68 @@ fn the_main_process_gets_a_hello_all_that_follows_and_its_own_replies() {
     let ours = sent(&acts(&mut kr), Side::Server).remove(0).1;
     let reply = kr.message(Side::Server, &json!({ "id": ours["id"], "result": {} }));
     assert_eq!(passed(&acts(&mut kr), reply), [(Side::Main, Some(main), Some("\"a\"".to_owned()))]);
+}
+
+#[test]
+fn a_late_reply_to_a_screen_that_is_gone_opens_nothing() {
+    let (mut kr, screen) = running(&[]);
+    kr.main_joins();
+    opens(&mut kr, screen, "first");
+    let resume = json!({ "id": 5, "method": "thread/resume", "params": { "threadId": "late" } });
+    kr.message(Side::Screen, &resume);
+    let read = sent(&acts(&mut kr), Side::Server).remove(0).1;
+    let restart = json!({ "kind": "restart", "resume": "second" });
+    kr.happened(Happened::Told, restart.to_string().as_bytes());
+    acts(&mut kr);
+    kr.message(Side::Server, &json!({ "id": read["id"], "result": { "thread": {} } }));
+    assert!(sent(&acts(&mut kr), Side::Server).is_empty(), "nobody asks for that one now");
+}
+
+#[test]
+fn plain_codex_never_says_the_words_a_second_time() {
+    // The server has the words, though no conversation of the screen's was seen to open.
+    let (mut kr, _) = running(&["fix it"]);
+    acts(&mut kr);
+    kr.message(Side::Screen, &json!({ "id": 1, "method": "turn/start", "params": {} }));
+    let first = acts(&mut kr);
+    assert!(matches!(first[0].0, Act::Later { text: None }), "{first:?}");
+    kr.side_ends(Side::Server, 1);
+    let last = acts(&mut kr);
+    assert!(last.iter().any(|(act, _)| matches!(act, Act::Leave { code: 1, .. })));
+    assert!(!last.iter().any(|(act, _)| matches!(act, Act::Plain)));
+}
+
+#[test]
+fn plain_codex_takes_over_where_the_server_broke_before_any_words() {
+    let (mut kr, _) = running(&["fix it"]);
+    acts(&mut kr);
+    kr.side_ends(Side::Server, 1);
+    let last = acts(&mut kr);
+    assert!(matches!(last[..], [(Act::EndScreen, _), (Act::Plain, _)]), "{last:?}");
+}
+
+#[test]
+fn a_main_process_that_joins_again_gets_a_long_request_whole() {
+    let (mut kr, _) = running(&[]);
+    let method = "item/commandExecution/requestApproval";
+    let preview = json!({ "id": 9, "method": method, "params": { "command": "cat <<E" } });
+    let happened = Happened::Message {
+        from: Side::Server,
+        of: 1,
+        message: 77,
+        id: Some("9".to_owned()),
+        method: Some(method.to_owned()),
+        size: 300_000,
+        short: true,
+    };
+    kr.happened(happened, preview.to_string().as_bytes());
+    kr.message(Side::Screen, &json!({ "id": 1, "method": "initialize", "params": {} }));
+    let Some((Act::Pass { id: Some(id), .. }, _)) = acts(&mut kr).pop() else { panic!() };
+    let id: Value = serde_json::from_str(&id).unwrap();
+    kr.message(Side::Server, &json!({ "id": id, "result": {} }));
+    kr.main_joins();
+    let all = acts(&mut kr);
+    let hello = sent(&all, Side::Main).remove(0).1;
+    assert_eq!(hello["pending"], json!([{ "id": 9 }]), "it waits, and comes by itself");
+    assert_eq!(passed(&all, 77)[0].0, Side::Main);
 }
