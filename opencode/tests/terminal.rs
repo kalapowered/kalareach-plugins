@@ -4,8 +4,8 @@
 
 mod server;
 
-use kr_plugin::api::Event;
 use kr_plugin::api::stand_in::{Act, Happened, Side};
+use kr_plugin::api::{Event, OWN_FILES};
 use kr_plugin::testing::{Kr, stand_in};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -97,6 +97,25 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
     assert_eq!(server.borrow_mut().take(&format!("DELETE {entry}")).len(), 1);
     assert_eq!(kept(&kr), 0);
     assert!(matches!(last(&kr), Act::Leave { code: 0, text: None }));
+}
+
+#[test]
+fn an_instruction_that_cannot_be_noted_is_not_given() {
+    let server = server::new();
+    let (mut kr, _) = drawn(&server, &[]);
+    // Its folder takes no more, as after an uninstall or on a full disk.
+    let folder = "/home/me/.kalareach/plugin-files/this";
+    let others = (0..OWN_FILES).map(|one| (format!("{folder}/{one}"), Vec::new()));
+    kr.files.extend(others);
+    asks(&mut kr, 1, "POST /api/session/ses_1/prompt", false);
+    let entry = "/api/experimental/session/ses_1/instructions/entries/kalareach";
+    assert!(server.borrow_mut().take(&format!("PUT {entry}")).is_empty());
+    assert!(matches!(last(&kr), Act::Let { head: 1, pass: true }), "the person's words go on");
+
+    // The next words bring it once there is room.
+    kr.files.remove(&format!("{folder}/0"));
+    asks(&mut kr, 2, "POST /api/session/ses_1/prompt", false);
+    assert_eq!(server.borrow_mut().take(&format!("PUT {entry}")).len(), 1);
 }
 
 #[test]

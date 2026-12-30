@@ -160,17 +160,20 @@ impl Prepare {
         if self.over.get() {
             return None;
         }
-        // Written down first, so that a kill in between leaves nothing that nobody knows of.
-        self.note(session).await;
+        // Written down first, so that a kill in between leaves nothing that nobody knows of. Where that
+        // can't be, as on a full disk or after an uninstall, there is no instruction either.
+        self.note(session).await?;
         api.put(&entry(session), &serde_json::json!({ "value": instruction })).await.ok()?;
         switch_off(&api, &tools).await.then_some(())
     }
 
-    async fn note(&self, session: &str) {
+    async fn note(&self, session: &str) -> Option<()> {
         let mut told = self.told.lock().await;
-        if told.insert(session.to_owned()) {
-            write(&self.record, &told).await;
+        if told.insert(session.to_owned()) && !write(&self.record, &told).await {
+            told.remove(session);
+            return None;
         }
+        Some(())
     }
 
     /// Takes our instruction back, so that it isn't there in OpenCode without KalaReach.
@@ -196,14 +199,14 @@ impl Prepare {
         // What couldn't be taken back stays written down, for the next time.
         match left.is_empty() {
             true => drop(fs::remove(&self.record).await),
-            false => write(&self.record, &left).await,
+            false => drop(write(&self.record, &left).await),
         }
     }
 }
 
-async fn write(record: &str, sessions: &HashSet<String>) {
+async fn write(record: &str, sessions: &HashSet<String>) -> bool {
     let all: String = sessions.iter().map(|session| format!("{session}\n")).collect();
-    let _ = fs::write(record, all.as_bytes()).await;
+    fs::write(record, all.as_bytes()).await.is_ok()
 }
 
 /// Whether what was to be deleted is no longer there.
