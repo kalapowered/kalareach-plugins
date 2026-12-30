@@ -6,6 +6,14 @@ use kr_plugin::api::{INTERFACE, manifest::Manifest};
 use kr_plugins::{CODED, MANIFESTS};
 use toml::{Table, Value};
 
+/// One that got code has its file beside that, and no longer in `programs/`.
+#[test]
+fn each_plugin_has_one_manifest() {
+    let mut ids: Vec<&str> = MANIFESTS.iter().map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    assert!(ids.windows(2).all(|two| two[0] != two[1]), "one is there twice: {ids:?}");
+}
+
 #[test]
 fn each_manifest_can_be_read() {
     for (id, text) in MANIFESTS {

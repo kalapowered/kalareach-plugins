@@ -57,7 +57,7 @@ A file runs nothing by itself, but its buttons type into your terminal. So read 
 - Each plugin with code has a folder: `claude`, `codex`, `opencode` and `nano`, and `zsh`, `bash`, `fish`, `powershell`, `sh` and `cmd` for the shells.
 - `api/` has the types: all that KalaReach and a plugin can say to each other.
 - `sdk/` is the kit that plugins are written with, with three examples and a KalaReach for tests.
-- `all/` lists all plugins. KalaReach takes them from there.
+- `src/` lists all plugins. KalaReach takes them from there.
 - `check.sh` runs every check of the code, and `build.sh <folder>` builds the modules.
 
 On 64-bit Linux, `build.sh` gives the same bytes as our release, so you can check that a module which KalaReach fetched was built from this source.

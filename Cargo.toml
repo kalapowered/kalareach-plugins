@@ -1,10 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
 # What plugins are built from and the plugins themselves, apart from the program: they become
 # WebAssembly modules, with settings of their own.
+#
+# The package here is the list of them all, which `kr` takes. It has no folder of its own: who builds
+# from vendored sources, as Linux distributions do, gets of each package only what lies in its folder,
+# and this one needs `programs/`.
+[package]
+name = "kr-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+include = ["/LICENSE", "/build.rs", "/programs", "/src"]
+
+[dependencies]
+kr-bash = { path = "bash" }
+kr-claude = { path = "claude" }
+kr-cmd = { path = "cmd" }
+kr-codex = { path = "codex" }
+kr-fish = { path = "fish" }
+kr-nano = { path = "nano" }
+kr-opencode = { path = "opencode" }
+kr-plugin.workspace = true
+kr-powershell = { path = "powershell" }
+kr-sh = { path = "sh" }
+kr-zsh = { path = "zsh" }
+
+[build-dependencies]
+flate2 = "1"
+
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints]
+workspace = true
+
 [workspace]
 resolver = "3"
 members = [
-    "all",
     "api",
     "bash",
     "claude",
