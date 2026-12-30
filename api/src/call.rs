@@ -63,7 +63,8 @@ pub enum Call {
     /// [`Answer::Yes`].
     Opens { words: Vec<String> },
     /// These words only set something, so that the words of [`crate::Reopens`] can follow them.
-    /// `wrapped`: they go to a program that starts this one and can have options of its own.
+    /// `wrapped`: they go to a program that starts this one, such as `claude-wrapper run`. They can
+    /// begin with words of its own and hold options of its own, and the plugin says which count.
     /// [`Answer::Yes`].
     OnlySets {
         words: Vec<String>,

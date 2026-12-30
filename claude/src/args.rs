@@ -75,9 +75,11 @@ const MANY: &[&str] = &[
 ];
 
 /// Whether these words only set something, so that `--resume` and a conversation can follow them.
-/// `wrapped`: they went to a program that runs Claude Code and can have options of its own.
+/// `wrapped`: they go to a program that runs Claude Code. They may begin with words of its own, and
+/// it can have options of its own.
 pub fn only_settings(words: &[&str], wrapped: bool) -> bool {
-    let mut words = words.iter().peekable();
+    let own = words.iter().take_while(|word| wrapped && !word.starts_with(['-', '/'])).count();
+    let mut words = words[own..].iter().peekable();
     while let Some(word) = words.next() {
         let (name, joined) = word.split_once('=').map_or((*word, false), |(name, _)| (name, true));
         if !word.starts_with('-') || name == "--" || PICKS.contains(&name) {
