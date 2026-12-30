@@ -55,7 +55,8 @@ pub enum Act {
     /// Become the plain program. Only until the first [`Act::Later`]. The host ends what was started
     /// and puts the terminal right first.
     Plain,
-    /// "I am working on it": ends the 10 seconds.
+    /// "I am working on it": ends the 10 seconds. Something else has to be asked for before or within
+    /// 30 more.
     Go,
     /// One line for the person, while no screen runs. One from before the first screen, "Starting
     /// Codex ...", goes away again when something else comes.
