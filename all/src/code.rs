@@ -43,6 +43,10 @@ plugins! {
     "zsh" kr_zsh
 }
 
+/// Those that `kr` doesn't run yet, because what they do still stands in `kr` itself. The change that
+/// takes it out there takes the id out here.
+pub const WAITING: &[&str] = &["claude", "codex"];
+
 /// The module of each, packed with zlib, with its id. Empty in a build that has the plugins linked in.
 pub fn modules() -> &'static [(&'static str, &'static [u8])] {
     MODULES

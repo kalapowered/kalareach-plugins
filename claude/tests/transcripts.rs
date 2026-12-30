@@ -197,7 +197,7 @@ fn an_error_of_the_server_ends_the_turn_and_stands_there_once() {
     let said = "API Error: 400 This request is not allowed.";
     assert_eq!(scene.in_short(), ["me", &format!("note: {said}")]);
     assert_eq!(scene.kr.shows.line.as_deref(), Some(said));
-    let state = scene.kr.shows.state.clone();
+    let state = scene.kr.shows.state;
     assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
     scene.finish();
 }

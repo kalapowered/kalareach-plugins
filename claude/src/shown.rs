@@ -3,12 +3,12 @@
 //! The screen of Claude Code as it is now, and its keyboard.
 
 use crate::{say, screen};
-use kr_plugin::api::{Not, Only, Os, Type, Typed};
-pub use kr_plugin::api::On;
-use kr_plugin::sync::{Mutex, OwnedMutexGuard};
-use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::api::Did;
-use kr_plugin::{Cx, Done, Keyboard, path};
+pub use kr_plugin::api::On;
+use kr_plugin::api::{Not, Only, Os, Type, Typed};
+use kr_plugin::sync::{Mutex, OwnedMutexGuard, watch};
+use kr_plugin::time::{Duration, Instant, sleep, timeout};
+use kr_plugin::{Cx, Done, Keyboard, View, path};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ impl Wished {
     }
 
     pub fn say(self, did: Did) {
-        let _ = self.done.send(did);
+        self.done.send(did);
     }
 }
 
@@ -191,15 +191,17 @@ impl Turn {
     /// The same, as long as this is so. It is looked at once more in the step in which the key is
     /// typed: by the rows that say what would take it.
     pub async fn press_on(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Result<(), Not> {
+        let mut screens = self.cx.screens();
         let end = Instant::now() + STILL;
         loop {
+            screens.mark_unchanged();
             let rows = self.rows();
             if !so(&rows) {
                 return Err(Not::Screen);
             }
             match self.type_as(keys, Type { only: self.stands(&rows), ..Type::default() }).await {
                 Typed::Read => return Ok(()),
-                Typed::No { why: Not::Screen } if Instant::now() < end => sleep(PICTURE).await,
+                Typed::No { why: Not::Screen } if comes(&mut screens, end).await => {}
                 Typed::No { why } => return Err(why),
                 Typed::Part { .. } | Typed::Unknown => return Err(Not::Late),
             }
@@ -208,13 +210,15 @@ impl Turn {
 
     /// Types words into the prompt that these rows show. A dialog that opens meanwhile ends it.
     pub async fn write(&self, words: &str, unless: Vec<String>) -> Typed {
+        let mut screens = self.cx.screens();
         let end = Instant::now() + STILL;
         loop {
+            screens.mark_unchanged();
             let only = self.stands(&self.rows());
             let unless = unless.clone();
             let how = Type { words: true, by_hand: true, only, unless, ..Type::default() };
             match self.type_as(words.as_bytes(), how).await {
-                Typed::No { why: Not::Screen } if Instant::now() < end => sleep(PICTURE).await,
+                Typed::No { why: Not::Screen } if comes(&mut screens, end).await => {}
                 typed => return typed,
             }
         }
@@ -229,4 +233,11 @@ impl Turn {
         let at = screen::takes_keys(rows).into_iter().filter_map(|at| u16::try_from(at).ok());
         self.cx.screen().only(at)
     }
+}
+
+/// The screen isn't as it was when a key was asked for, so a newer picture is on its way. False if
+/// none comes in time.
+async fn comes(screens: &mut watch::Receiver<Arc<View>>, end: Instant) -> bool {
+    let left = end.saturating_duration_since(Instant::now());
+    timeout(left, screens.changed()).await.is_ok_and(|changed| changed.is_ok())
 }

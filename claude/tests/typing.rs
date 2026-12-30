@@ -247,7 +247,7 @@ fn messages_in_the_middle_of_an_answer_wait_for_its_end() {
     assert_eq!(waits(&scene), []);
     // Claude Code takes both at once and gives one answer.
     assert_eq!(scene.in_short(), ["me", "claude", "me", "me", "claude"]);
-    let state = scene.kr.shows.state.clone();
+    let state = scene.kr.shows.state;
     assert!(matches!(state, Some(SessionState::Finished { failed: false, .. })), "{state:?}");
     scene.finish();
 }
