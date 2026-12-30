@@ -173,7 +173,7 @@ async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now:
     let rows = screen.rows();
     // A dialog above the prompt leaves the words in it, and takes the key all the same.
     if !is_here(&rows, name) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
-        return Said::Kept;
+        return kept(screen).await;
     }
     let entered = screen::prompt(&rows).filter(|_| held(&rows));
     // What was put aside comes back once the message is taken, and can look just like it: then
@@ -192,7 +192,7 @@ async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now:
     match screen.press_on(b"\r", as_seen).await {
         Ok(()) => {}
         Err(Not::Stopped | Not::Late) => return Said::Stopped,
-        Err(Not::Screen | Not::Desk) => return Said::Kept,
+        Err(Not::Screen | Not::Desk) => return kept(screen).await,
         Err(_) => return Said::Cut,
     }
     // Taken once the prompt is no longer what it was at Enter: Claude Code may bring a paste back
@@ -217,6 +217,18 @@ async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now:
         screen.press(b"\x18\x13").await;
     }
     if taken { Said::Sent } else { Said::Kept }
+}
+
+/// The words stand in the prompt, unless Claude Code has just ended: then only its last picture has
+/// them, and the shell writes below it before anybody hears of the end.
+async fn kept(screen: &Turn) -> Said {
+    for _ in 0..10 {
+        if screen.ended.get() {
+            return Said::Cut;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    Said::Kept
 }
 
 /// Goes on with a message that was being typed when the plugin ended. Words are typed only once: if

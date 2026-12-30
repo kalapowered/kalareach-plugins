@@ -229,6 +229,25 @@ fn enter_goes_to_no_dialog_that_opens_above_the_words() {
     assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
 }
 
+#[test]
+fn words_for_a_claude_code_that_ends_before_enter_are_dropped_and_not_in_its_prompt() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let wish = scene.kr.say("Write 400 words about tides. No tools.");
+    assert!(scene.typed_now(Duration::from_millis(100)).starts_with("Write 400 words"));
+    // The shell writes below what is left of its picture.
+    scene.kr.change(|screen| {
+        let last = *screen.rows.keys().last().unwrap();
+        screen.rows.entry(last + 1).or_default().text = "zsh: killed     claude".to_owned();
+        screen.rows.entry(last + 2).or_default().text = "$".to_owned();
+    });
+    scene.kr.pass(Duration::from_millis(250));
+    scene.kr.end();
+    scene.kr.pass(Duration::from_secs(3));
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("dropped")), "{did:?}");
+}
+
 /// What a key at the desk does is seen only when Claude Code has drawn it.
 #[test]
 fn nothing_is_typed_while_a_key_at_the_desk_is_on_its_way() {
