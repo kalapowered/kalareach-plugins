@@ -176,6 +176,11 @@ impl Shell<'_> {
         let program = git.map(|at| Path::new(&at).join(r"Git\bin\bash.exe"));
         let mut command = Command::new(program.unwrap_or_else(|| self.name.into()));
         match (self.reads, self.name) {
+            // Git Bash halves the backslashes in its arguments, which no line at a prompt goes through.
+            (Reads::Posix, "bash") if cfg!(windows) => {
+                command.env("KR_SCRIPT", script);
+                command.args(["--norc", "--noprofile", "-c", "eval \"$KR_SCRIPT\""])
+            }
             (Reads::Posix, "bash") => command.args(["--norc", "--noprofile", "-c", script]),
             (Reads::Posix, "zsh") => command.args(["-f", "-c", script]),
             (Reads::Posix, "fish") => command.args(["--no-config", "-c", script]),
@@ -253,10 +258,10 @@ impl Folder {
         let name = format!("kr-quoting-{shell}-{}-{count}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).expect("a folder for a test");
+        // On Windows that gives a path which begins with `\\?\`, and cmd can't go to one.
+        #[cfg(unix)]
         let folder = folder.canonicalize().expect("it is there");
-        // Windows answers `\\?\C:\…`, and no shell is ever asked to go to a folder of that name.
-        let plain = folder.to_str().and_then(|text| text.strip_prefix(r"\\?\")).map(PathBuf::from);
-        Folder(plain.unwrap_or(folder))
+        Folder(folder)
     }
 
     fn holds_only(&self, inside: &Path) {
