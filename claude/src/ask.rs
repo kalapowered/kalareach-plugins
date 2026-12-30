@@ -3,7 +3,7 @@
 //! What Claude Code waits for, and what its hook prints when a person has decided.
 
 use crate::screen::{self, Call};
-use crate::tools;
+use kr_plugin::api::diff;
 use kr_plugin::api::talk::{Answer, AskWhat, Choice, DetailIs, Edit, Files, Question};
 use kr_plugin::path;
 use kr_plugin::text::short;
@@ -53,14 +53,14 @@ pub fn what(tool: &str, input: &Value, suggestions: &Value, folder: &str) -> Ask
             ("Change a file".to_owned(), file("file_path"))
         }
         "Write" => {
-            diff = Some(tools::change("", &field("content")));
+            diff = Some(diff::change("", &field("content")));
             ("Write a file".to_owned(), file("file_path"))
         }
         "NotebookEdit" => {
             diff = input["new_source"]
                 .as_str()
                 .filter(|_| input["edit_mode"] != "delete")
-                .map(|source| tools::change("", source));
+                .map(|source| diff::change("", source));
             ("Change a notebook".to_owned(), file("notebook_path"))
         }
         "Read" => ("Read a file".to_owned(), file("file_path")),

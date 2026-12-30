@@ -2,13 +2,7 @@
 
 //! Small things done to text.
 
-/// At most `most` characters, with "…" when something is left out.
-pub fn short(text: &str, most: usize) -> String {
-    match text.char_indices().nth(most) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
-}
+use kr_plugin::text::short;
 
 /// The first words of a reply as plain text, for the line under a session's name and a push.
 pub fn first_words(reply: &str) -> String {
@@ -19,73 +13,8 @@ pub fn first_words(reply: &str) -> String {
     short(&lines.find(|line| !line.is_empty()).unwrap_or_default(), 120)
 }
 
-/// The start of a text, at most `most` bytes.
-pub fn start_of(text: &str, most: usize) -> String {
-    let mut end = text.len().min(most);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
-/// The end of a text, at most `most` bytes, and whether something is left out.
-pub fn end_of(text: &str, most: usize) -> (String, bool) {
-    let mut start = text.len().saturating_sub(most);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    (text[start..].to_owned(), start > 0)
-}
-
 pub fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(path)
-}
-
-/// "2026-12-29T10:50:33.488Z" as milliseconds since 1970.
-pub fn millis(time: &str) -> Option<u64> {
-    let part = |from: usize, to: usize| time.get(from..to)?.parse::<i64>().ok();
-    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
-    let (hour, minute, second) = (part(11, 13)?, part(14, 16)?, part(17, 19)?);
-    let thousandths = if time.get(19..20) == Some(".") { part(20, 23)? } else { 0 };
-    // Days since 1970, counted in years that start in March so that the leap day comes last.
-    let year = if month <= 2 { year - 1 } else { year };
-    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = 365 * year + year / 4 - year / 100 + year / 400 + in_year - 719_468;
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
-    u64::try_from(seconds * 1000 + thousandths).ok()
-}
-
-/// The text as it reads, without what tells a terminal how to show it.
-pub fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('\x1b') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at + 1..];
-        let skip = match rest.chars().next() {
-            // A control sequence ends at a letter or sign of this range.
-            Some('[') => {
-                let end = rest[1..].find(|c| matches!(c, '\x40'..='\x7e'));
-                // Colour, weight, modes and clearing a line leave what follows where it is.
-                // Anything else may put it somewhere else.
-                if end.is_some_and(|end| !rest[1 + end..].starts_with(['m', 'K', 'h', 'l'])) {
-                    out.push(' ');
-                }
-                end.map_or(rest.len(), |end| end + 2)
-            }
-            // A title or a link's target: up to BEL, or to the escape that ends it.
-            Some(']' | 'P' | '^' | '_') => rest
-                .find(['\x07', '\x1b'])
-                .map_or(rest.len(), |end| end + usize::from(rest.as_bytes()[end] == 0x07)),
-            // The choice of a character set has one more.
-            Some('(' | ')') => rest.char_indices().nth(2).map_or(rest.len(), |(at, _)| at),
-            Some(other) => other.len_utf8(),
-            None => 0,
-        };
-        rest = &rest[skip..];
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

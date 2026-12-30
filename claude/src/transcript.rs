@@ -2,10 +2,11 @@
 
 //! Claude Code's transcript, one JSON record a line, as items of a conversation.
 
-use crate::text::{end_of, file_name, millis, plain, short};
+use crate::text::file_name;
 use crate::tools;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
+use kr_plugin::text::{end_of, millis, plain, short};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -646,7 +647,11 @@ impl Reading {
                 let (title, detail) = tools::title(name, &call.input);
                 let (output, more) = match (stopped, boilerplate) {
                     (true, true) => (String::new(), false),
-                    _ => end_of(text.strip_prefix("Error: ").unwrap_or(&text), OUTPUT),
+                    _ => {
+                        let printed = text.strip_prefix("Error: ").unwrap_or(&text);
+                        let (end, more) = end_of(printed, OUTPUT, usize::MAX);
+                        (end.to_owned(), more)
+                    }
                 };
                 let exit = text.strip_prefix("Exit code ").and_then(|rest| {
                     rest.split_once('\n').map_or(rest, |(code, _)| code).trim().parse().ok()

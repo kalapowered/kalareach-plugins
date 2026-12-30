@@ -35,6 +35,7 @@
 //! another one only after the person has allowed it by name.
 
 pub mod call;
+pub mod diff;
 pub mod manifest;
 pub mod stand_in;
 pub mod talk;
