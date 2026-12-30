@@ -800,6 +800,7 @@ impl Kr {
         self.event(Event::Ended, &[]);
         let AtPrompt { file, parcel: text, person } =
             self.at_prompt.take().expect("nothing is to start");
+        assert!(self.waits_for(person), "nobody waits for {person} any more, so nothing starts");
         let now = Instant::now();
         self.native = Some(Native::in_a_test(self.plugin));
         super::pass_to(now);
@@ -1179,12 +1180,16 @@ impl Kr {
                 if let Some(AtPrompt { person, .. }) = &with {
                     assert!(self.wished.contains_key(person), "nobody wished {person}");
                 }
-                let can = with.is_none() || self.program.typed.is_some();
-                self.at_prompt = with.filter(|_| can);
-                match can {
-                    true => self.reply(id, Reply::Done),
-                    false => self.fail(id, Error::Failed, "it wasn't started by its own line"),
-                }
+                let person = with.as_ref().map(|with| with.person);
+                let why = match person {
+                    Some(_) if self.program.typed.is_none() => "it wasn't started by its own line",
+                    Some(person) if !self.waits_for(person) => "nobody waits for that any more",
+                    _ => {
+                        self.at_prompt = with;
+                        return self.reply(id, Reply::Done);
+                    }
+                };
+                self.fail(id, Error::Failed, why);
             }
             Want::Save { format } => {
                 assert!(tail.len() <= 1 << 20, "at most 1 MiB is kept, not {}", tail.len());

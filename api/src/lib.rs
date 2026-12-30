@@ -948,8 +948,8 @@ pub struct Reopens {
 
 /// The program has left. As soon as the shell takes a line, and within 10 seconds, it is started
 /// again with this file, by the word that the person typed for it, and the next instance gets the
-/// parcel. Not if it was one of several commands in a line, not after a Stop, and not once anything
-/// else was typed at the prompt.
+/// parcel. Not if it was one of several commands in a line, not after a Stop, not once anything else
+/// was typed at the prompt, and not once the person has an answer or their time is over.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AtPrompt {
     pub file: Option<String>,
