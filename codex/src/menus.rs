@@ -330,6 +330,8 @@ fn is_over(rows: &[String], cursor: Option<usize>) -> bool {
     let took = last.and_then(|row| row.strip_prefix("Worked for "));
     took.is_some_and(|took| {
         let first = took.split_whitespace().next().unwrap_or_default();
+        // "<1s" for a turn that took less than a second.
+        let first = first.trim_start_matches('<');
         let (number, unit) = first.split_at(first.len().saturating_sub(1));
         number.parse::<u32>().is_ok() && ["s", "m", "h"].contains(&unit)
     })
@@ -548,6 +550,8 @@ mod tests {
         let over =
             format!("› fix it\n• Done.\n\n  Worked for 3s • 7:46 PM\n\n{line}\n› and\n  gpt-6");
         assert!(!works(&rows(&over), Some(6), Some("⠹ work")));
+        let short = over.replace("3s", "<1s");
+        assert!(!works(&rows(&short), Some(6), Some("⠹ work")));
         let next =
             rows(&format!("• Done.\n  Worked for 3s • 7:46 PM\n› more\n{line}\n› \n  gpt-6"));
         assert!(works(&next, Some(4), Some("⠹ work")));
