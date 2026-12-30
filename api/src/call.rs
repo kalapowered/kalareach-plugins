@@ -43,7 +43,12 @@ pub enum Call {
     Aliases { shell: String, history: u32 },
     /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
     /// have moved it), `root`. [`Answer::StartFiles`].
-    StartFiles { shell: String, os: Os, folders: BTreeMap<String, String>, env: BTreeMap<String, String> },
+    StartFiles {
+        shell: String,
+        os: Os,
+        folders: BTreeMap<String, String>,
+        env: BTreeMap<String, String>,
+    },
     /// The line that reads a start file again: `source ~/.zshrc`.
     ReadAgain { shell: String, file: String },
 
@@ -54,7 +59,11 @@ pub enum Call {
     /// These words only set something, so that the words of [`crate::Reopens`] can follow them.
     /// `wrapped`: they go to a program that starts this one and can have options of its own.
     /// [`Answer::Yes`].
-    OnlySets { words: Vec<String>, #[serde(default)] wrapped: bool },
+    OnlySets {
+        words: Vec<String>,
+        #[serde(default)]
+        wrapped: bool,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -62,15 +71,28 @@ pub enum Call {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case")]
 pub enum Answer {
-    Yes { yes: bool },
-    Text { text: String },
-    Maybe { text: Option<String> },
+    Yes {
+        yes: bool,
+    },
+    Text {
+        text: String,
+    },
+    Maybe {
+        text: Option<String>,
+    },
     Launch(Launch),
     /// `sure`: false where only the shell can tell what a word becomes. Then nobody decides
     /// anything from it.
-    Split { commands: Vec<Words>, sure: bool },
-    Aliases { aliases: Vec<Alias> },
-    StartFiles { files: Vec<StartFile> },
+    Split {
+        commands: Vec<Words>,
+        sure: bool,
+    },
+    Aliases {
+        aliases: Vec<Alias>,
+    },
+    StartFiles {
+        files: Vec<StartFile>,
+    },
     /// Not a question for this plugin, or a new one.
     #[serde(other)]
     Unknown,

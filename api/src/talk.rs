@@ -14,19 +14,52 @@ pub enum What {
     /// What the person said.
     Said(Said),
     /// What the agent said, in Markdown.
-    Wrote { text: String, #[serde(default)] writing: bool },
-    Thought { text: String },
+    Wrote {
+        text: String,
+        #[serde(default)]
+        writing: bool,
+    },
+    Thought {
+        text: String,
+    },
     /// A command or a tool.
     Ran(Ran),
-    Edited { file: FileRef, #[serde(default)] created: bool, #[serde(default)] added: u32, #[serde(default)] removed: u32, #[serde(default)] diff: String },
-    File { file: FileRef },
-    Plan { text: String },
-    Todo { entries: Vec<TodoEntry> },
+    Edited {
+        file: FileRef,
+        #[serde(default)]
+        created: bool,
+        #[serde(default)]
+        added: u32,
+        #[serde(default)]
+        removed: u32,
+        #[serde(default)]
+        diff: String,
+    },
+    File {
+        file: FileRef,
+    },
+    Plan {
+        text: String,
+    },
+    Todo {
+        entries: Vec<TodoEntry>,
+    },
     /// A question in the flow. When it is about one run of a tool, its id is that item's id with
     /// "/ask" behind it, and the two are shown as one. `ask` is the id of the [`Ask`].
-    Asked { ask: String, title: String, #[serde(default)] detail: String, #[serde(default)] reply: Option<String> },
+    Asked {
+        ask: String,
+        title: String,
+        #[serde(default)]
+        detail: String,
+        #[serde(default)]
+        reply: Option<String>,
+    },
     /// A line from the program or its plugin.
-    Note { text: String, #[serde(default)] bad: bool },
+    Note {
+        text: String,
+        #[serde(default)]
+        bad: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -98,11 +131,19 @@ pub enum TodoState {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum SessionState {
     Idle,
-    Working { since: Millis },
+    Working {
+        since: Millis,
+    },
     /// It waits for something that no [`Ask`] and no [`crate::Card`] says.
-    NeedsYou { since: Millis },
+    NeedsYou {
+        since: Millis,
+    },
     /// Its last line comes just before or after this, so that a push can say it.
-    Finished { at: Millis, #[serde(default)] failed: bool },
+    Finished {
+        at: Millis,
+        #[serde(default)]
+        failed: bool,
+    },
 }
 
 /// Why something didn't happen.
@@ -139,8 +180,14 @@ pub struct PaletteCommand {
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Does {
     Run,
-    Pick { choices: Vec<Choice>, #[serde(default)] now: Option<String> },
-    Fill { hint: String },
+    Pick {
+        choices: Vec<Choice>,
+        #[serde(default)]
+        now: Option<String>,
+    },
+    Fill {
+        hint: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -194,9 +241,13 @@ pub enum AskWhat {
         #[serde(default)]
         partly: bool,
     },
-    Question { questions: Vec<Question> },
+    Question {
+        questions: Vec<Question>,
+    },
     /// Something that only the terminal can answer.
-    InTerminal { text: String },
+    InTerminal {
+        text: String,
+    },
 }
 
 /// What a yes covers, for the words of a push.
@@ -260,9 +311,17 @@ pub struct Edit {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Answer {
-    Allow { #[serde(default)] always: Option<String> },
-    Deny { #[serde(default)] say: Option<String> },
-    Replies { replies: Vec<QuestionReply> },
+    Allow {
+        #[serde(default)]
+        always: Option<String>,
+    },
+    Deny {
+        #[serde(default)]
+        say: Option<String>,
+    },
+    Replies {
+        replies: Vec<QuestionReply>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

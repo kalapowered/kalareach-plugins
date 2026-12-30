@@ -75,10 +75,14 @@ pub enum Act {
     /// Takes connections of its screen on the socket `screen`, from this user only.
     Listen { frames: Frames },
     /// Passes HTTP between the screen and the server on this computer. The module sees each head, with
-    /// the headers that `show` names, and says yes; the bodies never come in here. `change`: headers
-    /// that every request gets. Again after another server came: the target is tied to the process
-    /// of the server, and when that ends every connection ends in the same step, because its port may
-    /// be anybody's then.
+    /// the headers that `show` names, and says yes; the bodies never come in here.
+    ///
+    /// `change`: words of a head, its address too, and what the server gets in their place: our
+    /// password, and the server's. A request that comes without ours stays without, so the server
+    /// turns it away. Never add one: any user of this computer can find the port.
+    ///
+    /// Again after another server came: the target is tied to the process of the server, and when that
+    /// ends every connection ends in the same step, because its port may be anybody's then.
     Proxy { target: String, change: Vec<(String, String)>, show: Vec<String> },
     /// Answers [`Happened::Head`].
     Let { head: u64, pass: bool },
@@ -120,15 +124,32 @@ pub enum Frames {
 pub enum Happened {
     /// A message of a side. All of it is the tail if it is at most 256 KiB, else only what the host
     /// read of it is here, and [`Act::Pass`] sends it on.
-    Message { from: Side, message: u64, id: Option<String>, method: Option<String>, size: u64 },
+    Message {
+        from: Side,
+        message: u64,
+        id: Option<String>,
+        method: Option<String>,
+        size: u64,
+    },
     /// The screen has connected, with this process.
-    Connected { pid: u32 },
+    Connected {
+        pid: u32,
+    },
     Disconnected,
     /// The path has its query. One that waits for [`Act::Let`] holds up only its own connection.
-    Head { head: u64, method: String, path: String, #[serde(default)] headers: Vec<(String, String)> },
+    Head {
+        head: u64,
+        method: String,
+        path: String,
+        #[serde(default)]
+        headers: Vec<(String, String)>,
+    },
     /// The server or the screen has ended by itself. 128 and the signal's number if one ended it, 130
     /// for Ctrl+C.
-    Ended { side: Side, code: i32 },
+    Ended {
+        side: Side,
+        code: i32,
+    },
     /// The main process follows us now, or again. Say everything it has to know. It can come before
     /// [`Act::Go`]: while a server starts, phones have a line about that and a Stop.
     Joined,
@@ -138,7 +159,10 @@ pub enum Happened {
     /// We are asked to go, with this code. `gone`: there is no terminal any more. The host waits
     /// 3 seconds for [`Act::Leave`]. Ctrl+C only comes here while no screen runs: else it is the
     /// screen's.
-    Signal { code: i32, gone: bool },
+    Signal {
+        code: i32,
+        gone: bool,
+    },
     #[serde(other)]
     Unknown,
 }
