@@ -479,7 +479,8 @@ pub struct Session {
 /// A placeholder in it is always a whole word, and the host fills it as the file's reader needs it:
 /// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. Which shell
 /// that is says the ending of [`OwnFile::path`], if it is one of the plugin's kinds (`start.sh`), else
-/// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. `{kr}` is the
+/// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. The file of a program
+/// that is no shell is JSON, where a placeholder is a whole string: `"{kr}"`. `{kr}` is the
 /// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands and
 /// variables of [`Session::hide`] of all plugins.
 #[derive(Clone, Debug, Serialize, Deserialize)]
