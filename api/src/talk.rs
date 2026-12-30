@@ -264,6 +264,31 @@ pub enum AskWhat {
     },
 }
 
+impl AskWhat {
+    /// Whether this answers it with nothing that wasn't offered. The host lets no other answer
+    /// through, and leaves the question open. A person can say No to anything that a phone answers,
+    /// and leave out some of several questions.
+    pub fn takes(&self, answer: &Answer) -> bool {
+        match (self, answer) {
+            (AskWhat::InTerminal { .. }, _) => false,
+            (_, Answer::Deny { .. }) => true,
+            (AskWhat::Permission { always, .. }, Answer::Allow { always: picked }) => {
+                picked.iter().all(|picked| always.iter().any(|one| one.id == *picked))
+            }
+            (AskWhat::Question { questions }, Answer::Replies { replies }) => {
+                let once = |(at, reply): (usize, &QuestionReply)| {
+                    replies[..at].iter().all(|before| before.question != reply.question)
+                };
+                let fits = |reply: &QuestionReply| {
+                    questions.iter().any(|one| one.id == reply.question && one.takes(reply))
+                };
+                replies.iter().enumerate().all(once) && replies.iter().all(fits)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// How `detail` reads, for a phone that shows a command as a command and a plan as a text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -292,6 +317,15 @@ pub struct Question {
     pub free: bool,
     #[serde(default)]
     pub secret: bool,
+}
+
+impl Question {
+    fn takes(&self, reply: &QuestionReply) -> bool {
+        let offered = |picked: &String| self.choices.iter().any(|one| one.id == *picked);
+        (self.many || reply.choices.len() <= 1)
+            && reply.choices.iter().all(offered)
+            && (reply.text.is_none() || self.free || self.choices.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

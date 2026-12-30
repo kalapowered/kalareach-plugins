@@ -8,7 +8,7 @@ use super::cut;
 use super::streams::{From, MOST, Next, Stream};
 use crate::api::manifest::Manifest;
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
-use crate::api::talk::{Answer, Ask, AskWhat, What, Why};
+use crate::api::talk::{Answer, Ask, What, Why};
 use crate::api::{
     self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
     Not, On, Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run,
@@ -702,11 +702,7 @@ impl Kr {
     /// is another one by now, or has an answer, so the plugin never hears of this one.
     #[track_caller]
     pub fn answer_to_what_it_saw(&mut self, seen: &Ask, answer: Answer) -> bool {
-        if let (Answer::Allow { always: Some(id) }, AskWhat::Permission { always, .. }) =
-            (&answer, &seen.what)
-        {
-            assert!(always.iter().any(|one| one.id == *id), "{id} wasn't offered");
-        }
+        assert!(seen.what.takes(&answer), "{answer:?} wasn't offered for {:?}", seen.what);
         if !self.asks.contains(seen) || self.answering.contains_key(&seen.id) {
             return false;
         }

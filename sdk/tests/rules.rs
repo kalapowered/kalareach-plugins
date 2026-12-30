@@ -3,7 +3,9 @@
 //! What `kr` doesn't allow fails a plugin's own tests, and a late word of a person never counts for
 //! something else.
 
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, DetailIs, Said, What};
+use kr_plugin::api::talk::{
+    Answer, Ask, AskWhat, Choice, DetailIs, Question, QuestionReply, Said, What,
+};
 use kr_plugin::api::{
     Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed, Wish,
 };
@@ -126,6 +128,55 @@ fn an_answer_lets_nothing_be_typed_after_a_stop_or_much_later() {
     kr.pass(Duration::from_secs(20));
     let stopped = Typed::No { why: Not::Stopped };
     assert_eq!(kr.shows.line, all([Typed::Read, stopped, stopped]));
+}
+
+#[test]
+fn a_phone_answers_only_with_what_was_offered() {
+    let choice = |id: &str| Choice { id: id.into(), name: id.into(), detail: String::new() };
+    let question = |id: &str, choices: &[&str], many, free| Question {
+        id: id.into(),
+        text: "Which one?".into(),
+        choices: choices.iter().map(|id| choice(id)).collect(),
+        many,
+        free,
+        secret: false,
+    };
+    let reply = |question: &str, choices: &[&str], text: Option<&str>| QuestionReply {
+        question: question.into(),
+        choices: choices.iter().map(|&id| id.into()).collect(),
+        text: text.map(str::to_owned),
+    };
+    let questions = AskWhat::Question {
+        questions: vec![
+            question("one", &["a", "b"], false, false),
+            question("many", &["a", "b"], true, true),
+            question("words", &[], false, false),
+        ],
+    };
+    let takes =
+        |replies: &[QuestionReply]| questions.takes(&Answer::Replies { replies: replies.to_vec() });
+    let (one, words) = (reply("one", &["a"], None), reply("words", &[], Some("x")));
+    assert!(takes(&[one.clone(), reply("many", &["a", "b"], Some("c")), words]));
+    // One of them may stay without an answer.
+    assert!(takes(std::slice::from_ref(&one)) && questions.takes(&Answer::Deny { say: None }));
+    for wrong in [
+        reply("one", &["c"], None),
+        reply("one", &["a", "b"], None),
+        reply("one", &[], Some("something else")),
+        reply("other", &["a"], None),
+    ] {
+        assert!(!takes(std::slice::from_ref(&wrong)), "{wrong:?}");
+    }
+    assert!(!takes(&[one.clone(), one]) && !questions.takes(&YES));
+    let mut permission = permission("make");
+    let always = |id: &str| Answer::Allow { always: Some(id.into()) };
+    assert!(permission.takes(&YES) && !permission.takes(&always("ever")));
+    if let AskWhat::Permission { always, .. } = &mut permission {
+        always.push(choice("ever"));
+    }
+    assert!(permission.takes(&always("ever")) && !permission.takes(&always("never")));
+    let in_terminal = AskWhat::InTerminal { text: "Look".into() };
+    assert!(!in_terminal.takes(&YES) && !in_terminal.takes(&Answer::Deny { say: None }));
 }
 
 #[test]
