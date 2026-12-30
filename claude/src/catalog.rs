@@ -7,7 +7,6 @@ use kr_plugin::api::Run;
 use kr_plugin::io::{AsyncBufReadExt, BufReader};
 use kr_plugin::{fs, path, process};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 /// How long it may take to answer, in milliseconds.
 const ANSWERS: u32 = 20_000;
@@ -43,25 +42,26 @@ pub struct Catalog {
     pub ultracode: bool,
 }
 
+/// What it is started with, word for word as the manifest allows it.
+const ARGS: [&str; 10] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    // Only a list is wanted: nothing of the person's runs for it.
+    "--settings",
+    r#"{"disableAllHooks":true}"#,
+];
+
 /// `config` is Claude Code's own folder, where the person's commands for every project are.
 pub async fn fetch(folder: &str, config: &str) -> Option<Catalog> {
-    let args = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        // Only a list is wanted: nothing of the person's runs for it.
-        "--settings",
-        r#"{"disableAllHooks":true}"#,
-    ];
     let run = Run {
-        args: args.map(str::to_owned).to_vec(),
+        args: ARGS.map(str::to_owned).to_vec(),
         folder: folder.to_owned(),
-        set: BTreeMap::new(),
         unset: ["CLAUDE_CODE*", "CLAUDECODE"].map(str::to_owned).to_vec(),
         within: ANSWERS,
     };
