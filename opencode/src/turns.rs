@@ -41,7 +41,7 @@ pub struct Turns {
     ended: SessionState,
     state: Option<SessionState>,
     /// The open asks by OpenCode's id: the conversation, and where an answer at the computer goes.
-    asks: HashMap<String, (String, oneshot::Sender<String>)>,
+    asks: HashMap<String, (String, oneshot::Sender<Value>)>,
     /// Counts the events taken here.
     events: u64,
     /// All that waits is known: the server has said it since we last came.
@@ -124,10 +124,8 @@ impl Turns {
                 let session = form["sessionID"].as_str().unwrap_or_default();
                 self.ask(&form["id"], session, Shown::Form(asks::form(form)), None);
             }
-            "permission.replied" => {
-                self.answered(&data["requestID"], asks::words(&data["reply"]));
-            }
-            "form.replied" => self.answered(&data["id"], asks::words(&data["answer"])),
+            "permission.replied" => self.answered(&data["requestID"], data["reply"].clone()),
+            "form.replied" => self.answered(&data["id"], data["answer"].clone()),
             "form.cancelled" => self.answered(&data["id"], "Dismissed".into()),
             _ => return false,
         }
@@ -189,9 +187,9 @@ impl Turns {
     }
 
     /// OpenCode has an answer, ours or the one from the computer.
-    fn answered(&mut self, request: &Value, words: String) {
+    fn answered(&mut self, request: &Value, answer: Value) {
         if let Some((_, desk)) = request.as_str().and_then(|request| self.asks.remove(request)) {
-            let _ = desk.send(words);
+            let _ = desk.send(answer);
         }
     }
 

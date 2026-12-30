@@ -41,9 +41,9 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// Ends when somebody has answered. `elsewhere` says in words what somebody answered at the
+    /// Ends when somebody has answered. `elsewhere` has what somebody answered at the
     /// computer, and closes when nobody has to answer any more.
-    pub async fn run(mut self, shown: Shown, mut elsewhere: oneshot::Receiver<String>) {
+    pub async fn run(mut self, shown: Shown, mut elsewhere: oneshot::Receiver<Value>) {
         if !matches!(shown, Shown::Form((_, Wanted::Terminal))) {
             kr_plugin::select! {
                 () = sleep(MOMENT) => {}
@@ -97,7 +97,8 @@ impl Waiting {
                 reply = ticket.reply() => reply,
                 said = &mut elsewhere => {
                     match said {
-                        Ok(words) => {
+                        Ok(answer) => {
+                            let words = asks::words(&answer, &self.wanted);
                             show(Some(words.clone()));
                             ticket.answered_here(words);
                         }
@@ -122,7 +123,8 @@ impl Waiting {
                 Ok(Err(true)) | Err(_) => reply.unsure(),
             }
             if let Ok(said) = timeout(MOMENT, &mut elsewhere).await {
-                show(Some(said.unwrap_or_else(|_| "No answer needed".into())));
+                let words = said.map(|answer| asks::words(&answer, &self.wanted));
+                show(Some(words.unwrap_or_else(|_| "No answer needed".into())));
                 return;
             }
             if !self.still_waits().await {
@@ -130,8 +132,8 @@ impl Waiting {
             }
         }
         // The answer from the computer is still to come.
-        if let Ok(words) = elsewhere.await {
-            let (ask, reply) = (self.ask.clone(), Some(words));
+        if let Ok(answer) = elsewhere.await {
+            let (ask, reply) = (self.ask.clone(), Some(asks::words(&answer, &self.wanted)));
             self.shared.cx.put(self.item, What::Asked { ask, title, detail, reply });
         }
     }
@@ -174,12 +176,12 @@ impl Waiting {
             asks::Send::Permission(body, say) => {
                 let path = format!("/api/session/{session}/permission/{request}/reply");
                 self.api.post(on, &path, &body).await.map_err(|no| no.unsure)?;
-                Ok((asks::words(&body["decision"]), say))
+                Ok((asks::words(&body["decision"], &self.wanted), say))
             }
             asks::Send::Form(body) => {
                 let path = format!("/api/session/{session}/form/{request}/reply");
                 self.api.post(on, &path, &body).await.map_err(|no| no.unsure)?;
-                Ok((asks::words(&body["answer"]), None))
+                Ok((asks::words(&body["answer"], &self.wanted), None))
             }
             asks::Send::Dismiss(say) => {
                 let path = format!("/api/session/{session}/form/{request}");

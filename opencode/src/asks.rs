@@ -10,10 +10,16 @@ use serde_json::{Map, Number, Value, json};
 pub enum Wanted {
     /// A yes or no, and the files that a yes changes or names.
     Permission(Box<Files>),
-    /// The keys of a question and the type of each.
-    Form(Vec<(String, String)>),
+    Form(Vec<Field>),
     /// Something that only the terminal can answer.
     Terminal,
+}
+
+/// One question of a form, as its answer names it.
+pub struct Field {
+    key: String,
+    kind: String,
+    choices: Vec<Choice>,
 }
 
 /// An answer on its way to OpenCode.
@@ -232,7 +238,7 @@ fn always(action: &str, save: &[&str]) -> Vec<Choice> {
 /// A form, which OpenCode's question tool and connected tool servers ask with.
 pub fn form(form: &Value) -> (AskWhat, Wanted) {
     let mut questions = Vec::new();
-    let mut keys = Vec::new();
+    let mut fields = Vec::new();
     let terminal = || {
         let text = "Answer in Terminal: OpenCode asks something that can't be shown \
             here."
@@ -275,17 +281,17 @@ pub fn form(form: &Value) -> (AskWhat, Wanted) {
         questions.push(Question {
             id: key.to_owned(),
             text: text.unwrap_or(key).to_owned(),
-            choices,
+            choices: choices.clone(),
             many: kind == "multiselect",
             free,
             secret: false,
         });
-        keys.push((key.to_owned(), kind.to_owned()));
+        fields.push(Field { key: key.to_owned(), kind: kind.to_owned(), choices });
     }
     if questions.is_empty() {
         return terminal();
     }
-    (AskWhat::Question { questions }, Wanted::Form(keys))
+    (AskWhat::Question { questions }, Wanted::Form(fields))
 }
 
 /// The person's answer for OpenCode, if it is an answer to this kind of ask.
@@ -299,9 +305,9 @@ pub fn reply(wanted: &Wanted, answer: &Answer) -> Option<Send> {
         (Wanted::Permission(_), Answer::Deny { say }) => {
             Some(Send::Permission(json!({ "decision": "reject" }), said(say)))
         }
-        (Wanted::Form(keys), Answer::Replies { replies }) => {
+        (Wanted::Form(fields), Answer::Replies { replies }) => {
             let mut answer = Map::new();
-            for (key, kind) in keys {
+            for Field { key, kind, .. } in fields {
                 let Some(reply) = replies.iter().find(|r| &r.question == key) else { continue };
                 match value(kind, reply) {
                     Some(value) => {
@@ -339,8 +345,8 @@ fn value(kind: &str, reply: &QuestionReply) -> Option<Value> {
     }
 }
 
-/// An answer that OpenCode has, in words.
-pub fn words(decision_or_answer: &Value) -> String {
+/// An answer that OpenCode has, in words. A choice is called what its button said.
+pub fn words(decision_or_answer: &Value, wanted: &Wanted) -> String {
     match decision_or_answer {
         Value::String(decision) => match decision.as_str() {
             "once" => "Allowed".into(),
@@ -349,14 +355,21 @@ pub fn words(decision_or_answer: &Value) -> String {
             other => other.to_owned(),
         },
         Value::Object(answers) => {
-            let words = answers.values().map(|value| match value {
-                Value::String(word) => word.clone(),
-                Value::Array(words) => {
-                    words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+            let fields: &[Field] = if let Wanted::Form(fields) = wanted { fields } else { &[] };
+            let words = answers.iter().map(|(key, value)| {
+                let field = fields.iter().find(|field| field.key == *key);
+                let name = |word: &str| {
+                    let mut choices = field.iter().flat_map(|field| &field.choices);
+                    choices.find(|one| one.id == word).map_or(word, |one| &one.name).to_owned()
+                };
+                match value {
+                    Value::String(word) => name(word),
+                    Value::Array(words) => {
+                        let words = words.iter().filter_map(Value::as_str).map(name);
+                        words.collect::<Vec<_>>().join(", ")
+                    }
+                    other => name(&other.to_string()),
                 }
-                Value::Bool(true) => "Yes".into(),
-                Value::Bool(false) => "No".into(),
-                other => other.to_string(),
             });
             words.collect::<Vec<_>>().join("; ")
         }
@@ -373,18 +386,19 @@ mod tests {
     fn answers_a_question_in_its_own_keys() {
         let asked = json!({ "title": "Questions", "fields": [{ "key": "q0", "title": "Fruit choice",
             "description": "Which fruit do you want?", "type": "string", "custom": true,
-            "options": [{ "value": "Apple", "label": "Apple" }, { "value": "Pear", "label": "Pear" }] }] });
+            "options": [{ "value": "apple", "label": "Apple" }, { "value": "pear", "label": "Pear" }] }] });
         let (what, wanted) = form(&asked);
         let AskWhat::Question { questions } = what else { panic!("{what:?}") };
         assert_eq!(questions[0].text, "Which fruit do you want?");
         assert!(questions[0].free && !questions[0].many);
         let replies =
-            vec![QuestionReply { question: "q0".into(), choices: vec!["Pear".into()], text: None }];
+            vec![QuestionReply { question: "q0".into(), choices: vec!["pear".into()], text: None }];
         let Some(Send::Form(body)) = reply(&wanted, &Answer::Replies { replies }) else {
             panic!("no answer")
         };
-        assert_eq!(body, json!({ "answer": { "q0": "Pear" } }));
-        assert_eq!(words(&body["answer"]), "Pear");
+        assert_eq!(body, json!({ "answer": { "q0": "pear" } }));
+        assert_eq!(words(&body["answer"], &wanted), "Pear");
+        assert_eq!(words(&json!({ "q0": "Plum" }), &wanted), "Plum");
         // What isn't a number answers nothing, and the question stays.
         let number = json!({ "fields": [{ "key": "n", "title": "How many", "type": "number" }] });
         let (_, wanted) = form(&number);
