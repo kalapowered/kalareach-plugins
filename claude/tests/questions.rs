@@ -319,7 +319,7 @@ fn a_plan_is_refused_and_the_next_one_taken_at_the_desk() {
     scene.to("done");
     assert!(scene.kr.asks.is_empty(), "{:?}", scene.kr.asks);
     let short = scene.in_short();
-    assert_eq!(short[..4], ["me", "plan", "asked -> Not answered", "note: Stopped."]);
+    assert_eq!(short[..4], ["me", "plan", "asked -> Denied", "note: Stopped."]);
     assert_eq!(short[4..7], ["me", "plan", "asked -> Approved"]);
     assert_eq!(short[8..], ["edited tides.py +4 -0", "asked -> Allowed", "claude"]);
     scene.finish();
@@ -340,4 +340,20 @@ fn a_no_without_words_ends_the_turn() {
     scene.to("says: Say hello.");
     scene.kr.say("Say hello.");
     scene.finish();
+}
+
+#[test]
+fn a_question_is_the_same_one_after_a_restart() {
+    let mut scene = Scene::open("permission_by_phone");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt && echo made"));
+    scene.to("the dialog stands");
+    let ask = scene.asked();
+    scene.kr.restart();
+    // `kr` keeps an answer until the new instance has asked the same.
+    scene.kr.pass(Duration::from_secs(1));
+    // No phone rings twice, and one that has it open answers what it sees.
+    assert!(scene.kr.answer_to_what_it_saw(&ask, Answer::Allow { always: None }));
+    scene.to("denied with words");
+    assert_eq!(scene.in_short(), ["me", "ran", "asked -> Allowed", "claude"]);
 }

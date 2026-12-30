@@ -359,6 +359,13 @@ impl Follow {
         });
     }
 
+    /// The person said no at the desk, which ends the turn and whatever it asked about.
+    pub fn denied_here(&mut self) {
+        self.asks.values_mut().filter(|open| open.agent.is_none()).for_each(|open| {
+            open.settle(Some("Denied"));
+        });
+    }
+
     pub fn settle_all(&mut self) {
         self.calls.clear();
         self.asks.values_mut().for_each(|open| open.settle(None));

@@ -828,7 +828,13 @@ impl Follow {
                 let message = event["last_assistant_message"].as_str().unwrap_or_default();
                 self.cx.line(short(message, 120));
             }
-            "Interrupt" => self.turn_over(SessionState::Idle),
+            "Interrupt" => {
+                // A no at the desk. It can be here some milliseconds before the hook that asked ends.
+                if event["source"] == "user" && event["reason"] == "permission_denied" {
+                    self.denied_here();
+                }
+                self.turn_over(SessionState::Idle);
+            }
             "SubagentStop" => self.settle_of(&agent),
             "SessionEnd" => {
                 self.settle_all();
