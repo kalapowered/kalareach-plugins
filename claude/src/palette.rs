@@ -98,7 +98,11 @@ impl Follow {
             Some(true) => {
                 button(id, "Turn off Ultracode", "/effort ultracode off", Does::Run, order)
             }
-            Some(false) => button(id, "Turn on Ultracode", "/effort ultracode", Does::Run, order),
+            Some(false) => {
+                // Whoever doesn't know the word is told before the tap.
+                let hint = "/effort ultracode, uses more tokens";
+                button(id, "Turn on Ultracode", hint, Does::Run, order)
+            }
             None => {
                 let about = "Plans workflows for every task, and uses more tokens";
                 let choices = vec![pick("on", "On", about), pick("off", "Off", "")];
