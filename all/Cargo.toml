@@ -13,6 +13,7 @@ kr-claude = { path = "../claude" }
 kr-cmd = { path = "../cmd" }
 kr-codex = { path = "../codex" }
 kr-fish = { path = "../fish" }
+kr-nano = { path = "../nano" }
 kr-opencode = { path = "../opencode" }
 kr-plugin.workspace = true
 kr-powershell = { path = "../powershell" }

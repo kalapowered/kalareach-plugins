@@ -1,0 +1,225 @@
+== after 1353 bytes, cursor 2 0
+|  UW PICO 5.09                        File: notes.txt                           
+|
+|first line
+|second line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 1939 bytes, cursor 21 8
+|  UW PICO 5.09                        File: notes.txt                           
+|
+|first line
+|second line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Search:                                                                         
+|^G Get Help  ^Y FirstLine ^R Replace   ^T LineNumber^O End of Par
+|^C Cancel    ^V LastLine  ^^ Optns Menu^W Start of P^U FullJustif
+== after 2914 bytes, cursor 3 0
+|  UW PICO 5.09                        File: notes.txt                           
+|
+|first line
+|second line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 2995 bytes, cursor 3 1
+|  UW PICO 5.09                    File: notes.txt                     Modified  
+|
+|first line
+|Zsecond line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 3472 bytes, cursor 21 30
+|  UW PICO 5.09                    File: notes.txt                     Modified  
+|
+|first line
+|Zsecond line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|File Name to write : notes.txt                                                  
+|^G Get Help  ^T  To Files
+|^C Cancel    TAB Complete
+== after 4194 bytes, cursor 3 1
+|  UW PICO 5.09                        File: notes.txt                           
+|
+|first line
+|Zsecond line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                               [ Wrote 4 lines ]
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 4200 bytes, cursor 4 0
+|  UW PICO 5.09                        File: notes.txt                           
+|
+|first line
+|Zsecond line of the notes
+|
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                               [ Wrote 4 lines ]
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 4433 bytes, cursor 4 32
+|  UW PICO 5.09                    File: notes.txt                     Modified  
+|
+|first line
+|Zsecond line of the notes
+|more text at the end of the file
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|^G Get Help  ^O WriteOut  ^R Read File ^Y Prev Pg   ^K Cut Text  ^C Cur Pos
+|^X Exit      ^J Justify   ^W Where is  ^V Next Pg   ^U UnCut Text^T To Spell
+== after 4830 bytes, cursor 21 61
+|  UW PICO 5.09                    File: notes.txt                     Modified  
+|
+|first line
+|Zsecond line of the notes
+|more text at the end of the file
+|中文 line
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Save modified buffer (ANSWERING "No" WILL DESTROY CHANGES) ?                    
+|             Y Yes
+|^C Cancel    N No

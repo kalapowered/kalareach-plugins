@@ -5,9 +5,13 @@ order = 20
 interface = 1
 
 [program]
-commands = ['nano']
+# macOS has pico, and calls it nano.
+commands = ['nano', 'pico']
 
 [screen]
 # It also runs under git, crontab, sudo and ssh, whose process is in front then.
 draws = ['GNU nano', 'UW PICO']
 events = true
+
+[allow]
+types = true

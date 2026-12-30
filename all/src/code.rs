@@ -38,6 +38,7 @@ plugins! {
     "cmd" kr_cmd
     "codex" kr_codex
     "fish" kr_fish
+    "nano" kr_nano
     "opencode" kr_opencode
     "powershell" kr_powershell
     "sh" kr_sh

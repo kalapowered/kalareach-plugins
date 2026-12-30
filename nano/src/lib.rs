@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! nano, and pico, which macOS calls nano. All that is known of it is what it draws.
+
+mod buttons;
+mod files;
+mod moves;
+/// Public for its recordings.
+pub mod screen;
+
+use files::Held;
+use kr_plugin::api::talk::{FileRef, Why};
+use kr_plugin::api::{Did, Not, On, Program, Role, Shown, Type, Typed, Wish};
+use kr_plugin::sync::watch;
+use kr_plugin::time::{Duration, timeout};
+use kr_plugin::{Cx, Event, Events, Started, View, no, select, spawn, text};
+use screen::{Nano, Prompt, read};
+
+kr_plugin::plugin!(manifest: "../nano.toml", start: start);
+
+/// How often keys are tried again after the screen has changed under them, and how long the next
+/// picture may take.
+const TRIES: usize = 5;
+const PICTURE: Duration = Duration::from_millis(300);
+
+struct Here {
+    cx: Cx,
+    events: Events,
+    /// The message whose file waits for the open one to be saved.
+    held: watch::Sender<Option<Held>>,
+    /// The program has ended.
+    over: bool,
+}
+
+async fn start(started: Started) {
+    let Started { cx, events, start, saved } = started;
+    let Role::Program(Program { parcel, .. }) = start.role else { return };
+    let (held, waits) = watch::channel(files::kept(&saved));
+    cx.takes_files(true);
+    spawn(show(cx.clone(), waits));
+    let mut here = Here { cx, events, held, over: false };
+    if let Some(parcel) = parcel {
+        here.arrives(&parcel).await;
+    }
+    while !here.over
+        && let Some(event) = here.events.next().await
+    {
+        if let Event::Person { id, wish, done, .. } = event {
+            // None: the next nano has it.
+            if let Some(did) = here.person(id, wish).await {
+                let _ = done.send(did);
+            }
+        }
+    }
+}
+
+/// Shows each picture, with the buttons for what nano asks in it.
+async fn show(cx: Cx, mut held: watch::Receiver<Option<Held>>) {
+    let (mut screens, mut last) = (cx.screens(), None);
+    loop {
+        let view = screens.borrow_and_update().clone();
+        let waits = held.borrow_and_update().is_some();
+        match read(&view) {
+            Some(nano) => {
+                cx.shows(nano.shown(view.picture()));
+                let buttons = buttons::of(&nano, waits);
+                if last.as_ref() != Some(&buttons) {
+                    cx.commands(buttons.clone());
+                    last = Some(buttons);
+                }
+            }
+            // It hasn't drawn yet, or it draws without a title.
+            None => cx.shows(Shown::Plain),
+        }
+        let more = select! {
+            changed = screens.changed() => changed.is_ok(),
+            changed = held.changed() => changed.is_ok(),
+        };
+        if !more {
+            return;
+        }
+    }
+}
+
+impl Here {
+    async fn person(&mut self, id: u64, wish: Wish) -> Option<Did> {
+        if let Wish::Run { button, .. } = &wish
+            && button == "forget"
+        {
+            // The message that waited with its file was deleted on a phone.
+            self.holds(None);
+            return Some(Did::Done);
+        }
+        let view = self.cx.screen();
+        let Some(nano) = read(&view) else { return Some(Did::Plain) };
+        Some(match wish {
+            Wish::Say { text, files, .. } => return self.says(id, &nano, text, files).await,
+            Wish::Open { files } => return self.says(id, &nano, String::new(), files).await,
+            Wish::Run { button, .. } if button == "save-open" => {
+                return self.save_and_open(id).await;
+            }
+            Wish::Run { button, value } => {
+                let value = value.unwrap_or_default();
+                let keys = |nano: &Nano, view: &View| {
+                    buttons::keys(&button, &value, nano, view.app_cursor())
+                };
+                did(self.press(id, nano.prompt, keys).await)
+            }
+            Wish::MoveTo { row, col, .. } if nano.cursor.is_some() => {
+                did(self.press(id, nano.prompt, |nano, view| moves::to(nano, view, row, col)).await)
+            }
+            Wish::MoveTo { .. } => no(Why::NotNow, "Answer nano or close its help first."),
+            Wish::Scroll { rows } => {
+                let keys = |nano: &Nano, view: &View| Some(moves::scroll(nano, view, rows));
+                did(self.press(id, nano.prompt, keys).await)
+            }
+            _ => Did::Plain,
+        })
+    }
+
+    /// Words, and files to open beside the one that is open.
+    async fn says(
+        &mut self,
+        person: u64,
+        nano: &Nano,
+        mut words: String,
+        files: Vec<FileRef>,
+    ) -> Option<Did> {
+        Some(match nano.prompt {
+            Prompt::Text if nano.pico && !files.is_empty() => {
+                return self.open_instead(person, nano, words, files).await;
+            }
+            Prompt::Text => {
+                for file in &files {
+                    if let Some(name) = text::mention(&words, file) {
+                        words = words.replacen(&name, "", 1);
+                    }
+                    if let Err(did) = self.open_beside(person, file).await {
+                        return Some(did);
+                    }
+                }
+                let words = if files.is_empty() { &words } else { words.trim() };
+                self.types(person, words).await
+            }
+            Prompt::Help => no(Why::NotNow, "Close the help first."),
+            _ if text::unnamed(&words, &files) => {
+                no(Why::NotNow, "Answer nano first, then send the file.")
+            }
+            prompt => {
+                let words = text::with_files(&words, &files, |file| file.path.clone());
+                // One line, and its Enter.
+                let words = format!("{}\r", words.replace(['\n', '\r', '\t'], " "));
+                did(self.type_at(person, prompt, true, |_, _| Some(words.clone().into())).await)
+            }
+        })
+    }
+
+    /// Words for the text.
+    async fn types(&self, person: u64, words: &str) -> Did {
+        if words.is_empty() {
+            return Did::Done;
+        }
+        did(self.type_at(person, Prompt::Text, true, |_, _| Some(words.into())).await)
+    }
+
+    /// Presses keys while nano waits for this.
+    async fn press(
+        &self,
+        person: u64,
+        at: Prompt,
+        keys: impl Fn(&Nano, &View) -> Option<Vec<u8>>,
+    ) -> Typed {
+        self.type_at(person, at, false, keys).await
+    }
+
+    /// Types what is right for the screen as it is in that moment. Where that changes first, as when a
+    /// message of nano goes away, it is looked at again.
+    async fn type_at(
+        &self,
+        person: u64,
+        at: Prompt,
+        words: bool,
+        what: impl Fn(&Nano, &View) -> Option<Vec<u8>>,
+    ) -> Typed {
+        let mut screens = self.cx.screens();
+        for _ in 0..TRIES {
+            let view = screens.borrow_and_update().clone();
+            let Some(nano) = read(&view).filter(|nano| nano.prompt == at) else { break };
+            let Some(bytes) = what(&nano, &view) else { break };
+            let on = On::Person { person };
+            let how = Type { on, words, only: nano.only(&view), ..Type::default() };
+            match self.cx.type_if(&bytes, how).await {
+                Typed::No { why: Not::Screen } => {}
+                typed => return typed,
+            }
+            let _ = timeout(PICTURE, screens.changed()).await;
+        }
+        Typed::No { why: Not::Screen }
+    }
+
+    /// Waits until the screen reads so. None: it didn't within this time.
+    async fn sees<T>(&self, within: Duration, is: impl Fn(Nano) -> Option<T>) -> Option<T> {
+        let mut screens = self.cx.screens();
+        let seen = async {
+            loop {
+                let view = screens.borrow_and_update().clone();
+                if let Some(seen) = read(&view).and_then(&is) {
+                    return Some(seen);
+                }
+                screens.changed().await.ok()?;
+            }
+        };
+        timeout(within, seen).await.ok().flatten()
+    }
+}
+
+/// What a person hears of keys and words that were typed for them.
+fn did(typed: Typed) -> Did {
+    match typed {
+        Typed::Read => Did::Done,
+        Typed::Part { .. } | Typed::Unknown => {
+            Did::Unsure { text: "nano may have only a part of that. Look at its text.".to_owned() }
+        }
+        Typed::No { why: Not::Gone } => no(Why::Gone, "nano isn't there any more."),
+        Typed::No { .. } => no(Why::NotNow, "nano showed something else, so nothing was typed."),
+    }
+}
