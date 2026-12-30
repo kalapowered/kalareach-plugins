@@ -95,13 +95,13 @@ impl Acts {
             Wish::Run { button, .. } => match button.as_str() {
                 // The Stop of a start, which comes too late once OpenCode is up.
                 "cancel" if !starting => {
-                    let _ = done.send(no(Why::NotNow, "OpenCode has started already."));
+                    done.send(no(Why::NotNow, "OpenCode has started already."));
                     return;
                 }
                 // Also while the server can't be reached: leaving doesn't need it.
                 "quit" | "cancel" => {
                     spawn(async move {
-                        let _ = done.send(ways.act(asked).quit().await);
+                        done.send(ways.act(asked).quit().await);
                     });
                     return;
                 }
@@ -122,7 +122,7 @@ impl Acts {
             // Whatever `kr` says to that, it has pressed nothing: our manifest names no key.
             ways.shared.cx.on_it(asked.person).await;
             let act = ways.act(asked);
-            let _ = done.send(match starting {
+            done.send(match starting {
                 true => act.quit().await,
                 false => {
                     let _ = timeout(LANDS, ways.busy.lock()).await;
@@ -145,7 +145,7 @@ impl Ways {
             let over = || number <= self.stopped.get();
             // Meant for a conversation that isn't there any more.
             let elsewhere = about_the_screen(&wish) && moved != self.shared.state().moved;
-            let _ = done.send(match over() {
+            done.send(match over() {
                 true => act.overtaken(&wish),
                 false if elsewhere => {
                     no(Why::NotNow, "Another conversation came to the screen. Nothing was sent.")

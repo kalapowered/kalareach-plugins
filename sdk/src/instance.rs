@@ -4,7 +4,6 @@
 //! itself, and what `kr` told it since. `kr` tells of every change, so these copies are as new as
 //! the last message.
 
-use crate::Done;
 use crate::api::stand_in::Happened;
 use crate::api::talk::Answer;
 use crate::api::{
@@ -261,18 +260,7 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
                 let waits = Waits { item, stands: api::Stands::Waits, message };
                 Change::Is(waits).make(&mut here.waits.borrow_mut());
             }
-            let (done, did) = oneshot::channel();
-            let stops = matches!(wish, Wish::Stop);
-            crate::spawn(async move {
-                let how = did.await.unwrap_or_else(|_| {
-                    match stops && HERE.with(|here| here.on_it.get() < id) {
-                        // Nobody was at this Stop, so the host does it.
-                        true => Did::Plain,
-                        false => nobody_knows(),
-                    }
-                });
-                host::tell(Want::Did { person: id, how }, &[]);
-            });
+            let done = Done { person: id, stops: matches!(wish, Wish::Stop), told: false };
             let left = by.saturating_sub(now());
             let by = Instant::now() + Duration::from_millis(left);
             here.tell(Event::Person { id, by, wish, done });
@@ -307,6 +295,37 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
 /// The answer came after the question, and surely didn't get to the program.
 pub(crate) fn closed() -> Taken {
     Taken::Refused { text: "That question isn't open any more.".to_owned(), over: true }
+}
+
+/// Where the answer to a person goes. A plugin that drops it says that nobody knows.
+#[derive(Debug)]
+pub struct Done {
+    person: u64,
+    stops: bool,
+    told: bool,
+}
+
+impl Done {
+    /// The wish is over with this: from here on nothing is typed for it.
+    pub fn send(mut self, how: Did) {
+        self.told = true;
+        host::tell(Want::Did { person: self.person, how }, &[]);
+    }
+}
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        if self.told {
+            return;
+        }
+        // Not there any more while a thread of a test ends.
+        let _ = HERE.try_with(|here| {
+            // Nobody was at this Stop, so the host does it.
+            let plain = self.stops && here.on_it.get() < self.person;
+            let how = if plain { Did::Plain } else { nobody_knows() };
+            host::tell(Want::Did { person: self.person, how }, &[]);
+        });
+    }
 }
 
 /// What a person hears where the plugin dropped their wish without a word.

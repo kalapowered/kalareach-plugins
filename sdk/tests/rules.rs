@@ -158,8 +158,8 @@ fn typing_ends_with_what_it_is_for() {
                     sleep(Duration::from_secs(5)).await;
                 }
                 let first = press(On::Person { person: id }).await;
-                let _ = done.send(Did::Done);
-                sleep(Duration::from_secs(1)).await;
+                // It is over with this word, and not a moment later.
+                done.send(Did::Done);
                 let second = press(On::Person { person: id }).await;
                 cx.line(format!("{first} {second}"));
             });
@@ -189,7 +189,7 @@ fn a_stop_has_one_key() {
             // The first one in time, the second one too late.
             sleep(Duration::from_millis(200 * id)).await;
             started.cx.line(format!("{id}: {}", started.cx.on_it(id).await));
-            let _ = done.send(Did::Done);
+            done.send(Did::Done);
         }
     }
     let mut kr = kr!(task);
@@ -226,7 +226,7 @@ fn a_phone_waits_five_seconds_for_a_button() {
             let Event::Person { by, done, .. } = event else { continue };
             started.cx.line(format!("{:?}", by.duration_since(Instant::now())));
             sleep(Duration::from_secs(6)).await;
-            let _ = done.send(Did::Done);
+            done.send(Did::Done);
         }
     }
     let mut kr = kr!(task);
@@ -506,7 +506,7 @@ fn words_wait_for_a_program_that_is_slow_to_start() {
     async fn task(mut started: Started) {
         while let Some(event) = started.events.next().await {
             match event {
-                Event::Person { done, .. } => drop(done.send(Did::Done)),
+                Event::Person { done, .. } => done.send(Did::Done),
                 Event::Desk if started.cx.desk().keys > 0 => {
                     started.cx.show(Show { ready: Some(true), ..Show::default() });
                 }

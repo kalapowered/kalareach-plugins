@@ -24,10 +24,10 @@ async fn start(started: Started) {
             event = events.next() => match event {
                 // A tap on a button. There is only one.
                 Some(Event::Person { id, wish: Wish::Run { .. }, done, .. }) => {
-                    let _ = done.send(hello(&cx, id).await);
+                    done.send(hello(&cx, id).await);
                 }
                 // Words and all else: `kr` types them, as it does for any program.
-                Some(Event::Person { done, .. }) => drop(done.send(Did::Plain)),
+                Some(Event::Person { done, .. }) => done.send(Did::Plain),
                 Some(Event::Ended) | None => return,
                 Some(_) => {}
             },

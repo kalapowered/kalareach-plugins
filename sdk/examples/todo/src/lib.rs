@@ -49,9 +49,9 @@ async fn start(started: Started) {
             event = events.next() => match event {
                 // "Tick off", with one of its choices.
                 Some(Event::Person { id, wish: Wish::Run { value: Some(item), .. }, done, .. }) => {
-                    let _ = done.send(todo.tick_off(id, &item).await);
+                    done.send(todo.tick_off(id, &item).await);
                 }
-                Some(Event::Person { done, .. }) => drop(done.send(Did::Plain)),
+                Some(Event::Person { done, .. }) => done.send(Did::Plain),
                 Some(Event::Ended) | None => break,
                 Some(_) => {}
             },

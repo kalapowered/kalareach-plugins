@@ -54,7 +54,7 @@ pub use ask::{AskTicket, Reply};
 pub use cx::{Cx, Keyboard, file_ref, no};
 pub use hook::{Hook, HookReply};
 pub use host::Failed;
-pub use instance::{Event, Events};
+pub use instance::{Done, Event, Events};
 pub use kr_plugin_api as api;
 pub use plugin::{Plugin, Started, begin, no_calls};
 pub use screen::View;
@@ -64,6 +64,3 @@ pub use time::now;
 /// Buffered reading and the traits of streams.
 pub use tokio::io;
 pub use tokio::{join, pin, select, try_join};
-
-/// Where the answer to a person goes. A plugin that drops it says that nobody knows.
-pub type Done = tokio::sync::oneshot::Sender<api::Did>;

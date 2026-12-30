@@ -25,7 +25,7 @@ pub async fn run(cx: &Cx, events: &mut Events) {
     while let Some(event) = events.next().await {
         match event {
             Event::Person { id, wish, done, .. } => {
-                let _ = done.send(act(cx, id, &wish).await);
+                done.send(act(cx, id, &wish).await);
             }
             Event::Screen => look(cx, &mut shown),
             Event::Ended => return,
