@@ -47,7 +47,7 @@ kr_plugin::plugin!(
 );
 
 async fn start(started: Started) {
-    let Started { cx, mut events, start, saved } = started;
+    let Started { cx, mut events, start, saved, .. } = started;
     let Role::Program(program) = start.role else { return };
     let (mail, mut inbox) = mpsc::unbounded_channel();
     let new = || Follow::new(cx.clone(), mail.downgrade(), start.host.home.clone());
