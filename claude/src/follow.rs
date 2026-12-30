@@ -761,7 +761,7 @@ impl Follow {
                 // A Claude Code that starts, also on an old conversation, has nothing waiting.
                 // What the one before it didn't take is held, so that the person can send it.
                 if matches!(event["source"].as_str(), Some("startup" | "resume")) {
-                    self.hold_waiting();
+                    self.hold_waiting(hook.about.since);
                     self.keep();
                 }
                 if event["source"] != "compact" {
@@ -1335,11 +1335,11 @@ impl Follow {
         }
     }
 
-    /// Claude Code is gone, and its queue with it.
-    pub fn hold_waiting(&mut self) {
+    /// Claude Code is gone, and with it what was queued before `since`.
+    pub fn hold_waiting(&mut self, since: u64) {
         self.hold_later();
         let conversation = self.conversation().unwrap_or_default();
-        for (id, words) in self.reading.forget_waiting(now()) {
+        for (id, words) in self.reading.forget_waiting(since) {
             let pictured = self.reading.is_pictured(&id);
             let lost = pictured && !self.cx.keeps(&conversation, &id, true);
             // A picture alone leaves nothing to send.

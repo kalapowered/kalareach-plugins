@@ -115,15 +115,15 @@ pub struct Reading {
     asks: BTreeMap<String, String>,
     todo: Vec<(String, TodoEntry)>,
     todo_id: String,
-    /// Messages that wait until Claude takes them: item id and text.
-    queued: Vec<(String, String)>,
+    /// Messages that wait until Claude takes them: item id, text, and since when.
+    queued: Vec<(String, String, u64)>,
     /// Those of them that carry a picture, by item id.
     pictured: BTreeSet<String>,
     /// When this Claude Code started, if it did while we listened: what the transcript says was
     /// queued before went with the one before it.
     pub began: u64,
     /// Those that have left the queue. Their own records follow, and are the same items.
-    dequeued: Vec<(String, String)>,
+    dequeued: Vec<(String, String, u64)>,
     /// Those that went back to the box, one record each: after a stop, or by Up at the desk.
     pub popped: Vec<String>,
     /// What phones have typed that isn't written down yet.
@@ -350,8 +350,8 @@ impl Reading {
         }
         let text = command.unwrap_or_else(|| as_written(text));
         // Of two with the same words, the one that has left the queue.
-        let waited = self.dequeued.iter().position(|(_, waiting)| *waiting == text);
-        if waited.is_none() && self.queued.iter().any(|(_, waiting)| *waiting == text) {
+        let waited = self.dequeued.iter().position(|(_, waiting, _)| *waiting == text);
+        if waited.is_none() && self.queued.iter().any(|(_, waiting, _)| *waiting == text) {
             return self.delivered(&text, at, out);
         }
         let waited = waited.map(|at| self.dequeued.remove(at).0);
@@ -409,12 +409,12 @@ impl Reading {
 
     /// The words of the messages that wait in Claude Code's queue, oldest first.
     pub fn waiting(&self) -> Vec<String> {
-        self.queued.iter().map(|(_, text)| text.clone()).collect()
+        self.queued.iter().map(|(_, text, _)| text.clone()).collect()
     }
 
     /// The rows of what waits.
     pub fn waiting_rows(&self) -> impl Iterator<Item = &str> {
-        self.queued.iter().map(|(id, _)| id.as_str())
+        self.queued.iter().map(|(id, ..)| id.as_str())
     }
 
     /// Whether this message carries a picture.
@@ -422,12 +422,13 @@ impl Reading {
         self.pictured.contains(id)
     }
 
-    /// Nothing waits any more, whatever the transcript says. Gives the rows of what did, and
-    /// their words.
+    /// What was queued before `since` waits no more, whatever the transcript says. Gives its rows
+    /// and their words.
     pub fn forget_waiting(&mut self, since: u64) -> Vec<(String, String)> {
         self.began = since;
-        self.dequeued.clear();
-        std::mem::take(&mut self.queued)
+        self.dequeued.retain(|(.., queued)| *queued >= since);
+        let left = self.queued.extract_if(.., |(.., queued)| *queued < since);
+        left.map(|(id, text, _)| (id, text)).collect()
     }
 
     /// What a command of Claude Code's own printed under the prompt, such as /context: a phone
@@ -750,13 +751,13 @@ impl Reading {
                 if pictured {
                     self.pictured.insert(id.clone());
                 }
-                self.queued.push((id, text));
+                self.queued.push((id, text, at));
             }
             Some(operation @ ("dequeue" | "remove")) => {
                 let Some(which) = self.leaves(text) else { return };
-                let (id, text) = self.queued.remove(which);
+                let (id, text, since) = self.queued.remove(which);
                 if operation == "dequeue" {
-                    self.dequeued.push((id.clone(), text.clone()));
+                    self.dequeued.push((id.clone(), text.clone(), since));
                 }
                 out.push(said(&id, at, text, false));
             }
@@ -775,16 +776,16 @@ impl Reading {
             return (!self.queued.is_empty()).then_some(0);
         }
         let named = as_written(named);
-        self.queued.iter().position(|(_, waiting)| *waiting == named)
+        self.queued.iter().position(|(_, waiting, _)| *waiting == named)
     }
 
     fn delivered(&mut self, text: &str, at: u64, out: &mut Vec<Entry>) {
         if text.starts_with("<task-notification>") {
             return self.background_ended(text, at, out);
         }
-        let which = self.queued.iter().position(|(_, waiting)| waiting == text);
+        let which = self.queued.iter().position(|(_, waiting, _)| waiting == text);
         if let Some(which) = which {
-            let (id, text) = self.queued.remove(which);
+            let (id, text, _) = self.queued.remove(which);
             out.push(said(&id, at, text, false));
         }
     }

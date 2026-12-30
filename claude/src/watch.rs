@@ -26,7 +26,7 @@ impl Follow {
         self.drop_waiting("Claude Code was closed before it took this.");
         self.hold_unsent();
         if !(self.moved.viewer.is_some() && self.owner_lives().await) {
-            self.hold_waiting();
+            self.hold_waiting(now());
             for entry in self.reading.stop_background(now()) {
                 self.cx.put(entry.id, entry.what);
             }
