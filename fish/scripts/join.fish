@@ -31,6 +31,14 @@ function __kr_join
             return
         end
     end
+    # The same where nothing can be drawn, and on Linux's own console: many start their desktop from
+    # its login, which only works there. Over ssh from such a console the terminal is another one.
+    switch "$TERM"
+        case '' dumb
+            return
+        case linux
+            command tty | string match -qr '^/dev/tty[0-9]'; and return
+    end
     set -l kr {kr}
     set -l login
     status is-login; and set login --login

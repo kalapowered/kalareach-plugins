@@ -2,7 +2,8 @@
 # Asks kr for a session and shows it in this window, unless kr says that it is one to be left alone,
 # or KR_OFF is set.
 
-if ($env:KR_OFF) { return }
+# "dumb" can't draw. Most windows of Windows have no TERM at all.
+if ($env:KR_OFF -or $env:TERM -eq 'dumb') { return }
 # Windows of programs that kr leaves alone, by the rules that it has too: nothing starts there, and
 # nothing waits.
 foreach ($rule in @(& { $args } {inside})) {

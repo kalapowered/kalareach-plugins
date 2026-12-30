@@ -24,6 +24,9 @@ if [[ -n ${TERM-} && -z ${KR_OFF+x}${__kr_asked-} ]]; then
     done
     [[ -z $case ]] || shopt -u nocasematch
     [[ -z $rule ]] || return
+    # The same where nothing can be drawn, and on Linux's own console: many start their desktop from
+    # its login, which only works there. Over ssh from such a console the terminal is another one.
+    [[ $TERM == dumb || $TERM == linux && $(tty) == /dev/tty[0-9]* ]] && return
     local kr={kr} session= login= int shell=$BASH
     # Git Bash: kr is a program of Windows, which goes by the file's whole name. (It calls itself
     # msys, and newer ones cygwin.)

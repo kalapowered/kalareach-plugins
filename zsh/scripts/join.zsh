@@ -16,6 +16,9 @@ if [[ -z ${KR_OFF+x}${__kr_asked-} ]]; then
       [[ $rule == *=* ]] && rule=${rule#*=} || rule='?*'
       [[ ${(L)is} == ${(L)~rule} ]] && return
     done
+    # The same where nothing can be drawn, and on Linux's own console: many start their desktop from
+    # its login, which only works there. Over ssh from such a console the terminal is another one.
+    [[ -z ${TERM-} || $TERM == dumb || $TERM == linux && $TTY == /dev/tty[0-9]* ]] && return
     local kr={kr} session= fd
     local -a login
     [[ -o login ]] && login=(--login)
