@@ -10,6 +10,13 @@ scripts = { endings = ['.ps1'], code = ['-Command', '-c', '-EncodedCommand'] }
 [start]
 offer = false
 
+[[button]]
+id = 'clear'
+name = 'Clear'
+hint = '^L'
+icon = 'clear'
+keys = '<ctrl+l>'
+
 [shell]
 kinds = [
     { name = 'powershell', title = 'Windows PowerShell', own = 2, at = [

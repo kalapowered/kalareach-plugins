@@ -10,6 +10,13 @@ scripts = { endings = ['.fish'], code = ['-c', '-n'] }
 [start]
 offer = false
 
+[[button]]
+id = 'clear'
+name = 'Clear'
+hint = '^L'
+icon = 'clear'
+keys = '<ctrl+l>'
+
 [shell]
 kinds = [{ name = 'fish' }]
 joins = true
