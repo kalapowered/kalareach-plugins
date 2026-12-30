@@ -290,7 +290,7 @@ fn a_folder_is_trusted_from_a_phone() {
     let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
     let ids: Vec<_> = questions[0].choices.iter().map(|choice| choice.id.as_str()).collect();
     assert_eq!(ids, ["yes", "no"]);
-    let yes = Answer::Allow { always: None };
+    let yes = replies(&ask.what, &[(&["Yes, I trust this folder"], None)]);
     scene.kr.answer(&ask.id, yes);
     scene.to("ready");
     scene.kr.say("Say hello in five words.");
