@@ -122,7 +122,7 @@ pub fn commands(
         })
         .collect();
     if !models.is_empty() {
-        commands.push(picker(button("model", "Model", "/model", "model"), models, model));
+        commands.push(setting(button("model", "Model", "/model", "model"), models, model));
     }
     let efforts: Vec<Choice> = catalog
         .models
@@ -140,14 +140,14 @@ pub fn commands(
     if !efforts.is_empty() {
         let effort = settings["effort"].as_str().or_else(|| settings["reasoningEffort"].as_str());
         let button = button("effort", "Effort", "/model", "");
-        commands.push(picker(button, efforts, effort));
+        commands.push(setting(button, efforts, effort));
     }
     let permissions = PERMISSIONS.iter().map(|(id, name, ..)| choice(id, name, "")).collect();
     let allowed = button("permissions", "Permissions", "/permissions", "");
-    commands.push(picker(allowed, permissions, permission(settings)));
-    let modes = vec![choice("default", "Default", ""), choice("plan", "Plan", "")];
+    commands.push(setting(allowed, permissions, permission(settings)));
+    let modes = vec![choice("default", "Off", ""), choice("plan", "On", "")];
     let mode = settings["collaborationMode"]["mode"].as_str().unwrap_or("default");
-    commands.push(picker(button("plan", "Plan mode", "/plan", "plan"), modes, Some(mode)));
+    commands.push(setting(button("plan", "Plan mode", "/plan", "plan"), modes, Some(mode)));
     if !working {
         commands.push(button("compact", "Summarise", "/compact", "compact"));
         commands.push(button("review", "Review changes", "/review", "review"));
@@ -170,6 +170,14 @@ pub fn commands(
 /// A button that shows choices, with the one that holds now.
 fn picker(button: PaletteCommand, choices: Vec<Choice>, now: Option<&str>) -> PaletteCommand {
     PaletteCommand { does: Does::Pick { choices, now: now.map(str::to_owned) }, ..button }
+}
+
+/// The same with what holds now in its name. A pick leaves no other trace in the conversation, and
+/// whoever has Full Access on should see it.
+fn setting(button: PaletteCommand, choices: Vec<Choice>, now: Option<&str>) -> PaletteCommand {
+    let held = choices.iter().find(|choice| Some(choice.id.as_str()) == now);
+    let name = held.map_or(button.name.clone(), |held| format!("{}: {}", button.name, held.name));
+    picker(PaletteCommand { name, ..button }, choices, now)
 }
 
 fn choice(id: &str, name: &str, detail: &str) -> Choice {
@@ -292,6 +300,18 @@ mod tests {
             "quit",
         ];
         assert_eq!(ids(false), waiting);
+        let names = |settings: &Value| -> Vec<String> {
+            let all = commands(&catalog, settings, "other", 0, Of::default()).into_iter();
+            all.filter(|one| matches!(one.does, Does::Pick { .. })).map(|one| one.name).collect()
+        };
+        let plan = json!({ "model": "m", "effort": "low", "approvalPolicy": "on-request",
+            "sandbox": { "type": "workspaceWrite" }, "collaborationMode": { "mode": "plan" } });
+        let named = ["Model: m", "Effort: Low", "Permissions: Ask for approval", "Plan mode: On"];
+        assert_eq!(names(&plan)[1..], named);
+        // Codex' menu has no name for these permissions.
+        let other = json!({ "model": "x", "approvalPolicy": "untrusted" });
+        assert_eq!(names(&other)[1..], ["Model", "Permissions", "Plan mode: Off"]);
+        assert!(names(&settings).contains(&"Permissions: Full Access".to_owned()));
         let of = Of { left_running: true, ..Of::default() };
         let left = commands(&catalog, &settings, "other", 7_200_000, of);
         assert_eq!(left[0].id, "stop-background");
