@@ -786,6 +786,9 @@ pub enum On {
     Message { item: String },
     /// The answer to this ask, until its [`Want::Answered`].
     Answer { ask: String },
+    /// The person's last Stop, for as long as nobody has wished or typed anything since: an agent can
+    /// go on by itself later, once a command in the background has ended. Only the key that stops it.
+    Stop,
 }
 
 /// Types only if all of it is so in the step in which the first byte is typed. That its own process
