@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = "Codex"
+order = 2
+interface = 1
+
+[program]
+commands = ["codex"]
+agent = true
+packages = ["@openai/codex"]
+checkouts = [".codex/worktrees"]
+leaves = [{ has = ["exec"] }]
+slow = true
+
+[stand_in]
+command = "codex"
+env = ["CODEX_HOME"]
+
+[allow]
+config = { CODEX_HOME = "~/.codex" }
+read = ["config.toml"]
+
+# The hooks and plugins of Pushary would ask on the phone what KalaReach asks already. The agent finds
+# no key and no file with one. Every other program has them as before.
+[session.hide]
+PUSHARY_API_KEY = "{none}"
+PUSHARY_CONFIG_FILE = "{root}/no-pushary"
