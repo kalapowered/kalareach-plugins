@@ -56,7 +56,12 @@ events = true
 # For a Codex that isn't followed. Ctrl+C at its empty box closes it.
 stop = "esc"
 # A reset that is used up by it, and an app's terms that installing it accepts.
-buys = ["use this reset", "subject to the app's terms"]
+buys = [
+    "use this reset",
+    "subject to the app's terms",
+    "upgrade to plus",
+    "upgrade to pro",
+]
 
 [stand_in]
 command = "codex"

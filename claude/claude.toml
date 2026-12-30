@@ -26,7 +26,9 @@ buys = [
     "usage credits",
     "extra usage",
     "billing notice",
+    "upgrade to pro",
     "upgrade to max",
+    "consumer terms",
 ]
 
 # Claude Code runs `kr hook claude`, because the folder of files below is among its plugins. The
