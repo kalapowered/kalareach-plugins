@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# A list of things to do. "add <text>" puts something on it, "done <text>" ticks it off and "clear"
+# deletes all, after a question. It logs what happens, one JSON object a line, in ~/.todo or in the
+# folder that TODO_HOME names, and begins a new log each time that it is started.
+import json
+import os
+
+folder = os.environ.get("TODO_HOME") or os.path.expanduser("~/.todo")
+os.makedirs(folder, exist_ok=True)
+log = open(f"{folder}/{os.getpid()}.jsonl", "w", buffering=1)
+items = []
+
+
+def write(kind, **line):
+    log.write(json.dumps({"kind": kind, **line}) + "\n")
+
+
+while True:
+    try:
+        line = input("todo> ").strip()
+    except EOFError:
+        break
+    if not line:
+        continue
+    write("typed", text=line)
+    word, _, item = line.partition(" ")
+    if word == "add":
+        items.append(item)
+        answer = f"{len(items)} on the list."
+    elif word == "done" and item in items:
+        items.remove(item)
+        answer = f"{len(items)} left."
+    elif word == "clear":
+        question = f"Delete all {len(items)}?"
+        write("question", text=question)
+        yes = input(f"{question} [y/N] ") == "y"
+        write("answered", yes=yes)
+        items = [] if yes else items
+        answer = "Deleted." if yes else "Kept."
+    else:
+        answer = "I know add, done and clear."
+    write("list", items=items)
+    write("answer", text=answer)
+    print(answer)

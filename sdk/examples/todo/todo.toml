@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'Todo'
+
+[program]
+commands = ['todo']
+
+[screen]
+events = true
+
+[allow]
+types = true
+config = { TODO_HOME = '~/.todo' }

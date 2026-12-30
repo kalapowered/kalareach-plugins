@@ -35,5 +35,11 @@ path = "examples/parrot/src/lib.rs"
 crate-type = ["cdylib"]
 test = true
 
+[[example]]
+name = "todo"
+path = "examples/todo/src/lib.rs"
+crate-type = ["cdylib"]
+test = true
+
 [lints]
 workspace = true
