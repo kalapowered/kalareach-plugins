@@ -6,7 +6,7 @@ use super::server::Server;
 use super::turn::{Item, Nudge};
 use crate::now;
 use crate::recorded::with;
-use crate::run;
+use crate::run::{self, Running};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -49,15 +49,16 @@ pub fn start(server: &Arc<Server>, item: Item, command: &str, over: Sender<Nudge
         }
     };
     let (thread, to) = (item.thread.clone(), server.clone());
-    let running = run::start(command, folder, piece, move |running, output, code| {
+    let over = move |running: &Arc<Running>, output: &str, code| {
         to.with(&item.thread, |thread| {
             thread.commands.retain(|other| !Arc::ptr_eq(other, running));
         });
         item.over(&to, output, code);
         // The turn may be long gone.
         let _ = over.send(Nudge::Over);
-    });
-    server.with(&thread, |thread| thread.commands.push(running));
+    };
+    // In one go, or a command that ends at once would be gone before it is in the list.
+    server.with(&thread, |thread| thread.commands.push(run::start(command, folder, piece, over)));
 }
 
 impl Item {
