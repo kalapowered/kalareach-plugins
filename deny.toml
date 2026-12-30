@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# What plugins may be built from: permissive licences, so that anybody can use the kit, crates from
+# crates.io only, and no version with a known hole.
+
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+
+# A module has no threads and no clock, so of tokio it can have only what needs no runtime.
+[[bans.features]]
+crate = "tokio"
+deny = ["fs", "net", "process", "rt", "rt-multi-thread", "signal", "time"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

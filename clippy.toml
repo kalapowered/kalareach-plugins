@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a module can't have: KalaReach gives it a clock, files, programs and the network, by
+# `kr_plugin`. The standard library compiles without them and fails only when it runs. `check.sh`
+# asks for these rules where a plugin is compiled as a module. Tests may use all of it.
+
+disallowed-types = [
+    { path = "std::time::Instant", reason = "a module has no clock: use kr_plugin::time" },
+    { path = "std::time::SystemTime", reason = "a module has no clock: use kr_plugin::time" },
+    { path = "std::path::Path", reason = "a module runs on every system: use kr_plugin::path" },
+    { path = "std::path::PathBuf", reason = "a module runs on every system: use kr_plugin::path" },
+    { path = "std::fs::DirBuilder", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::DirEntry", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::File", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::OpenOptions", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::net::TcpListener", reason = "a module has no network: use kr_plugin::http" },
+    { path = "std::net::TcpStream", reason = "a module has no network: use kr_plugin::http" },
+    { path = "std::net::UdpSocket", reason = "a module has no network: use kr_plugin::http" },
+    { path = "std::process::Child", reason = "a module starts no program: use kr_plugin::process" },
+    { path = "std::process::Command", reason = "a module starts no program: use kr_plugin::process" },
+    { path = "std::thread::Builder", reason = "a module has one thread: use kr_plugin::spawn" },
+    { path = "std::thread::JoinHandle", reason = "a module has one thread: use kr_plugin::spawn" },
+]
+
+disallowed-methods = [
+    { path = "std::fs::canonicalize", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::copy", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::create_dir", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::create_dir_all", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::exists", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::hard_link", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::metadata", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::read", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::read_dir", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::read_link", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::read_to_string", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::remove_dir", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::remove_dir_all", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::remove_file", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::rename", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::set_permissions", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::symlink_metadata", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::fs::write", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::process::abort", reason = "a module ends when it panics" },
+    { path = "std::process::exit", reason = "a module ends when it panics" },
+    { path = "std::process::id", reason = "a module is no process" },
+    { path = "std::thread::current", reason = "a module has one thread: use kr_plugin::spawn" },
+    { path = "std::thread::park", reason = "a module has one thread: use kr_plugin::time::sleep" },
+    { path = "std::thread::scope", reason = "a module has one thread: use kr_plugin::spawn" },
+    { path = "std::thread::sleep", reason = "a module has one thread: use kr_plugin::time::sleep" },
+    { path = "std::thread::spawn", reason = "a module has one thread: use kr_plugin::spawn" },
+    { path = "std::env::args", reason = "a module has no arguments" },
+    { path = "std::env::current_dir", reason = "a module has no folder: its start says where the program is" },
+    { path = "std::env::temp_dir", reason = "a module has no files: use kr_plugin::fs" },
+    { path = "std::env::var", reason = "a module has no environment: its start has what it may know" },
+    { path = "std::env::var_os", reason = "a module has no environment: its start has what it may know" },
+    { path = "std::env::vars", reason = "a module has no environment: its start has what it may know" },
+]
