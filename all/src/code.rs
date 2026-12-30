@@ -37,6 +37,7 @@ plugins! {
     "cmd" kr_cmd
     "codex" kr_codex
     "fish" kr_fish
+    "opencode" kr_opencode
     "powershell" kr_powershell
     "sh" kr_sh
     "zsh" kr_zsh
