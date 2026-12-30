@@ -18,6 +18,7 @@ use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
+use kr_plugin::task::JoinHandle;
 use kr_plugin::text::end_of;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
@@ -59,6 +60,8 @@ const CHOSEN: Duration = Duration::from_secs(2);
 const SAID: Duration = Duration::from_secs(1);
 /// Two Esc within this time at rest open a list or empty the prompt.
 const AGAIN: Duration = Duration::from_secs(2);
+/// How long the next rows wait for the cards of the turn before.
+const CARDS: Duration = Duration::from_secs(1);
 /// Some disks keep a file's time only to two seconds.
 const COARSE: u64 = 2000;
 /// A string in the transcript that is longer is a picture, and nothing here needs all of it.
@@ -362,6 +365,11 @@ pub struct Follow {
     stopping: bool,
     /// What the turn has written and run so far, for the files that it made.
     made: Option<Made>,
+    /// Done when the cards for the files of the last turn are there. What comes after that turn in the
+    /// transcript, such as a message that waited, stands below them.
+    cards: Option<JoinHandle<()>>,
+    /// While a hook that ends the turn is looked at: when it began to run.
+    ends: Option<u64>,
     /// When each tool call of the turn began, by its id.
     began: HashMap<String, u64>,
     /// Whether a turn was seen to begin, or taken up. Until then what comes in may belong to one
@@ -469,6 +477,8 @@ impl Follow {
             stopped: false,
             stopping: false,
             made: None,
+            cards: None,
+            ends: None,
             began: HashMap::new(),
             turned: false,
             over: 0,
@@ -786,8 +796,11 @@ impl Follow {
             }
             self.settings(&event);
         }
-        // What the transcript says up to now comes before what this hook says.
+        // What the transcript says up to now comes before what this hook says, but for a message that
+        // waited: it goes in right after the hook.
+        self.ends = matches!(name.as_str(), "Stop" | "StopFailure").then_some(hook.about.since);
         self.follow().await;
+        self.ends = None;
         let inside =
             matches!(name.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop");
         if !self.turned && agent.is_none() && inside && self.reading.asked_at > 0 {
@@ -1020,12 +1033,17 @@ impl Follow {
             self.writes(piece);
         }
         self.began.clear();
+        self.puts_cards();
+        self.rest(state);
+    }
+
+    /// The turn is over, and its files get their cards.
+    fn puts_cards(&mut self) {
         if let Some(made) = self.made.take() {
             let cx = self.cx.clone();
-            spawn(async move { cx.made(made).await });
+            self.cards = Some(spawn(async move { cx.made(made).await }));
             self.over = now();
         }
-        self.rest(state);
     }
 
     /// Shows a reply as far as it has come, once the message before it is there.
@@ -1637,6 +1655,14 @@ impl Follow {
                     }
                 }
                 self.stopped |= matches!(&entry.what, What::Note { text, .. } if text == STOPPED);
+                let next = matches!(entry.what, What::Said(_)) && !entry.waits;
+                if next && self.ends.is_some_and(|ends| entry.at > ends) {
+                    self.puts_cards();
+                }
+                if let Some(cards) = self.cards.take() {
+                    // A disk on a server may take long to answer.
+                    let _ = timeout(CARDS, cards).await;
+                }
                 self.put(entry);
             }
             self.look_for_said();
