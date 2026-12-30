@@ -51,25 +51,17 @@ fn passed(acts: &[(Act, Vec<u8>)], number: u64) -> Vec<(Side, Option<u64>, Optio
     acts.iter().filter_map(of).collect()
 }
 
-fn connected(kr: &mut Kr, conn: u64) {
-    kr.happened(Happened::Connected { conn, pid: 7 }, &[]);
-}
-
-fn ended(kr: &mut Kr, side: Side, code: i32) {
-    kr.happened(Happened::Ended { side, code }, &[]);
-}
-
-/// With its server there and its screen started and connected as 1.
-fn running(args: &[&str]) -> Kr {
+/// With its server there and its screen started and connected. Gives that connection too.
+fn running(args: &[&str]) -> (Kr, u64) {
     let mut kr = codex(args);
     let knock = sent(&acts(&mut kr), Side::Server).remove(0).1;
     kr.message(Side::Server, &json!({ "id": knock["id"], "error": {} }));
-    connected(&mut kr, 1);
-    kr
+    let screen = kr.screen_connects();
+    (kr, screen)
 }
 
 /// The screen asks and the server answers, until a conversation is open.
-fn opens(kr: &mut Kr, conversation: &str) {
+fn opens(kr: &mut Kr, screen: u64, conversation: &str) {
     acts(kr);
     kr.message(Side::Screen, &json!({ "id": "s", "method": "thread/start", "params": {} }));
     let read = sent(&acts(kr), Side::Server).remove(0).1;
@@ -84,7 +76,7 @@ fn opens(kr: &mut Kr, conversation: &str) {
     // The host hears first that there is no way back to the plain program.
     let at = |is: fn(&Act) -> bool| acts.iter().position(|(act, _)| is(act)).unwrap();
     assert!(at(|act| matches!(act, Act::Later { .. })) < at(|act| matches!(act, Act::Pass { .. })));
-    assert_eq!(passed(&acts, reply)[0], (Side::Screen, Some(1), Some("\"s\"".to_owned())));
+    assert_eq!(passed(&acts, reply)[0], (Side::Screen, Some(screen), Some("\"s\"".to_owned())));
 }
 
 fn turn(kr: &mut Kr, conversation: &str) {
@@ -122,7 +114,7 @@ fn an_old_conversation_keeps_its_folder_and_the_setting_decides() {
     kr.message(Side::Server, &json!({ "id": knock["id"], "error": {} }));
     assert_eq!(drawn(&acts(&mut kr)), [format!("--remote {SCREEN} -C /work resume abc")]);
 
-    let mut kr = running(&["resume", "abc"]);
+    let (mut kr, _) = running(&["resume", "abc"]);
     assert_eq!(drawn(&acts(&mut kr)), [format!("--remote {SCREEN} resume abc")]);
     let params = json!({ "threadId": "abc", "cwd": "/work" });
     kr.message(Side::Screen, &json!({ "id": 1, "method": "thread/resume", "params": params }));
@@ -143,21 +135,21 @@ fn an_old_conversation_keeps_its_folder_and_the_setting_decides() {
 
 #[test]
 fn a_late_reply_is_only_for_the_screen_that_asked() {
-    let mut kr = running(&[]);
+    let (mut kr, _) = running(&[]);
     kr.message(Side::Screen, &json!({ "id": 2, "method": "model/list", "params": {} }));
     let ours = acts(&mut kr).into_iter().find_map(|(act, _)| match act {
         Act::Pass { to: Side::Server, id, .. } => id,
         _ => None,
     });
-    connected(&mut kr, 2);
+    kr.screen_connects();
     let id: Value = serde_json::from_str(&ours.unwrap()).unwrap();
     let late = kr.message(Side::Server, &json!({ "id": id, "result": {} }));
-    assert_eq!(passed(&acts(&mut kr), late), [(Side::Screen, Some(1), Some("2".to_owned()))]);
+    assert!(passed(&acts(&mut kr), late).is_empty(), "the new screen has a request 2 of its own");
 }
 
 #[test]
 fn a_second_screen_gets_the_first_answer_to_initialize() {
-    let mut kr = running(&[]);
+    let (mut kr, _) = running(&[]);
     acts(&mut kr);
     let hello = json!({ "id": "initialize", "method": "initialize", "params": {} });
     kr.message(Side::Screen, &hello);
@@ -165,48 +157,48 @@ fn a_second_screen_gets_the_first_answer_to_initialize() {
     let id: Value = serde_json::from_str(&id).unwrap();
     kr.message(Side::Server, &json!({ "id": id, "result": { "userAgent": "x" } }));
     acts(&mut kr);
-    connected(&mut kr, 2);
+    let second = kr.screen_connects();
     kr.message(Side::Screen, &hello);
     let answer = json!({ "id": "initialize", "result": { "userAgent": "x" } });
     let acts = acts(&mut kr);
-    assert_eq!(sent(&acts, Side::Screen), [(Some(2), answer)]);
+    assert_eq!(sent(&acts, Side::Screen), [(Some(second), answer)]);
     assert!(sent(&acts, Side::Server).is_empty());
 }
 
 #[test]
 fn a_screen_that_ends_before_a_conversation_gives_way_to_plain_codex() {
-    let mut kr = running(&[]);
+    let (mut kr, _) = running(&[]);
     acts(&mut kr);
-    ended(&mut kr, Side::Screen, 2);
+    kr.side_ends(Side::Screen, 2);
     assert!(matches!(acts(&mut kr)[..], [(Act::Plain, _)]));
 
-    let mut kr = running(&[]);
-    opens(&mut kr, "abc");
-    ended(&mut kr, Side::Screen, 2);
+    let (mut kr, screen) = running(&[]);
+    opens(&mut kr, screen, "abc");
+    kr.side_ends(Side::Screen, 2);
     assert!(matches!(acts(&mut kr)[..], [(Act::Leave { code: 2, text: None }, _)]));
 }
 
 #[test]
 fn says_how_to_go_on_once_there_is_something_to_go_on_with() {
-    let mut kr = running(&[]);
-    opens(&mut kr, "abc");
+    let (mut kr, screen) = running(&[]);
+    opens(&mut kr, screen, "abc");
     turn(&mut kr, "abc");
-    ended(&mut kr, Side::Screen, 0);
+    kr.side_ends(Side::Screen, 0);
     let Some((Act::Leave { code: 0, text: Some(text) }, _)) = acts(&mut kr).pop() else { panic!() };
     assert_eq!(text, "To go on with this conversation later, run: codex resume abc");
 }
 
 #[test]
 fn goes_back_when_another_conversation_does_not_open() {
-    let mut kr = running(&["-m", "gpt", "hello"]);
-    opens(&mut kr, "abc");
+    let (mut kr, screen) = running(&["-m", "gpt", "hello"]);
+    opens(&mut kr, screen, "abc");
     turn(&mut kr, "abc");
-    kr.happened(Happened::Joined { conn: 9 }, &[]);
+    kr.main_joins();
     acts(&mut kr);
     kr.happened(Happened::Told, br#"{"kind":"restart","resume":"other"}"#);
     let line = format!("--remote {SCREEN} -m gpt resume other");
     assert_eq!(drawn(&acts(&mut kr)), [line]);
-    ended(&mut kr, Side::Screen, 1);
+    kr.side_ends(Side::Screen, 1);
     assert_eq!(drawn(&acts(&mut kr)), [format!("--remote {SCREEN} -m gpt resume abc")]);
 }
 
@@ -222,11 +214,11 @@ fn a_slow_server_is_let_go_and_plain_codex_runs() {
 
 #[test]
 fn a_server_that_breaks_takes_the_screen_with_it() {
-    let mut kr = running(&[]);
-    opens(&mut kr, "abc");
+    let (mut kr, screen) = running(&[]);
+    opens(&mut kr, screen, "abc");
     turn(&mut kr, "abc");
     acts(&mut kr);
-    ended(&mut kr, Side::Server, 101);
+    kr.side_ends(Side::Server, 101);
     let acts = acts(&mut kr);
     let [(Act::EndScreen, _), (Act::Leave { code: 1, text: Some(text) }, _)] = &acts[..] else {
         panic!("{acts:?}")
@@ -236,16 +228,19 @@ fn a_server_that_breaks_takes_the_screen_with_it() {
 
 #[test]
 fn the_main_process_gets_a_hello_all_that_follows_and_its_own_replies() {
-    let mut kr = running(&[]);
+    let (mut kr, _) = running(&[]);
     kr.message(Side::Screen, &json!({ "id": 1, "method": "initialize", "params": {} }));
     let Some((Act::Pass { id: Some(id), .. }, _)) = acts(&mut kr).pop() else { panic!() };
-    kr.happened(Happened::Joined { conn: 9 }, &[]);
+    let main = kr.main_joins();
     assert!(acts(&mut kr).is_empty(), "nothing before Codex has said what it is");
     let id: Value = serde_json::from_str(&id).unwrap();
     kr.message(Side::Server, &json!({ "id": id, "result": {} }));
     kr.message(Side::Screen, &json!({ "method": "initialized" }));
     let (conn, hello) = sent(&acts(&mut kr), Side::Main).remove(0);
-    assert_eq!((conn, &hello["kind"], &hello["quits"]), (Some(9), &json!("hello"), &json!(true)));
+    assert_eq!(
+        (conn, &hello["kind"], &hello["quits"]),
+        (Some(main), &json!("hello"), &json!(true))
+    );
 
     // A question of the server's reaches both, and the first answer counts.
     let method = "item/commandExecution/requestApproval";
@@ -264,5 +259,5 @@ fn the_main_process_gets_a_hello_all_that_follows_and_its_own_replies() {
     kr.happened(Happened::Told, call.to_string().as_bytes());
     let ours = sent(&acts(&mut kr), Side::Server).remove(0).1;
     let reply = kr.message(Side::Server, &json!({ "id": ours["id"], "result": {} }));
-    assert_eq!(passed(&acts(&mut kr), reply), [(Side::Main, Some(9), Some("\"a\"".to_owned()))]);
+    assert_eq!(passed(&acts(&mut kr), reply), [(Side::Main, Some(main), Some("\"a\"".to_owned()))]);
 }

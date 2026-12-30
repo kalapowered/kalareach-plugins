@@ -148,10 +148,10 @@ impl Relay {
             }
             Happened::Left => self.main = None,
             Happened::Told => self.main_said(tail),
-            Happened::Message { from, message: number, id, method, short, .. } => {
+            Happened::Message { from, of, message: number, id, method, short, .. } => {
                 let message = Message { number, id, method, short, bytes: tail };
                 match from {
-                    Side::Screen => self.screen_said(&message),
+                    Side::Screen => self.screen_said(of, &message),
                     Side::Server => self.server_said(&message),
                     Side::Main => {}
                 }
@@ -161,8 +161,7 @@ impl Relay {
         std::mem::take(&mut self.news)
     }
 
-    fn screen_said(&mut self, message: &Message) {
-        let Some(conn) = self.screen else { return };
+    fn screen_said(&mut self, conn: u64, message: &Message) {
         let Some(method) = &message.method else {
             // The person answered a request of the server's.
             let Some(id) = &message.id else { return };

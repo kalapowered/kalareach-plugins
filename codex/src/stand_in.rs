@@ -61,7 +61,7 @@ pub async fn run(about: StandIn, home: &str, mut events: Events) {
         let Some(Event::StandIn(happened, tail)) = event else { return };
         let goes_on = match happened {
             Happened::Signal { code, .. } => leave(code, None).await,
-            Happened::Ended { side: Side::Screen, code } => show.ended(code).await,
+            Happened::Ended { side: Side::Screen, of, code } => show.ended(of, code).await,
             Happened::Ended { .. } => show.server_ended().await,
             other => {
                 let mut goes_on = true;
@@ -106,6 +106,8 @@ struct Show {
     /// An old conversation goes on in the folder that Codex is started in.
     current: bool,
     started: bool,
+    /// The screen that runs now, by the request that started it.
+    drawn: u64,
     /// Its words, and whether it is told the folder. Without `-C` the screen skips the question
     /// whether to trust the folder. An old conversation keeps the folder that it was saved with, so
     /// none is given where it may be another.
@@ -131,6 +133,7 @@ impl Show {
             plan,
             current,
             started: false,
+            drawn: 0,
             conversation: None,
             begun: false,
             opened: false,
@@ -180,7 +183,10 @@ impl Show {
         args.extend(self.words.iter().cloned());
         let draw = Act::Draw { args, set: BTreeMap::new(), unset: Vec::new() };
         match act(draw, &[]).await {
-            Ok(()) => true,
+            Ok(number) => {
+                self.drawn = number;
+                true
+            }
             Err(why) if self.begun => {
                 leave(1, Some(format!("codex: it couldn't be started again ({why})"))).await
             }
@@ -191,7 +197,10 @@ impl Show {
         }
     }
 
-    async fn ended(&mut self, code: i32) -> bool {
+    async fn ended(&mut self, of: u64, code: i32) -> bool {
+        if of != self.drawn {
+            return true; // another one is in its place already
+        }
         // The person left it, or their terminal or system ended it.
         if code == 0 || code > 128 {
             return self.leaves(code).await;
