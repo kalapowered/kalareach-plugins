@@ -138,6 +138,15 @@ pub fn is_file_name(name: &str) -> bool {
         && name.chars().all(fine)
         && !name.starts_with('.')
         && !name.ends_with('.')
+        && !is_device(name)
+}
+
+/// Windows has these in every folder, with anything behind a dot: "con", "nul.txt", "com1.json".
+fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let numbered = name.strip_prefix("com").or(name.strip_prefix("lpt"));
+    ["con", "prn", "aux", "nul"].contains(&name.as_str())
+        || numbered.is_some_and(|rest| rest.len() == 1 && rest.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// One module file runs on all systems, so this is asked at run time. Paths follow the rules of
@@ -597,7 +606,8 @@ pub enum Want {
     },
     /// A file that grows, from this byte on: [`Reply::Stream`]. It need not be there yet. The host
     /// looks each `every` milliseconds. A string in a line of JSON that has more bytes than `cut`
-    /// comes cut, because a picture in a transcript has megabytes, see [`CUT`].
+    /// comes cut, because a picture in a transcript has megabytes, see [`CUT`]. Who asks for bytes
+    /// and not for lines gets all of them.
     Follow {
         path: String,
         #[serde(default)]
@@ -1019,7 +1029,7 @@ pub struct Http {
     pub headers: Vec<(String, String)>,
     pub within: u32,
     /// A string in the JSON of the answer, or in a line of it, that has more bytes comes cut, see
-    /// [`CUT`].
+    /// [`CUT`]. Who asks for bytes and not for lines gets all of them.
     pub cut: Option<u32>,
 }
 
@@ -1098,7 +1108,8 @@ pub struct FileInfo {
     pub folder: bool,
 }
 
-/// From a stream, with the bytes in the tail.
+/// From a stream, with the bytes in the tail. One over HTTP that broke off fails with
+/// [`Error::Gone`] once all that came whole was asked for.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Piece {

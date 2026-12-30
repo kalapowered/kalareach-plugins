@@ -143,6 +143,8 @@ fn its_program_runs_once_more() {
         assert!(!output.good());
         let words = String::from_utf8(output.bytes).unwrap();
         says(format!("{words} {:?}", output.exit)).await;
+        let run = Run { args: vec!["--version".into()], folder: fs::own(""), ..Run::default() };
+        assert_eq!(process::output(run, b"").await.unwrap_err().error, Error::NotAllowed);
     }
     let kr = plugin!(task)
         .on_run(|run, input| {
@@ -259,8 +261,9 @@ fn what_a_plugin_keeps_is_there_after_a_restart() {
         let kept = fs::read_to_string(&fs::own("not-now"), 100).await;
         says(format!("{:?}", kept.ok())).await;
         fs::write("not-now", b"yes").await.unwrap();
-        let odd = fs::write("../not-now", b"yes").await.unwrap_err();
-        assert_eq!(odd.error, Error::NotAllowed);
+        for name in ["../not-now", "con.txt"] {
+            assert_eq!(fs::write(name, b"yes").await.unwrap_err().error, Error::NotAllowed);
+        }
         let cx = &started.cx;
         cx.keep("small", Some("value"));
         assert_eq!(cx.kept("small").await.as_deref(), Some("value"));

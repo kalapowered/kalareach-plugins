@@ -1293,6 +1293,10 @@ impl Kr {
                 self.made.push(made);
                 self.reply(id, reply);
             }
+            // It could put settings there that have its program do something else.
+            Want::Run(run) if run.folder == OWN || run.folder.starts_with(&format!("{OWN}/")) => {
+                self.fail(id, Error::NotAllowed, "its program can't be started in its own folder");
+            }
             Want::Run(run) => {
                 let allowed = self.manifest.allow.run.contains(&run.args);
                 assert!(allowed, "the manifest has no {:?} in `run` of [allow]", run.args);
