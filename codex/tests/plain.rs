@@ -125,6 +125,15 @@ fn a_tool_server_that_hangs_keeps_no_words_back() {
 }
 
 #[test]
+fn several_lines_need_a_terminal_that_takes_them_as_one() {
+    let mut kr = codex();
+    kr.change(|screen| screen.paste = false);
+    let wish = kr.say("fix it\nand test it");
+    refused(&kr, wish, "one line");
+    assert_eq!(kr.all_typed(), "");
+}
+
+#[test]
 fn types_nothing_where_words_would_do_something_else() {
     let mut kr = codex();
     let wish = kr.say("!rm x");

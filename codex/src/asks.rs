@@ -558,6 +558,7 @@ mod tests {
             json!({}),
             json!({ "command": ["rm", "-rf", "/"], "additionalPermissions": access }),
             json!({ "command": " ", "kind": "writeStdin" }),
+            json!({ "command": "ls", "additionalPermissions": { "camera": true } }),
         ] {
             let (what, kind) = ask(method, &params, None, "/w").unwrap();
             assert!(matches!(kind, Kind::Terminal), "{params}");
@@ -566,6 +567,46 @@ mod tests {
         // A host says what is allowed, whatever command reached for it.
         let params = json!({ "networkApprovalContext": { "host": "example.org" } });
         assert!(matches!(ask(method, &params, None, "/w").unwrap().1, Kind::Command { .. }));
+    }
+
+    #[test]
+    fn access_that_we_have_no_words_for_is_answered_in_the_terminal() {
+        let asked = |permissions: Value| {
+            let params = json!({ "permissions": permissions });
+            ask("item/permissions/requestApproval", &params, None, "/w").unwrap().0
+        };
+        let known = json!({ "network": { "enabled": true }, "fileSystem": { "read": null,
+            "write": ["/data"], "entries": [{ "access": "read", "path": { "type": "path",
+            "path": "/etc" } }] } });
+        let AskWhat::Permission { detail, .. } = asked(known.clone()) else { panic!() };
+        assert_eq!(detail, "Use the network\nWrite to /data\nRead /etc");
+        let with = |at: &str, value: Value| {
+            let mut all = known.clone();
+            *all.pointer_mut(at).unwrap() = value;
+            all
+        };
+        for other in [
+            with("/network", json!({ "enabled": true, "ports": [22] })),
+            with("/network/enabled", json!("all")),
+            with("/fileSystem/write", json!([{ "path": "/" }])),
+            with("/fileSystem/entries/0/access", json!("own")),
+            with("/fileSystem", json!({ "write": ["/data"], "everything": true })),
+        ] {
+            assert!(matches!(asked(other.clone()), AskWhat::InTerminal { .. }), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_rule_is_the_one_that_codex_offers() {
+        let rule = |word: &str| json!({ "execpolicy_amendment": [word] });
+        let params = json!({ "command": "git push", "proposedExecpolicyAmendment": ["git push"],
+            "availableDecisions": ["accept", { "acceptWithExecpolicyAmendment": rule("git") }] });
+        let method = "item/commandExecution/requestApproval";
+        let (what, kind) = ask(method, &params, None, "/w").unwrap();
+        let AskWhat::Permission { always, .. } = what else { panic!() };
+        assert!(always[0].name.ends_with("start with `git`"), "{}", always[0].name);
+        let (sent, _) = reply(&kind, &Answer::Allow { always: Some("prefix".into()) }).unwrap();
+        assert_eq!(sent["decision"]["acceptWithExecpolicyAmendment"], rule("git"));
     }
 
     #[test]
@@ -578,6 +619,11 @@ mod tests {
         let (what, _) = ask("mcpServer/elicitation/request", &params, None, "/w").unwrap();
         let AskWhat::Permission { detail, .. } = what else { panic!() };
         assert_eq!(detail, "Send it?\nTo: a@example.org\nbcc: b@example.org");
+        let mut other = params;
+        other["_meta"]["tool_params_display"][0]["value"] = "a friend".into();
+        let (what, _) = ask("mcpServer/elicitation/request", &other, None, "/w").unwrap();
+        let AskWhat::Permission { detail, .. } = what else { panic!() };
+        assert!(detail.contains("To: a@example.org"), "what the tool gets: {detail}");
     }
 
     #[test]

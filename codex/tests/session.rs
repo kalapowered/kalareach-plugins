@@ -16,6 +16,7 @@ struct Codex {
 }
 
 const T: &str = "th-1";
+const PLAN: &str = "1. Look\n2. Finish";
 
 impl Codex {
     fn new() -> Codex {
@@ -32,6 +33,21 @@ impl Codex {
         let mut codex = Codex::new();
         codex.hello(json!([]));
         codex.history(json!([]));
+        codex
+    }
+
+    /// In plan mode, with a plan that waits for a yes.
+    fn planned() -> Codex {
+        let mut codex = Codex::new();
+        let mut settings = settings();
+        settings["collaborationMode"] = json!({ "mode": "plan" });
+        let thread = json!({ "id": T, "settings": settings });
+        codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
+            "pending": [] }));
+        codex.history(json!([]));
+        codex.starts("t1");
+        codex.item("item/completed", "t1", json!({ "type": "plan", "id": "p1", "text": PLAN }));
+        codex.ends("t1", "completed");
         codex
     }
 
@@ -302,6 +318,153 @@ fn after_a_restart_each_message_is_where_it_got_to() {
 }
 
 #[test]
+fn what_waits_after_a_stop_that_nobody_saw_is_held() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let ours = codex.queued("later");
+    // The turn is stopped while the main process is away.
+    codex.kr.restart();
+    codex.kr.phones(Phones { look: true, show_held: true });
+    codex.hello(json!([]));
+    let entry = json!({ "id": "q1", "clientUserMessageId": ours });
+    let queue = json!({ "data": [entry], "nextCursor": null });
+    let (id, _) = codex.call("thread/queue/list");
+    codex.reply(&id, queue.clone());
+    codex.history(json!([]));
+    let (id, _) = codex.call("thread/queue/list");
+    codex.reply(&id, queue);
+    let (id, params) = codex.call("thread/queue/delete");
+    assert_eq!(params["queuedSubmissionId"], "q1");
+    codex.reply(&id, json!({ "deleted": true }));
+    assert_eq!(codex.stands(&ours), Some(Stands::Held));
+}
+
+#[test]
+fn a_message_that_is_sent_while_the_queue_is_read_isn_t_held() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let first = codex.queued("first");
+    codex.kr.stand_in_leaves();
+    codex.kr.pass(Duration::from_secs(2));
+    let thread = json!({ "id": T, "turn": "t1", "settings": settings() });
+    codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
+        "pending": [] }));
+    let (id, _) = codex.call("thread/queue/list");
+    let entry = json!({ "id": "q1", "clientUserMessageId": first });
+    codex.reply(&id, json!({ "data": [entry], "nextCursor": null }));
+    let (history, _) = codex.call("thread/items/list");
+    let second = codex.queued("second");
+    let item = json!({ "type": "agentMessage", "id": "m1", "text": "hello" });
+    let items = json!([{ "turnId": "t1", "startedAtMs": 1, "item": item }]);
+    codex.reply(&history, json!({ "data": items, "nextCursor": null }));
+    codex.kr.pass(Duration::from_secs(6));
+    assert_eq!(codex.stands(&first), Some(Stands::Sent));
+    assert_eq!(codex.stands(&second), Some(Stands::Sent));
+}
+
+#[test]
+fn a_wish_whose_time_is_over_starts_nothing() {
+    let mut codex = Codex::opened();
+    codex.kr.say("one");
+    let (first, _) = codex.call("turn/start");
+    let init = codex.kr.run("init", None);
+    codex.kr.pass(Duration::from_secs(6));
+    codex.reply(&first, json!({ "turn": { "id": "t1" } }));
+    codex.kr.pass(Duration::from_secs(1));
+    let told = codex.told();
+    assert!(told.iter().all(|down| down["message"]["method"] != "turn/start"), "{told:?}");
+    assert!(!matches!(codex.kr.did(init), Some(Did::Done)));
+}
+
+#[test]
+fn words_go_to_the_conversation_that_the_person_saw() {
+    let mut codex = Codex::opened();
+    codex.kr.say("one");
+    let (first, _) = codex.call("turn/start");
+    let second = codex.kr.say("two");
+    // Somebody at the desk opens another one meanwhile.
+    codex.up(json!({ "kind": "thread", "thread": { "id": "th-2", "settings": settings() } }));
+    codex.reply(&first, json!({ "turn": { "id": "t1" } }));
+    codex.kr.pass(Duration::from_secs(1));
+    assert!(codex.calls("turn/start").is_empty());
+    let Some(Did::No { text, .. }) = codex.kr.did(second) else { panic!() };
+    assert!(text.contains("another conversation"), "{text}");
+}
+
+#[test]
+fn words_with_a_late_no_go_nowhere() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let params = json!({ "threadId": T, "turnId": "t1", "itemId": "c1", "command": "ls",
+        "cwd": "/w" });
+    codex.request(7, "item/commandExecution/requestApproval", params);
+    let ask = codex.kr.asks[0].id.clone();
+    codex.kr.answer(&ask, Answer::Deny { say: Some("use the other folder".to_owned()) });
+    codex.kr.pass(Duration::from_secs(8));
+    codex.told();
+    codex.up(json!({ "kind": "answered", "id": 7, "here": false,
+        "result": { "decision": "decline" } }));
+    codex.kr.pass(Duration::from_secs(1));
+    assert!(codex.told().is_empty(), "Codex may be at something else by now");
+    let unsaid = codex.said().into_iter().any(|text| text.ends_with(": use the other folder"));
+    assert!(unsaid, "{:?}", codex.said());
+}
+
+#[test]
+fn a_plan_is_carried_out_only_where_it_was_made() {
+    let mut codex = Codex::planned();
+    let ask = codex.kr.asks[0].id.clone();
+    codex.told();
+    codex.kr.answer(&ask, Answer::Allow { always: None });
+    assert_eq!(codex.told().last().unwrap()["kind"], "restart");
+    let again = |id: &str| {
+        let mut settings = settings();
+        settings["collaborationMode"] = json!({ "mode": "plan" });
+        json!({ "kind": "thread", "thread": { "id": id, "settings": settings } })
+    };
+    codex.up(again(T));
+    codex.kr.pass(Duration::from_millis(300));
+    let (id, _) = codex.call("thread/settings/update");
+    codex.up(again("th-2"));
+    codex.reply(&id, json!({}));
+    codex.kr.pass(Duration::from_secs(1));
+    let told = codex.told();
+    assert!(told.iter().all(|down| down["message"]["method"] != "turn/start"), "{told:?}");
+}
+
+#[test]
+fn a_long_history_of_many_files_comes_in_as_far_as_it_fits() {
+    let mut codex = Codex::new();
+    codex.hello(json!([]));
+    let change = |file: usize| {
+        json!({ "path": format!("/w/{file}.txt"), "kind": { "type": "add" },
+        "diff": "hello\n" })
+    };
+    let changes: Vec<Value> = (0..30).map(change).collect();
+    let entry = |id: usize| {
+        let item = json!({ "type": "fileChange", "id": format!("f{id}"), "status": "completed",
+            "changes": changes });
+        json!({ "turnId": "t1", "startedAtMs": id, "item": item })
+    };
+    codex.history((0..100).map(entry).collect());
+    codex.kr.until("the history is in", |kr| kr.items.iter().any(|(id, _)| id == "f99/29"));
+    let rows = codex.kr.items.iter().filter(|(id, _)| id.starts_with('f')).count();
+    assert_eq!(rows, 26 * 30, "`kr` takes no more than 1,024 things at once");
+    assert!(codex.said().iter().any(|text| text.starts_with("Older messages")));
+}
+
+#[test]
+fn a_question_that_came_shortened_is_for_the_terminal() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let question = json!({ "id": "q", "question": "Which key?", "options": null });
+    let message = json!({ "id": 9, "method": "item/tool/requestUserInput", "shortened": true,
+        "params": { "threadId": T, "turnId": "t1", "itemId": "i1", "questions": [question] } });
+    codex.up(json!({ "kind": "server", "message": message }));
+    assert!(codex.kr.asks.is_empty(), "that an answer is secret may be what is missing");
+}
+
+#[test]
 fn a_queue_that_can_t_be_read_holds_nothing() {
     let mut codex = Codex::opened();
     codex.starts("t1");
@@ -350,19 +513,9 @@ fn a_permission_is_answered_from_either_side() {
 
 #[test]
 fn a_plan_is_asked_about_whole_and_shows_once() {
-    let mut codex = Codex::new();
-    let mut settings = settings();
-    settings["collaborationMode"] = json!({ "mode": "plan" });
-    let thread = json!({ "id": T, "settings": settings });
-    codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
-        "pending": [] }));
-    codex.history(json!([]));
-    codex.starts("t1");
-    let plan = "1. Look\n2. Finish";
-    codex.item("item/completed", "t1", json!({ "type": "plan", "id": "p1", "text": plan }));
-    codex.ends("t1", "completed");
+    let codex = Codex::planned();
     let AskWhat::Permission { detail, detail_is, .. } = &codex.kr.asks[0].what else { panic!() };
-    assert_eq!((detail.as_str(), *detail_is), (plan, DetailIs::Text));
+    assert_eq!((detail.as_str(), *detail_is), (PLAN, DetailIs::Text));
     let asked = codex.kr.items.iter().find_map(|(_, what)| match what {
         What::Asked { title, detail, .. } => Some((title.as_str(), detail.as_str())),
         _ => None,
@@ -410,7 +563,7 @@ fn a_dev_server_s_address_is_told_once_and_whole() {
     assert!(codex.kr.links.is_empty(), "more of it may come");
     codex.server(output, json!({ "itemId": "c1", "delta": "73/\n" }));
     codex.kr.pass(Duration::from_millis(200));
-    codex.server(output, json!({ "itemId": "c1", "delta": "http://localhost:5173/\n" }));
+    codex.server(output, json!({ "itemId": "c1", "delta": "http://localhost:5173/health\n" }));
     codex.kr.pass(Duration::from_millis(200));
     assert_eq!(codex.kr.links, ["http://localhost:5173/"]);
     codex.ends("t1", "completed");

@@ -372,6 +372,8 @@ mod tests {
         assert_eq!(unwrapped("/bin/zsh -lc 'cargo test'"), "cargo test");
         assert_eq!(unwrapped("/bin/bash -lc 'echo '\\''a'\\'''"), "echo 'a'");
         assert_eq!(unwrapped("zsh -c ls"), "ls");
+        // A project can bring a program of that name.
+        assert_eq!(unwrapped("/w/tools/bash -lc ls"), "/w/tools/bash -lc ls");
         let power = r#""C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command 'ls'"#;
         assert_eq!(in_shell(power), Some(("pwsh".to_owned(), "ls".to_owned())));
         assert_eq!(unwrapped("git log -c"), "git log -c");
