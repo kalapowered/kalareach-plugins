@@ -3,6 +3,14 @@
 //! A plugin in a test, on the computer that it is written on. Time stands still while anything can go
 //! on, and jumps to the next timer when nothing can. So a test of minutes takes no time, and it is
 //! the same each time.
+//!
+//! [`Kr`] is the other side: `kr` with a session, a person and a program of the test. [`block_on`]
+//! is for a part of a plugin that needs none of that.
+
+mod kr;
+mod streams;
+
+pub use kr::{Kr, Typing, program};
 
 use crate::time::{Duration, Instant};
 use crate::{clock, native, random, runtime, task};
@@ -46,7 +54,7 @@ pub fn advance(duration: Duration) {
     runtime::run();
 }
 
-fn pass_to(at: Instant) {
+pub(crate) fn pass_to(at: Instant) {
     let now = Instant::now();
     if at > now {
         clock::set(Some(clock::steady() + (at - now)));
