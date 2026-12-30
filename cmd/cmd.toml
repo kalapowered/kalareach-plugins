@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'Command Prompt'
+
+[start]
+offer = false
+
+[shell]
+kinds = [{ name = 'cmd', title = 'Command Prompt', at = ['{SystemRoot}/System32/cmd.exe'] }]
+# Its marks go around the person's own prompt.
+env = ['PROMPT']
+marks = 'prompts'
+marks_not_on = ['mac', 'linux']
+answers_with_enter = true

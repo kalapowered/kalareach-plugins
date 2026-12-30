@@ -3,13 +3,19 @@
 //! The PowerShell that is part of Windows, 5.1, and PowerShell 7.
 
 mod read;
+mod start;
 
-use kr_plugin::api::call::{Answer, Call};
+use kr_plugin::api::Os;
+use kr_plugin::api::call::{Answer, Call, Launch};
 use kr_shell::printed::{self, Case};
 use kr_shell::text;
 use read::read;
 
-kr_plugin::plugin!(manifest: "../powershell.toml", call: call);
+kr_plugin::plugin!(
+    manifest: "../powershell.toml",
+    files: ["scripts/join.ps1", "scripts/marks.ps1", "scripts/window.ps1", "scripts/start.ps1"],
+    call: call,
+);
 
 fn call(call: Call) -> Answer {
     match call {
@@ -24,12 +30,27 @@ fn call(call: Call) -> Answer {
             text(format!("{goes} {}", quote(&folder)))
         }
         Call::ReadAgain { .. } => text(". $PROFILE".to_owned()),
-        Call::Split { line, .. } => words::split(&line, &words::POWERSHELL).into(),
+        // It runs a line with a mistake in it, and that fails as a command does.
+        Call::Refused { .. } => Answer::Maybe { text: None },
+        Call::Open { shell, text } => {
+            // A mistake in 5.1, which has neither.
+            let joins = ["&&", "||"].iter().any(|end| text.trim_end().ends_with(end));
+            Answer::Yes { yes: !(shell == "powershell" && joins) && read(&text).open }
+        }
+        Call::Split { line, .. } => read(&line).split.into(),
         // Each name and each meaning is ended by a zero byte.
         Call::Aliases { printed, history, .. } => {
             let split = |line: &str| read(line).split;
             printed::aliases(split, Case::Any, printed::pairs(&printed), history.lines())
         }
+        Call::StartFiles { shell, os, folders, .. } => start::files(&shell, os, &folders),
+        Call::Launch { os: Os::Windows, path, .. } => Answer::Launch(Launch {
+            // It would greet the person again in the same window.
+            args: vec!["-NoLogo".to_owned()],
+            // It names the window after its own file, again after every program that it runs.
+            titles: path.rsplit(['\\', '/']).next().map(str::to_owned).into_iter().collect(),
+            ..Launch::default()
+        }),
         _ => Answer::Unknown,
     }
 }
@@ -75,5 +96,20 @@ mod tests {
             assert!(open("pwsh", text) && !open("powershell", text));
         }
         assert!(open("powershell", "ls |\n"));
+    }
+    #[test]
+    fn a_title_that_ends_in_its_file_says_nothing() {
+        let launch = Call::Launch {
+            os: Os::Windows,
+            session: "abc234".to_owned(),
+            path: r"C:\Program Files\PowerShell\7\pwsh.exe".to_owned(),
+            login: false,
+            env: Default::default(),
+        };
+        let Answer::Launch(launch) = call(launch) else { panic!("no launch") };
+        assert_eq!(
+            (launch.args, launch.titles),
+            (vec!["-NoLogo".to_owned()], vec!["pwsh.exe".to_owned()])
+        );
     }
 }

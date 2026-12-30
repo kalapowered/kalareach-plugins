@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = 'PowerShell'
+
+[program]
+takes_value = ['-Command', '-c', '-ExecutionPolicy', '-ep']
+scripts = { endings = ['.ps1'], code = ['-Command', '-c', '-EncodedCommand'] }
+
+[start]
+offer = false
+
+[shell]
+kinds = [
+    { name = 'powershell', title = 'Windows PowerShell', own = 2, at = [
+        '{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe',
+    ] },
+    { name = 'pwsh', title = 'PowerShell', own = 1, at = ['{ProgramFiles}/PowerShell/7/pwsh.exe'] },
+]
+answers_for_others = ['windows']
+joins = true
+marks = 'commands'
+marks_not_on = ['mac', 'linux']
+scripts = [
+    { path = 'shell/join.ps1', from = 'scripts/join.ps1', not_on = ['mac', 'linux'], bom = true },
+    { path = 'shell/marks.ps1', from = 'scripts/marks.ps1', not_on = ['mac', 'linux'], bom = true },
+    { path = 'shell/window.ps1', from = 'scripts/window.ps1', not_on = ['mac', 'linux'], bom = true },
+    { path = 'shell/start.ps1', from = 'scripts/start.ps1', not_on = ['mac', 'linux'], bom = true },
+]
+
+# F24, going down and up as a pseudoconsole is told a key. No keyboard has it.
+[shell.aside_keys]
+windows = "\u001b[135;0;0;1;0;1_\u001b[135;0;0;0;0;1_"
+
+# Lets scripts that are on this computer run, where nobody has decided about that. Windows comes
+# without it for PowerShell 5.1, and a profile would be an error in every window. A policy that
+# somebody chose stays. In the constrained language that some companies set, ours can't run.
+[shell.check]
+args = ['-NoProfile', '-NonInteractive', '-Command', '''
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { 'administrator'; exit }
+function said($scope) { $now = Get-ExecutionPolicy -Scope $scope; if ($now -ne 'Undefined') { $now } }
+$set = @('MachinePolicy', 'UserPolicy', 'CurrentUser', 'LocalMachine' | ForEach-Object { said $_ })[0]
+$new = -not $set
+if ($new) {
+    Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force -ErrorAction SilentlyContinue
+    $set = said CurrentUser
+}
+if ($set -in 'RemoteSigned', 'Unrestricted', 'Bypass') { if ($new) { 'set' } else { 'ok' } }
+elseif ((said MachinePolicy) -or (said UserPolicy)) { 'administrator' }
+else { $set }
+''']
+# One PowerShell started by the other would look for its modules in the wrong places.
+without = ['PSModulePath']
+otherwise = "PowerShell doesn't run its scripts here. To allow that: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser, then kr setup"
+# Not where the person has a profile by now: that would be an error in every window from then on.
+undo = ['-NoProfile', '-NonInteractive', '-Command', '''
+if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned' -and -not (Test-Path $PROFILE)) {
+    Set-ExecutionPolicy Undefined -Scope CurrentUser -Force -ErrorAction SilentlyContinue
+}
+''']
+
+[shell.check.says.ok]
+ok = true
+
+[shell.check.says.set]
+ok = true
+changed = true
+tell = "So that new windows show up on your phone, PowerShell may now run scripts that are on this computer. kr uninstall sets that back."
+
+[shell.check.says.administrator]
+tell = "An administrator of this computer doesn't let PowerShell run scripts."
