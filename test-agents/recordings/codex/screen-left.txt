@@ -1,0 +1,32 @@
+es because CODEX_HOME resolves to "/home/riley/.codex" under the system temporary directory "/
+tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.
+Disconnected. No turn is running.
+To reconnect, run:
+  codex --remote unix:///home/riley/s resume 01a2c7ef-4f57-77f2-9880-2accc292cf91
+Token usage: total=10 input=5 output=5
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Pane is dead (status 0, Wed Dec 30 18:11:36 2026)

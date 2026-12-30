@@ -1,0 +1,32 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› do say Hello there.
+
+
+• Hello there.
+
+  Worked for <1s • 18:11
+
+
+› do ask touch allowed.txt
+
+
+▸ Worked for 2s • 18:11
+
+• Done.
+
+
+› do question Which fruit? Apple | Pear
+
+
+• You chose: Pear.
+
+  Worked for 1s • 18:11
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6 Luna default fast · /home/riley/work · do say Hello there.
+  ← for agents · ? for shortcuts

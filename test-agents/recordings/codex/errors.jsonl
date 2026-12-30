@@ -1,0 +1,15 @@
+{"at": 0, "from": "screen", "message": {"id": 43, "method": "initialize", "params": {"clientInfo": {"name": "codex-tui", "title": null, "version": "0.180.0"}, "capabilities": {"experimentalApi": true}}}}
+{"at": 1, "from": "server", "message": {"error": {"code": -32600, "message": "Already initialized"}, "id": 43}}
+{"at": 1, "from": "screen", "message": {"id": 44, "method": "turn/steer", "params": {"threadId": "01a2c7ef-ad3e-74a3-891d-6cf1a7d2b530", "expectedTurnId": "00000000-0000-7000-8000-000000000000", "input": [{"type": "text", "text": "do say Nothing.", "text_elements": []}]}}}
+{"at": 2, "from": "server", "message": {"error": {"code": -32600, "message": "no active turn to steer"}, "id": 44}}
+{"at": 2, "from": "screen", "message": {"id": 45, "method": "turn/interrupt", "params": {"threadId": "01a2c7ef-ad3e-74a3-891d-6cf1a7d2b530", "turnId": "00000000-0000-7000-8000-000000000000"}}}
+{"at": 2, "from": "server", "message": {"error": {"code": -32600, "message": "no active turn to interrupt"}, "id": 45}}
+{"at": 2, "from": "screen", "message": {"id": 46, "method": "turn/start", "params": {"threadId": "00000000-0000-7000-8000-000000000000", "input": [{"type": "text", "text": "do say Nothing.", "text_elements": []}]}}}
+{"at": 2, "from": "server", "message": {"error": {"code": -32600, "message": "thread not found: 00000000-0000-7000-8000-000000000000"}, "id": 46}}
+{"at": 2, "from": "screen", "message": {"id": 47, "method": "thread/read", "params": {"threadId": "00000000-0000-7000-8000-000000000000"}}}
+{"at": 29, "from": "server", "message": {"error": {"code": -32600, "message": "thread not loaded: 00000000-0000-7000-8000-000000000000"}, "id": 47}}
+{"at": 29, "from": "screen", "message": {"id": 48, "method": "thread/resume", "params": {"threadId": "00000000-0000-7000-8000-000000000000"}}}
+{"at": 57, "from": "server", "message": {"error": {"code": -32600, "message": "no rollout found for thread id 00000000-0000-7000-8000-000000000000"}, "id": 48}}
+{"at": 57, "from": "screen", "message": {"id": 49, "method": "thread/queue/delete", "params": {"threadId": "01a2c7ef-ad3e-74a3-891d-6cf1a7d2b530", "queuedSubmissionId": "00000000-0000-7000-8000-000000000000"}}}
+{"at": 58, "from": "server", "message": {"id": 49, "result": {"deleted": false}}}
+{"at": 58, "from": "screen", "message": {"id": 0, "result": {"decision": "accept"}}}

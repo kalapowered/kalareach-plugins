@@ -1,0 +1,2 @@
+{"at": 518, "from": "screen", "message": {"id": 9, "method": "thread/unsubscribe", "params": {"threadId": "01a2c7ef-4f57-77f2-9880-2accc292cf91"}}}
+{"at": 518, "from": "server", "message": {"id": 9, "result": {"status": "unsubscribed"}}}
