@@ -835,7 +835,8 @@ pub struct Card {
     pub says: Vec<String>,
     /// Its question in a line.
     pub text: String,
-    /// "up", "down", "enter", "esc", "1", "y". The host leaves out what may not be offered.
+    /// "up", "down", "enter", "esc", "1", "y". The host leaves out what may not be offered. Once a
+    /// key went in that isn't an arrow, no other does until the card's rows, words or keys change.
     pub keys: Vec<String>,
     /// The keys that go in for one of them, where that isn't the key itself: "2" is "down" and
     /// "enter".
