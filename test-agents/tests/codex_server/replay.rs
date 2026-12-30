@@ -3,7 +3,7 @@
 //! The test server gets the requests that the real one was recorded with, in the same order, and
 //! must say the same.
 
-use crate::server::Server;
+use crate::server::{SOON, Server};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -38,13 +38,18 @@ const SCENES: [&str; 22] = [
 /// What each of them says more or less often, as the time and the computer have it.
 const NOW_AND_THEN: [&str; 2] = ["item/commandExecution/outputDelta", "thread/queue/changed"];
 
+const NEVER: &str = "never came";
+
 #[test]
 fn says_what_the_real_one_said() {
     let mut replay = Replay::new();
     let mut wrong = Vec::new();
     for scene in SCENES {
-        for difference in replay.scene(scene) {
-            wrong.push(format!("{scene}: {difference}"));
+        let differences = replay.scene(scene);
+        wrong.extend(differences.iter().map(|difference| format!("{scene}: {difference}")));
+        // Without a message that never came, nothing after it fits.
+        if differences.iter().any(|difference| difference.ends_with(NEVER)) {
+            break;
         }
     }
     assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
@@ -98,7 +103,7 @@ impl Replay {
                 (method, self.until(|server| server.said.pop_front()))
             };
             let Some(ours) = ours else {
-                wrong.push(format!("{what} never came"));
+                wrong.push(format!("{what} {NEVER}"));
                 return wrong;
             };
             self.learn(real, &ours);
@@ -118,7 +123,7 @@ impl Replay {
     }
 
     fn until(&mut self, found: impl Fn(&mut Server) -> Option<Value>) -> Option<Value> {
-        self.server.until(Duration::from_secs(8), |server| {
+        self.server.until(SOON, |server| {
             server.said.retain(|said| NOW_AND_THEN.iter().all(|name| said["method"] != *name));
             found(server)
         })

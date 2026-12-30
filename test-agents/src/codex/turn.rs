@@ -214,7 +214,7 @@ impl Work {
         }
         if silent {
             match self.chosen.take() {
-                Some(chosen) => self.say(&format!("You chose: {}.", chosen.to_uppercase())),
+                Some(chosen) => self.say(&format!("You chose: {chosen}.")),
                 None => self.say("Done."),
             }
             self.used();
@@ -237,7 +237,12 @@ impl Work {
                 }
             }
             Step::Tool(name) => self.say(&format!("There is no {name}.")),
-            Step::Question { text, choices } => self.question(&text, &choices)?,
+            Step::Question { text, choices, loud } => {
+                self.question(&text, &choices)?;
+                if loud {
+                    self.chosen = self.chosen.take().map(|chosen| chosen.to_uppercase());
+                }
+            }
             Step::Plan(steps) => self.plan(&steps),
             Step::Wait(time) => self.wait(Some(time))?,
             Step::Silent => self.wait(None)?,

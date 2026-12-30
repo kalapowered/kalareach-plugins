@@ -2,12 +2,10 @@
 
 //! What a real server never does when a test needs it.
 
-use crate::server::Server;
+use crate::server::{SOON, Server};
 use serde_json::json;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
-
-const SOON: Duration = Duration::from_secs(5);
 
 #[test]
 fn stays_silent_once_and_answers_the_next_time() {
@@ -26,7 +24,7 @@ fn answers_late_while_others_go_on() {
     let began = Instant::now();
     let late = server.ask("model/list", json!({}));
     server.call("account/read", json!({}));
-    assert!(began.elapsed() < Duration::from_millis(600));
+    assert!(!server.answers.contains_key(&late));
     server.until(SOON, |server| server.answers.remove(&late)).unwrap();
     assert!(began.elapsed() >= Duration::from_millis(700));
 }

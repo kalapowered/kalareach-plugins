@@ -40,8 +40,8 @@ pub enum Step {
     Edit { path: String, line: String },
     /// Changes the first `old` in a file into `new`, once the person has allowed it.
     Change { path: String, old: String, new: String },
-    /// Asks with these choices, and says which one it was.
-    Question { text: String, choices: Vec<String> },
+    /// Asks with these choices, and says which one it was, `loud` in capitals.
+    Question { text: String, choices: Vec<String>, loud: bool },
     /// Shows what it means to do, and that it is at the first of it.
     Plan(Vec<String>),
     /// Writes so many words, as slowly as a model does.
@@ -81,6 +81,7 @@ fn english(text: &str) -> Vec<Step> {
         steps.push(Step::Question {
             text: quoted.unwrap_or("Which one?").into(),
             choices: pair(text).unwrap_or_else(|| list("One | Two")),
+            loud: text.contains("in capitals"),
         });
         return steps;
     }
@@ -194,6 +195,7 @@ fn step(line: &str) -> Option<Step> {
             Step::Question {
                 text: format!("{}?", text.trim_end_matches('?')),
                 choices: list(choices),
+                loud: false,
             }
         }
         "plan" => Step::Plan(list(rest)),

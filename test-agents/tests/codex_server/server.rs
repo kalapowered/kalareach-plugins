@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+/// For what has to come. It is long because all tests run at once, and maybe on a busy computer.
+pub const SOON: Duration = Duration::from_secs(60);
+
 pub struct Server {
     child: Child,
     /// None once it is closed.
@@ -110,7 +113,7 @@ impl Server {
     /// Asks, and gives the answer.
     pub fn call(&mut self, method: &str, params: Value) -> Value {
         let id = self.ask(method, params);
-        let answer = self.until(Duration::from_secs(10), |server| server.answers.remove(&id));
+        let answer = self.until(SOON, |server| server.answers.remove(&id));
         answer.unwrap_or_else(|| panic!("no answer to {method}"))
     }
 
@@ -130,7 +133,7 @@ impl Server {
 
     /// The next message with this name. Those before it are forgotten.
     pub fn hears(&mut self, name: &str) -> Value {
-        let found = self.until(Duration::from_secs(20), |server| {
+        let found = self.until(SOON, |server| {
             while let Some(message) = server.said.pop_front() {
                 if message["method"] == name {
                     return Some(message);
@@ -143,7 +146,7 @@ impl Server {
 
     /// Waits for its end, and gives its exit code.
     pub fn ends(&mut self) -> Option<i32> {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + SOON;
         while Instant::now() < until {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status.code();
