@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The buttons: what they press in a real Claude Code, and what they say about it.
+
+mod support;
+
+use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
+use kr_plugin::api::{Did, Wish};
+use support::Scene;
+
+fn run(scene: &mut Scene, button: &str, value: Option<&str>) -> u64 {
+    let value = value.map(str::to_owned);
+    scene.kr.wish(Wish::Run { button: button.to_owned(), value })
+}
+
+fn button(scene: &Scene, id: &str) -> Option<PaletteCommand> {
+    scene.kr.shows.commands.iter().flatten().find(|button| button.id == id).cloned()
+}
+
+/// What a button that offers a choice shows as chosen.
+fn chosen(scene: &Scene, id: &str) -> Option<String> {
+    match button(scene, id)?.does {
+        Does::Pick { now, .. } => now,
+        _ => None,
+    }
+}
+
+#[track_caller]
+fn worked(scene: &Scene, wish: u64) {
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+}
+
+fn notes(scene: &Scene) -> Vec<String> {
+    let notes = scene.kr.items.iter().filter_map(|(_, what)| match what {
+        What::Note { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    notes.collect()
+}
+
+#[test]
+fn the_model_for_this_session_at_the_start_and_after_a_message() {
+    let mut scene = Scene::open("model");
+    scene.to("the picker at the start");
+    assert_eq!(chosen(&scene, "model").as_deref(), Some("opus"));
+    let wish = run(&mut scene, "model", Some("haiku"));
+    scene.to("picked");
+    worked(&scene, wish);
+    assert_eq!(chosen(&scene, "model").as_deref(), Some("haiku"));
+    scene.kr.say("Say hello.");
+    scene.to("the picker after a message");
+    // Claude Code asks whether it really should, because it has to read the conversation again.
+    let wish = run(&mut scene, "model", Some("sonnet"));
+    scene.to("switched");
+    worked(&scene, wish);
+    assert_eq!(chosen(&scene, "model").as_deref(), Some("sonnet"));
+    assert_eq!(notes(&scene), ["Model: Haiku", "Model: Sonnet"]);
+    assert_eq!(scene.said(), ["Say hello."]);
+    scene.finish();
+}
+
+#[test]
+fn the_effort_for_this_session() {
+    let mut scene = Scene::open("effort");
+    scene.to("the effort picker");
+    assert_eq!(chosen(&scene, "effort").as_deref(), Some("low"));
+    let wish = run(&mut scene, "effort", Some("medium"));
+    scene.to("picked");
+    worked(&scene, wish);
+    assert_eq!(chosen(&scene, "effort").as_deref(), Some("medium"));
+    assert_eq!(notes(&scene), ["Effort: Medium"]);
+    assert_eq!(scene.said(), [""; 0]);
+}
+
+/// The name of the button says whether it is on.
+fn ultracode(scene: &Scene) -> String {
+    button(scene, "ultracode").map_or("not there".to_owned(), |button| button.name)
+}
+
+#[test]
+fn ultracode_is_a_button_of_its_own_beside_the_effort() {
+    let mut scene = Scene::open("ultracode");
+    scene.to("on");
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    assert_eq!(chosen(&scene, "effort").as_deref(), Some("low"));
+    let wish = run(&mut scene, "ultracode", None);
+    scene.to("off");
+    worked(&scene, wish);
+    assert_eq!(ultracode(&scene), "Turn off Ultracode");
+    assert_eq!(chosen(&scene, "effort").as_deref(), Some("low"));
+    let wish = run(&mut scene, "ultracode", None);
+    scene.to("off again");
+    worked(&scene, wish);
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    // Two phones: the second one says what it wants, and it is so already.
+    let wish = run(&mut scene, "ultracode", Some("off"));
+    scene.to("on while a turn runs");
+    worked(&scene, wish);
+
+    scene.kr.say("Write 150 words about bees. No tools.");
+    scene.until_keys("/effort ultracode");
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    let wish = run(&mut scene, "ultracode", None);
+    scene.to("the turn is over");
+    worked(&scene, wish);
+    assert_eq!(ultracode(&scene), "Turn off Ultracode");
+
+    let wish = run(&mut scene, "effort", Some("medium"));
+    scene.to("changed");
+    worked(&scene, wish);
+    // Neither changes what the other one shows.
+    assert_eq!(chosen(&scene, "effort").as_deref(), Some("medium"));
+    assert_eq!(ultracode(&scene), "Turn off Ultracode");
+    let on = "Ultracode on (this session only): dynamic workflows on every task. Effort stays low.";
+    let off = "Ultracode off. Effort stays low.";
+    assert_eq!(notes(&scene), [on, off, off, on, "Effort: Medium"]);
+    scene.finish();
+}
+
+#[test]
+fn a_conversation_that_is_called_ultracode_is_not_mistaken_for_it() {
+    let mut scene = Scene::open("ultracode_named");
+    scene.to("named, off");
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    let wish = run(&mut scene, "ultracode", None);
+    scene.to("named, on, later");
+    worked(&scene, wish);
+    assert_eq!(ultracode(&scene), "Turn off Ultracode");
+    run(&mut scene, "ultracode", None);
+    scene.to("named, off again");
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    scene.finish();
+}
+
+#[test]
+fn where_ultracode_cannot_be_the_phone_hears_why() {
+    let mut scene = Scene::open("ultracode_none");
+    scene.to("asked for");
+    let wish = run(&mut scene, "ultracode", None);
+    scene.to("refused");
+    let did = scene.kr.did(wish);
+    let why = "Ultracode needs dynamic workflows turned on (see /config).";
+    assert!(matches!(did, Some(Did::No { text, .. }) if text == why), "{did:?}");
+    assert_eq!(ultracode(&scene), "Turn on Ultracode");
+    scene.finish();
+}
+
+#[test]
+fn the_modes_go_round_until_the_wanted_one_is_on() {
+    let mut scene = Scene::open("modes");
+    scene.to("ready");
+    assert_eq!(chosen(&scene, "mode").as_deref(), Some("default"));
+    // One key brings the next one, and the screen says each time which it is.
+    for want in ["acceptEdits", "plan", "auto", "default"] {
+        scene.until_keys("\u{1b}[Z");
+        let wish = run(&mut scene, "mode", Some(want));
+        // The key, and the picture after it.
+        scene.step();
+        scene.step();
+        scene.kr.until("an answer", |kr| kr.did(wish).is_some());
+        worked(&scene, wish);
+        assert_eq!(chosen(&scene, "mode").as_deref(), Some(want));
+    }
+    // The one after the next is two keys away.
+    scene.until_keys("\u{1b}[Z");
+    let wish = run(&mut scene, "mode", Some("plan"));
+    scene.to("in a turn");
+    worked(&scene, wish);
+    scene.kr.say("Write 150 words about tides. No tools.");
+    scene.until_keys("\u{1b}[Z");
+    let wish = run(&mut scene, "mode", Some("auto"));
+    scene.to("done");
+    worked(&scene, wish);
+    scene.finish();
+}
+
+#[test]
+fn conversations_begin_come_back_and_are_summarised() {
+    let mut scene = Scene::open("conversations");
+    scene.to("says: Say apple.");
+    scene.kr.say("Say apple.");
+    scene.to("/clear");
+    let wish = run(&mut scene, "new", None);
+    scene.to("says: Say pear.");
+    worked(&scene, wish);
+    scene.kr.say("Say pear.");
+    scene.to("/resume");
+    assert_eq!(scene.in_short(), ["me", "claude", "note: New conversation.", "me", "claude"]);
+    let Some(Does::Pick { choices, .. }) = button(&scene, "resume").map(|button| button.does)
+    else {
+        panic!("{:?}", scene.kr.shows.commands)
+    };
+    assert_eq!(choices[0].name, "Say apple.");
+    // A new phone has room for four, and shows them in this order.
+    let mut commands = scene.kr.shows.commands.clone().unwrap();
+    commands.sort_by_key(|command| command.order);
+    let ids: Vec<&str> = commands.iter().map(|command| command.id.as_str()).collect();
+    let first = ["model", "mode", "effort", "ultracode", "new", "compact", "review", "context"];
+    assert_eq!(ids[..11], [&first[..], &["usage", "resume", "init"]].concat());
+    let wish = run(&mut scene, "resume", Some(&choices[0].id));
+    scene.to("says: Which fruit did you say first? One word.");
+    worked(&scene, wish);
+    scene.kr.say("Which fruit did you say first? One word.");
+    scene.to("/context");
+    let mut short = vec!["me", "claude", "note: New conversation.", "me", "claude"];
+    // What was said in it before stands above already.
+    short.extend(["note: Another conversation, from here on.", "me", "claude"]);
+    assert_eq!(scene.in_short(), short);
+    let wish = run(&mut scene, "context", None);
+    scene.to("/usage");
+    worked(&scene, wish);
+    let Some((_, What::Ran(ran))) = scene.kr.items.last() else { panic!("{:?}", scene.kr.items) };
+    assert_eq!(ran.title, "/context");
+    assert!(ran.output.contains("19.8k/400k tokens (5%)"), "{}", ran.output);
+    let wish = run(&mut scene, "usage", None);
+    scene.until_keys("\u{1b}");
+    worked(&scene, wish);
+    assert!(scene.kr.card.is_some());
+    scene.kr.press("esc");
+    scene.to("/compact");
+    let wish = run(&mut scene, "compact", None);
+    scene.to("done");
+    worked(&scene, wish);
+    short.extend(["ran", "note: Older messages were summarised to make room."]);
+    assert_eq!(scene.in_short(), short);
+    assert!(matches!(scene.kr.shows.state, Some(SessionState::Idle)));
+    scene.finish();
+}

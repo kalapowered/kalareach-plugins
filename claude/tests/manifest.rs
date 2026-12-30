@@ -28,7 +28,9 @@ fn what_a_hook_prints_by_itself_is_for_the_event_that_it_names() {
         let print: Value = serde_json::from_str(&fixed.print).unwrap();
         assert_eq!(print["hookSpecificOutput"]["hookEventName"], fixed.event.as_str());
     }
-    for event in hooks.tell.iter().chain(&hooks.wait).chain(hooks.fixed.iter().map(|one| &one.event)) {
+    for event in
+        hooks.tell.iter().chain(&hooks.wait).chain(hooks.fixed.iter().map(|one| &one.event))
+    {
         assert!(run["hooks"][event].is_array(), "Claude Code isn't told to run {event}");
     }
     // A person may take a day.

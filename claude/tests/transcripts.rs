@@ -87,7 +87,8 @@ fn a_conversation_that_comes_back_from_the_background_is_there_once() {
     scene.kr.say("Say pear.");
     scene.to("answered");
     // It has another file now, with a copy of all that was said before.
-    let here: Vec<_> = scene.in_short().into_iter().filter(|one| !one.starts_with("note")).collect();
+    let here: Vec<_> =
+        scene.in_short().into_iter().filter(|one| !one.starts_with("note")).collect();
     assert_eq!(here, ["me", "claude", "me", "claude"]);
     assert!(has_finished(&scene));
     scene.finish();
@@ -185,4 +186,18 @@ fn a_plugin_that_starts_again_goes_on_where_it_was() {
     scene.to("answered");
     assert!(has_finished(&scene));
     assert_eq!(scene.in_short(), ["me", "ran", "ran", "claude"]);
+}
+
+#[test]
+fn an_error_of_the_server_ends_the_turn_and_stands_there_once() {
+    let mut scene = Scene::open("no_answer");
+    scene.to("the server says no");
+    scene.kr.say("Say hello.");
+    scene.to("failed");
+    let said = "API Error: 400 This request is not allowed.";
+    assert_eq!(scene.in_short(), ["me", &format!("note: {said}")]);
+    assert_eq!(scene.kr.shows.line.as_deref(), Some(said));
+    let state = scene.kr.shows.state.clone();
+    assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
+    scene.finish();
 }

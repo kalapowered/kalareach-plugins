@@ -4,7 +4,7 @@
 
 mod support;
 
-use kr_plugin::api::talk::{Answer, AskWhat, Kind, QuestionReply, What};
+use kr_plugin::api::talk::{Answer, AskWhat, QuestionReply, SessionState, What};
 use kr_plugin::api::{Desk, Over, Taken};
 use kr_plugin::time::{Duration, now};
 use support::Scene;
@@ -290,5 +290,54 @@ fn a_folder_is_trusted_from_a_phone() {
     scene.kr.say("Say hello in five words.");
     scene.to("answered");
     assert_eq!(scene.kr.answered.len(), 1);
+    scene.finish();
+}
+
+#[test]
+fn a_plan_is_refused_and_the_next_one_taken_at_the_desk() {
+    let mut scene = Scene::open("plan_at_desk");
+    let plan = |low: u32| {
+        format!(
+            "Plan to add a function low() to tides.py that returns {low}. Keep the plan to three \
+             lines, look at nothing else, then ask me to approve it. After that only change the \
+             file: run nothing, check nothing."
+        )
+    };
+    scene.to("plans");
+    scene.kr.say(&plan(2));
+    scene.to("Esc at the desk");
+    scene.asked();
+    scene.to("the plan is refused");
+    assert!(scene.kr.asks.is_empty(), "{:?}", scene.kr.asks);
+    scene.kr.say(&plan(3));
+    scene.to("yes at the desk, and it asks before each change");
+    scene.asked();
+    scene.to("the change is asked");
+    let change = scene.asked();
+    assert!(change.files.as_ref().unwrap().edits[0].new.contains("def low"), "{change:?}");
+    scene.kr.answer(&change.id, Answer::Allow { always: None });
+    scene.to("done");
+    assert!(scene.kr.asks.is_empty(), "{:?}", scene.kr.asks);
+    let short = scene.in_short();
+    assert_eq!(short[..4], ["me", "plan", "asked -> Not answered", "note: Stopped."]);
+    assert_eq!(short[4..7], ["me", "plan", "asked -> Approved"]);
+    assert_eq!(short[8..], ["edited tides.py +4 -0", "asked -> Allowed", "claude"]);
+    scene.finish();
+}
+
+#[test]
+fn a_no_without_words_ends_the_turn() {
+    let mut scene = Scene::open("plain_no");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt"));
+    scene.to("denied");
+    let ask = scene.asked();
+    scene.kr.answer(&ask.id, Answer::Deny { say: None });
+    scene.to("stopped");
+    let short = ["me", "ran, stopped", "asked -> Denied", "note: Stopped."];
+    assert_eq!(scene.in_short(), short);
+    assert!(matches!(scene.kr.shows.state, Some(SessionState::Idle)));
+    scene.to("says: Say hello.");
+    scene.kr.say("Say hello.");
     scene.finish();
 }

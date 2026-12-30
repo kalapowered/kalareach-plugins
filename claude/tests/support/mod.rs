@@ -62,7 +62,16 @@ impl Scene {
         let kr = Kr::new(kr_claude::plugin(), claude)
             .on_run(|_, _| (self::read("lists.json").into_bytes(), 0))
             .start();
-        Scene { kr, pid, transcript: String::new(), lines, at: 0, had: 0, answers: false, hooks: HashMap::new() }
+        Scene {
+            kr,
+            pid,
+            transcript: String::new(),
+            lines,
+            at: 0,
+            had: 0,
+            answers: false,
+            hooks: HashMap::new(),
+        }
     }
 
     /// Goes on to the mark with these words, and past it.
@@ -160,7 +169,8 @@ impl Scene {
     #[track_caller]
     pub fn until_keys(&mut self, start: &str) {
         let next = |line: &Value| {
-            line["by"] == "phone" && line["keys"].as_str().is_some_and(|keys| keys.starts_with(start))
+            line["by"] == "phone"
+                && line["keys"].as_str().is_some_and(|keys| keys.starts_with(start))
         };
         while !self.lines.front().is_some_and(next) {
             let line = self.lines.pop_front().unwrap_or_else(|| panic!("nobody types {start:?}"));

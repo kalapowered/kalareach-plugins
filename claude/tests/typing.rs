@@ -32,7 +32,8 @@ fn messages_wait_while_a_turn_runs_and_are_taken_after_it() {
     for wish in [first, second] {
         assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
     }
-    let both = ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Sent));
+    let both =
+        ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Sent));
     assert_eq!(waits(&scene), both);
     scene.to("done");
     assert_eq!(waits(&scene), []);
@@ -72,7 +73,8 @@ fn stop_holds_what_waits() {
     let stop = scene.kr.stop();
     scene.to("at rest");
     assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
-    let both = ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Held));
+    let both =
+        ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Held));
     assert_eq!(waits(&scene), both);
     scene.kr.say("Say hello.");
     scene.to("answered");
@@ -210,4 +212,55 @@ fn a_message_that_claude_code_took_before_the_restart_is_not_sent_again() {
     assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
     assert_eq!(stands(&scene, &item), None);
     assert_eq!(scene.said().last().map(String::as_str), Some("And then say apple."));
+}
+
+#[test]
+fn stop_while_a_command_runs() {
+    let mut scene = Scene::open("stop_command");
+    scene.to("a command runs");
+    scene.kr.say(&slow(30));
+    scene.to("Stop");
+    let stop = scene.kr.stop();
+    scene.to("at rest");
+    assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+    assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    assert_eq!(scene.in_short(), ["me", "ran, stopped", "note: Stopped."]);
+    scene.to("says: Say hello.");
+    scene.kr.say("Say hello.");
+    scene.finish();
+}
+
+#[test]
+fn messages_in_the_middle_of_an_answer_wait_for_its_end() {
+    let mut scene = Scene::open("queue_after");
+    scene.to("writes");
+    scene.kr.say("Write 500 words about tides. No tools.");
+    scene.to("two messages wait");
+    let first = scene.kr.say("And then say apple.");
+    let second = scene.kr.say("And then say pear.");
+    scene.to("they stand below");
+    for wish in [first, second] {
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+    assert_eq!(waits(&scene).len(), 2);
+    scene.to("done");
+    assert_eq!(waits(&scene), []);
+    // Claude Code takes both at once and gives one answer.
+    assert_eq!(scene.in_short(), ["me", "claude", "me", "me", "claude"]);
+    let state = scene.kr.shows.state.clone();
+    assert!(matches!(state, Some(SessionState::Finished { failed: false, .. })), "{state:?}");
+    scene.finish();
+}
+
+#[test]
+fn a_command_of_the_persons_own() {
+    let mut scene = Scene::open("own_command");
+    scene.to("/magic");
+    let wish = scene.kr.say("/magic abracadabra");
+    scene.to("done");
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    // What stands in the command's file isn't the person's words.
+    assert_eq!(scene.said(), ["/magic abracadabra"]);
+    assert_eq!(scene.in_short(), ["me", "claude"]);
+    scene.finish();
 }
