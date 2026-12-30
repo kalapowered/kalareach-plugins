@@ -37,18 +37,15 @@ impl Follow {
         self.cx.commands(commands);
     }
 
+    /// A phone that is new sees the first four at once, and the others after a swipe.
     fn resting(&self) -> Vec<PaletteCommand> {
-        let mut commands = vec![button("new", "New conversation", "/clear", Does::Run, 0)];
-        if !self.past.is_empty() {
-            let does = Does::Pick { choices: self.past.clone(), now: None };
-            commands.push(button("resume", "Resume", "/resume", does, 1));
-        }
+        let mut commands = Vec::new();
         let now = self.catalog.models.iter().find(|model| model.full == self.model);
         if !self.catalog.models.is_empty() {
             let choices = self.catalog.models.iter();
             let choices = choices.map(|model| pick(&model.id, &model.name, &model.about)).collect();
             let does = Does::Pick { choices, now: now.map(|model| model.id.clone()) };
-            commands.push(button("model", "Model", "/model", does, 2));
+            commands.push(button("model", "Model", "/model", does, 0));
         }
         if let Some(model) = now.filter(|model| !model.efforts.is_empty()) {
             let choices = model.efforts.iter().filter_map(|level| {
@@ -57,16 +54,21 @@ impl Follow {
             });
             let known = (!self.effort.is_empty()).then(|| self.effort.clone());
             let does = Does::Pick { choices: choices.collect(), now: known };
-            commands.push(button("effort", "Effort", "/effort", does, 3));
+            commands.push(button("effort", "Effort", "/effort", does, 2));
         }
-        commands.extend(self.ultracode_button(4));
-        commands.push(self.mode_picker(5));
-        commands.push(button("compact", "Summarise", "/compact", Does::Run, 6));
-        commands.push(button("review", "Review changes", "/review", Does::Run, 7));
-        commands.push(button("init", "Set up CLAUDE.md", "/init", Does::Run, 8));
+        commands.push(self.mode_picker(1));
+        commands.extend(self.ultracode_button(3));
+        commands.push(button("new", "New conversation", "/clear", Does::Run, 4));
+        commands.push(button("compact", "Summarise", "/compact", Does::Run, 5));
+        commands.push(button("review", "Review changes", "/review", Does::Run, 6));
         // What they show is read on the phone: one prints it, the other opens it as a card.
-        commands.push(button("context", "Context", "/context", Does::Run, 9));
-        commands.push(button("usage", "Usage", "/usage", Does::Run, 10));
+        commands.push(button("context", "Context", "/context", Does::Run, 7));
+        commands.push(button("usage", "Usage", "/usage", Does::Run, 8));
+        if !self.past.is_empty() {
+            let does = Does::Pick { choices: self.past.clone(), now: None };
+            commands.push(button("resume", "Resume", "/resume", does, 9));
+        }
+        commands.push(button("init", "Set up CLAUDE.md", "/init", Does::Run, 10));
         for (number, own) in self.catalog.commands.iter().enumerate() {
             let does = if own.takes.is_empty() {
                 Does::Run
