@@ -84,17 +84,25 @@ pub async fn now_of(me: &Follower) -> Option<Now> {
     answer.await.ok()
 }
 
+/// The row of a message that didn't go to Claude Code at once.
+pub struct Row {
+    pub id: String,
+    /// It waited for the answer to a question, and no person has sent it since.
+    pub later: bool,
+}
+
 /// Types a phone's message, told to the follower first, so that it knows it when Claude Code
-/// writes it down. `id` is the row of a message that was held.
+/// writes it down.
 pub async fn type_told(
     screen: &Turn,
     me: &Follower,
-    id: Option<String>,
+    row: Option<Row>,
     (text, files): (&str, &[String]),
     how: How,
 ) -> Said {
     let serial = serial();
-    let held = id.is_some();
+    let (held, later) = (row.is_some(), row.as_ref().is_some_and(|row| row.later));
+    let id = row.map(|row| row.id);
     let words = say::typed(text).trim().to_owned();
     // A command that was held, sent at rest.
     let command = held && how.idle && words.starts_with(['/', '!']);
@@ -114,7 +122,8 @@ pub async fn type_told(
         Said::Stopped => !say::take_out(screen, how.idle).await,
         _ => false,
     };
-    tell(me, Msg::Unsent { serial, in_box });
+    let again = later && said == Said::Held;
+    tell(me, Msg::Unsent { serial, in_box, again });
     said
 }
 
@@ -153,11 +162,7 @@ fn in_box(screen: &Screen, words: &str, was: Option<&str>) -> Option<String> {
 }
 
 /// Takes what waits into the box, as Up does at the desk. Gives what the box shows then.
-async fn take_back(
-    screen: &Turn,
-    me: &Follower,
-    waits: &Waiting,
-) -> Option<String> {
+async fn take_back(screen: &Turn, me: &Follower, waits: &Waiting) -> Option<String> {
     let last = waits.queued.last()?;
     if !screen.press(UP).await {
         return None;
@@ -364,6 +369,7 @@ impl Follow {
             self.stops += 1;
             self.halted |= self.working.is_some() || !self.asks.is_empty();
             self.drop_waiting(UNTAKEN);
+            self.hold_later();
             self.keep();
         }
         let halts = self.halted;
@@ -429,7 +435,10 @@ impl Follow {
         let stops = self.stops;
         spawn(async move {
             let got = match screen.turn_with(&id, &wish).await {
-                Some(screen) => claimed(&cx, &screen, &me, &id, stops).await,
+                Some(screen) => {
+                    let row = Row { id: id.clone(), later: false };
+                    claimed(&cx, &screen, &me, row, stops).await
+                }
                 None => Err(no(Why::NotNow, "Claude Code is busy. Try again.")),
             };
             if got.is_err() && cx.waiting(&id).is_some() {
@@ -438,16 +447,26 @@ impl Follow {
             wish.say(got.map_or_else(|why| why, say::did));
         });
     }
+
+    /// Claude Code has its answer, and the first message that waited for that comes now.
+    pub fn send_later(&mut self, id: String) {
+        let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
+        let stops = self.stops;
+        spawn(async move {
+            if let Some(screen) = screen.turn(On::Message { item: id.clone() }).await {
+                let row = Row { id: id.clone(), later: true };
+                // Nobody waits to hear of it: one that can't be sent has a held message's buttons.
+                if claimed(&cx, &screen, &me, row, stops).await.is_err() {
+                    cx.hold(&id);
+                }
+            }
+            tell(&me, Msg::LaterSent);
+        });
+    }
 }
 
-/// Types a message that was held, if it may be sent now.
-async fn claimed(
-    cx: &Cx,
-    screen: &Turn,
-    me: &Follower,
-    id: &str,
-    stops: u64,
-) -> Result<Said, Did> {
+/// Types a message that waited or was held, if it may be sent now.
+async fn claimed(cx: &Cx, screen: &Turn, me: &Follower, row: Row, stops: u64) -> Result<Said, Did> {
     let now = now_of(me).await;
     if now.as_ref().is_some_and(|now| now.stops != stops) {
         return Err(no(Why::NotNow, UNTAKEN));
@@ -457,11 +476,15 @@ async fn claimed(
         let text = "Claude Code is in another conversation, so this wasn't sent.";
         return Err(no(Why::NotNow, text));
     };
-    let message = cx.claim(id, &conversation)?;
+    // A Stop holds it, and then only a person sends it.
+    if row.later && cx.is_held(&row.id) {
+        return Err(no(Why::NotNow, UNTAKEN));
+    }
+    let message = cx.claim(&row.id, &conversation)?;
     let files = files_of(&message);
     let what = (message.said.text.as_str(), files.as_slice());
     let how = How { draft, idle, now: false };
-    Ok(type_told(screen, me, Some(id.to_owned()), what, how).await)
+    Ok(type_told(screen, me, Some(row), what, how).await)
 }
 
 /// What the instance before this one was typing as it ended, and Claude Code hasn't written down.
@@ -474,7 +497,7 @@ async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
             if say::stands(&there, &words).is_some() {
                 *screen.last.borrow_mut() = there;
             }
-            tell(&me, Msg::Unsent { serial, in_box: false });
+            tell(&me, Msg::Unsent { serial, in_box: false, again: false });
             continue;
         };
         let said = match (screen.turn(On::Message { item }).await, now_of(&me).await) {
@@ -483,10 +506,13 @@ async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
             }
             _ => Said::Held,
         };
-        tell(&me, match said {
-            Said::Sent => Msg::Sent { serial, command: words.starts_with(['/', '!']) },
-            _ => Msg::Unsent { serial, in_box: said == Said::Kept },
-        });
+        tell(
+            &me,
+            match said {
+                Said::Sent => Msg::Sent { serial, command: words.starts_with(['/', '!']) },
+                _ => Msg::Unsent { serial, in_box: said == Said::Kept, again: false },
+            },
+        );
     }
 }
 

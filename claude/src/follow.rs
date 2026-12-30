@@ -14,8 +14,8 @@ use crate::shown::{Screen, Wished};
 use crate::text::first_words;
 use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
 use crate::{past, say, screen, sessions, tools};
-use kr_plugin::api::talk::{Choice, FileRef, SessionState, What, Why};
-use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Wish, Written};
+use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
+use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::text::{end_of, short};
@@ -75,6 +75,11 @@ const HISTORY: usize = 1000;
 const OUTPUT: usize = 512 * 1024;
 /// How long a message waits for Claude Code to connect before it fails.
 const NOT_READY: Duration = Duration::from_secs(20);
+/// How long nothing may be asked before what waited for an answer is typed: the next question often
+/// follows at once.
+const CALM: Duration = Duration::from_millis(600);
+/// The rows of what waits for that begin like this. The rows of Claude Code's own queue don't.
+const LATER: &str = "later:";
 
 /// What a turn begins with that no person asked for: work in the background has ended, or another
 /// agent says something.
@@ -92,7 +97,11 @@ pub enum Msg {
     Unsent {
         serial: u64,
         in_box: bool,
+        /// Nothing of it was typed, because the next question came just before it. So it waits on.
+        again: bool,
     },
+    /// Whatever became of a message that waited for an answer, the next one may follow.
+    LaterSent,
     /// What waits in Claude Code's queue, as far as the transcript says by now.
     Queue(oneshot::Sender<Waiting>),
     /// Claude Code took the held command that was sent. It writes some down under another name,
@@ -328,6 +337,10 @@ pub struct Follow {
     /// Since when a hook has arrived, so that this Claude Code is connected.
     pub connected: Option<Instant>,
     waiting: Vec<Pending>,
+    /// Since when nothing has been asked, while messages wait for that.
+    calm: Option<Instant>,
+    /// One of those is on its way.
+    sending_later: bool,
     /// The numbers of what the last instance typed and what nobody has written down.
     pub left: Vec<u64>,
     pub working: Option<u64>,
@@ -439,6 +452,8 @@ impl Follow {
             silent: false,
             connected: None,
             waiting: Vec::new(),
+            calm: None,
+            sending_later: false,
             left: Vec::new(),
             working: None,
             left_working: false,
@@ -484,6 +499,7 @@ impl Follow {
     fn can_rest(&self) -> bool {
         self.waiting.is_empty()
             && self.left.is_empty()
+            && self.calm.is_none()
             && self.born.elapsed() > SETTLING
             && self.differs_since.is_none()
             // The end of its hooks is in the transcript, which nothing need stir for.
@@ -638,7 +654,8 @@ impl Follow {
                 self.keep();
                 let _ = heard.send(());
             }
-            Msg::Unsent { serial, in_box } => self.unsent(serial, in_box).await,
+            Msg::Unsent { serial, in_box, again } => self.unsent(serial, in_box, again).await,
+            Msg::LaterSent => (self.sending_later, self.calm) = (false, None),
             Msg::Queue(reply) => {
                 self.follow().await;
                 self.read_about().await;
@@ -1070,6 +1087,8 @@ impl Follow {
     /// input line is there. It may still be starting, or ask something that only a person can
     /// answer.
     pub async fn deliver(&mut self) {
+        self.keep_for_later().await;
+        self.give_later().await;
         if self.waiting.is_empty() || !self.left.is_empty() && self.cx.front().is_some() {
             return;
         }
@@ -1102,6 +1121,60 @@ impl Follow {
         for pending in late {
             pending.wish.say(no(Why::NotNow, text));
         }
+    }
+
+    /// The rows of the messages that come after what Claude Code asks now. It can't have them before
+    /// the answer: their words would answer the question.
+    fn later(&self) -> Vec<String> {
+        let all = self.cx.all_waiting().into_iter();
+        let later = all.filter(|one| one.stands == Stands::Waits && one.item.starts_with(LATER));
+        later.map(|one| one.item).collect()
+    }
+
+    /// A message for the queue while Claude Code asks something has a row that says that it waits,
+    /// and what comes after it waits behind it.
+    async fn keep_for_later(&mut self) {
+        // An app from before couldn't send it if a stop held it back.
+        if self.waiting.is_empty() || !self.cx.shows_held() {
+            return;
+        }
+        let behind = self.sending_later || !self.later().is_empty();
+        let asks = (self.working.is_some() || !self.asks.is_empty())
+            && self.elsewhere().await.is_none()
+            && self.held().await.is_some();
+        let Some(conversation) = self.conversation().filter(|_| behind || asks) else { return };
+        for pending in self.waiting.extract_if(.., |pending| !pending.now).collect::<Vec<_>>() {
+            let files = pending.files.into_iter().map(file_ref).collect();
+            let said = Said { text: pending.text, files };
+            let message = Message { conversation: conversation.clone(), said, send: String::new() };
+            self.cx.queue(&format!("{LATER}{}-{}", now(), held::serial()), message);
+            pending.wish.say(Did::Done);
+        }
+    }
+
+    /// Gives Claude Code the first of them once it has its answer.
+    async fn give_later(&mut self) {
+        if self.sending_later || !self.left.is_empty() {
+            return;
+        }
+        let Some(id) = self.later().into_iter().next() else {
+            self.calm = None;
+            return;
+        };
+        // After a restart the hook that asks may not be back yet.
+        let asked = self.asking.values().any(|call| !self.reading.has_ended(call));
+        let ready = self.connected.is_some() && screen::input(&self.screen.rows());
+        if asked || !ready || self.held().await.is_some() {
+            self.calm = None;
+        } else if self.calm.get_or_insert_with(Instant::now).elapsed() >= CALM {
+            self.sending_later = true;
+            self.send_later(id);
+        }
+    }
+
+    /// Only the person sends these now.
+    pub fn hold_later(&self) {
+        self.later().iter().for_each(|id| self.cx.hold(id));
     }
 
     /// What still waits for Claude Code was never typed, and isn't now.
@@ -1217,7 +1290,7 @@ impl Follow {
     }
 
     /// A message was typed and not taken, unless the transcript has it after all.
-    async fn unsent(&mut self, serial: u64, in_box: bool) {
+    async fn unsent(&mut self, serial: u64, in_box: bool, again: bool) {
         self.follow().await;
         let Some(at) = self.reading.typed.iter().position(|typed| typed.serial == serial) else {
             return;
@@ -1225,6 +1298,9 @@ impl Follow {
         let typed = self.reading.typed.remove(at);
         self.keep();
         let Some(id) = typed.id else { return };
+        if again && self.later().contains(&id) {
+            return;
+        }
         if in_box {
             self.gave_back(&id, "This wasn't sent. It may still be in the box at the computer.", true);
         } else {
@@ -1248,6 +1324,7 @@ impl Follow {
 
     /// Claude Code is gone: a held message that was sent and never written down is held again.
     pub fn hold_unsent(&mut self) {
+        self.hold_later();
         for typed in std::mem::take(&mut self.reading.typed) {
             if let Some(id) = typed.id {
                 self.cx.hold(&id);
@@ -1257,6 +1334,7 @@ impl Follow {
 
     /// Claude Code is gone, and its queue with it.
     pub fn hold_waiting(&mut self) {
+        self.hold_later();
         let conversation = self.conversation().unwrap_or_default();
         for (id, words) in self.reading.forget_waiting(now()) {
             let pictured = self.reading.is_pictured(&id);
@@ -1627,7 +1705,7 @@ impl Follow {
                     let (text, paths) =
                         entry.phone.clone().unwrap_or_else(|| (said.text.clone(), Vec::new()));
                     let files: Vec<FileRef> = paths.into_iter().map(file_ref).collect();
-                    let said = kr_plugin::api::talk::Said { text, files };
+                    let said = Said { text, files };
                     let message = Message { conversation, said, send: String::new() };
                     self.cx.queue(&entry.id, message);
                     // It is in Claude Code's own queue, and only a Stop of ours gets it out again.

@@ -5,7 +5,7 @@
 
 mod support;
 
-use kr_plugin::api::talk::{SessionState, What};
+use kr_plugin::api::talk::{Answer, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Wish};
 use kr_plugin::file_ref;
 use kr_plugin::time::Duration;
@@ -273,4 +273,49 @@ fn a_message_that_leaves_claude_code_counts_as_sent() {
     let kr = scene.finish();
     assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
     assert!(kr.waits.is_empty(), "{:?}", kr.waits);
+}
+
+#[test]
+fn messages_behind_a_question_are_typed_after_the_answer() {
+    let mut scene = Scene::open("behind_a_question");
+    scene.to("asks for a command");
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: touch \
+         one.txt . If it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("two messages come");
+    let ask = scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    for words in ["And then say apple.", "And then say pear."] {
+        let wish = scene.kr.say(words);
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+    let both =
+        ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Waits));
+    assert_eq!(waits(&scene), both);
+    scene.to("the answer");
+    // Nothing of them has answered the question.
+    assert_eq!(scene.asked().id, ask.id);
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+    scene.to("done");
+    assert_eq!(waits(&scene), []);
+    println!("{:?}", scene.in_short());
+    assert_eq!(scene.said()[1..], ["And then say apple.", "And then say pear."]);
+    scene.finish();
+}
+
+#[test]
+fn a_stop_holds_what_waits_behind_a_question() {
+    let mut scene = Scene::open("plain_no");
+    scene.to("asks for a command");
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: touch \
+         one.txt . If it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("denied");
+    scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.say("And then say apple.");
+    scene.kr.stop();
+    assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Held)]);
 }
