@@ -196,7 +196,12 @@ __kr_last() {
   __kr_history=$__kr_number
   # The terminal answers this with a key that brings back the line that was put aside.
   if [[ -n $__kr_saved ]]; then
-    [[ -n $__kr_new ]] || { __kr_saved= && bind -m emacs '"\e[0n": "\e[57992u\e[57994u\e[57993u\e[57996u\C-x\C-]"'; }
+    if [[ -z $__kr_new ]]; then
+      __kr_saved=
+      bind -m emacs '"\e[0n": "\e[57992u\e[57994u\e[57993u\e[57996u\C-x\C-]"'
+      # A Stop can come before that answer. It brings the line back first, or it would lose it.
+      bind -m emacs '"\e[57990u": "\e[0n\e[57990u"'
+    fi
     printf '\033[5n'
   fi
 }
