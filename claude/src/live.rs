@@ -16,6 +16,8 @@ const KEPT: usize = 16;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     id: String,
+    /// When the hook of its first piece started.
+    since: u64,
     parts: BTreeMap<u64, String>,
     writing: bool,
     /// The last piece has come. One before it may still be on its way.
@@ -66,18 +68,27 @@ impl Message {
 #[derive(Default)]
 pub struct Live {
     messages: Vec<Message>,
-    /// What the transcript said before any piece of it came.
-    told: Vec<String>,
+    /// What the transcript said before any piece of it came, and when the next turn began.
+    told: Vec<(String, Option<u64>)>,
 }
 
 impl Live {
-    /// Takes one piece and gives the item as it is now.
-    pub fn piece(&mut self, event: &Value) -> Option<(String, What)> {
+    /// Whether the transcript has said this message already. On a busy computer its hook can come
+    /// when the next turn has begun, which may say the same again.
+    fn is_told(told: &[(String, Option<u64>)], message: &Message) -> bool {
+        told.iter().any(|(text, until)| {
+            until.is_none_or(|until| message.since < until) && message.fits(text)
+        })
+    }
+
+    /// Takes one piece, whose hook started at `since`, and gives the item as it is now.
+    pub fn piece(&mut self, event: &Value, since: u64) -> Option<(String, What)> {
         let id = event["message_id"].as_str()?;
         let delta = event["delta"].as_str()?;
         let at = self.messages.iter().position(|message| message.id == id).unwrap_or_else(|| {
             self.messages.push(Message {
                 id: id.to_owned(),
+                since,
                 parts: BTreeMap::new(),
                 writing: true,
                 whole: false,
@@ -89,11 +100,12 @@ impl Live {
             self.messages.len() - 1
         });
         let message = &mut self.messages[at];
+        message.since = message.since.min(since);
         message.parts.insert(event["index"].as_u64().unwrap_or(0), delta.to_owned());
         message.whole |= event["final"] == true;
         message.writing &= !message.complete();
         let text = message.text();
-        let told = self.told.iter().any(|told| message.fits(told));
+        let told = Live::is_told(&self.told, message);
         // Its item is there under another id. Left open, it would be taken for a later message with
         // the same words, and that one would show twice.
         message.done |= told && message.complete();
@@ -113,7 +125,7 @@ impl Live {
                 Some(message.item().0)
             }
             None => {
-                self.told.push(text.to_owned());
+                self.told.push((text.to_owned(), None));
                 if self.told.len() > KEPT {
                     self.told.remove(0);
                 }
@@ -139,6 +151,7 @@ impl Live {
                     old.whole |= new.whole;
                     old.writing &= new.writing && !old.complete();
                     old.done |= new.done;
+                    old.since = old.since.min(new.since);
                 }
                 None => earlier.push(new),
             }
@@ -149,7 +162,7 @@ impl Live {
     /// The turn is over, so nothing is being written any more.
     pub fn stop(&mut self) -> Vec<(String, What)> {
         for message in self.messages.iter_mut().filter(|message| !message.done) {
-            message.done = self.told.iter().any(|told| message.fits(told));
+            message.done = Live::is_told(&self.told, message);
         }
         let writing = self.messages.iter_mut().filter(|message| message.writing && !message.done);
         writing
@@ -160,9 +173,11 @@ impl Live {
             .collect()
     }
 
-    /// A new turn may say again what an earlier one said.
-    pub fn new_turn(&mut self) {
-        self.told.clear();
+    /// A new turn may say again what an earlier one said. `at`: when the hook that begins it started.
+    pub fn new_turn(&mut self, at: u64) {
+        for (_, until) in &mut self.told {
+            until.get_or_insert(at);
+        }
     }
 }
 
@@ -175,7 +190,7 @@ mod tests {
     #[test]
     fn a_turn_that_ends_before_the_last_piece_leaves_one_message() {
         let mut live = Live::default();
-        live.piece(&json!({ "message_id": "m", "index": 0, "delta": "Done.", "final": false }));
+        live.piece(&json!({ "message_id": "m", "index": 0, "delta": "Done.", "final": false }), 1);
         live.stop();
         assert_eq!(live.taken("Done. All is well."), Some("live:m".to_owned()));
     }
@@ -203,7 +218,7 @@ mod tests {
                     id = live.taken(all);
                 }
                 if let Some(at) = order.get(step) {
-                    let item = live.piece(&piece(*at));
+                    let item = live.piece(&piece(*at), 1);
                     assert!(step < taken || item.is_none(), "{case}: late, and shown");
                     shown.extend(item);
                 }
@@ -220,9 +235,9 @@ mod tests {
             }
             assert!(live.unwritten().is_empty(), "{case}");
             // The next turn says the same again.
-            live.new_turn();
+            live.new_turn(2);
             let next = json!({ "message_id": "n", "index": 0, "delta": all, "final": true });
-            assert!(live.piece(&next).is_some(), "{case}");
+            assert!(live.piece(&next, 3).is_some(), "{case}");
             assert_eq!(live.taken(all).as_deref(), Some("live:n"), "{case}");
         }
     }
@@ -235,12 +250,12 @@ mod tests {
             if written_first {
                 assert_eq!(live.taken("First."), None);
             }
-            assert!(live.piece(&piece("b", 1, ".", true)).is_none());
-            assert_eq!(live.piece(&piece("a", 0, "First.", true)).is_none(), written_first);
+            assert!(live.piece(&piece("b", 1, ".", true), 1).is_none());
+            assert_eq!(live.piece(&piece("a", 0, "First.", true), 1).is_none(), written_first);
             if !written_first {
                 assert_eq!(live.taken("First.").as_deref(), Some("live:a"));
             }
-            assert!(live.piece(&piece("b", 0, "Second", false)).is_some());
+            assert!(live.piece(&piece("b", 0, "Second", false), 1).is_some());
             assert_eq!(live.taken("Second.").as_deref(), Some("live:b"));
         }
     }
@@ -250,18 +265,18 @@ mod tests {
         let piece = |at: u64, text: &str| json!({ "message_id": "m", "index": at, "delta": text, "final": at == 1 });
         for written in [true, false] {
             let mut before = Live::default();
-            before.piece(&piece(1, "world"));
+            before.piece(&piece(1, "world"), 1);
             if written {
                 assert_eq!(before.taken("Hello world").as_deref(), Some("live:m"));
             }
             let mut live = Live::default();
             // It came before what the last main process had was read.
-            live.piece(&piece(0, "Hello "));
+            live.piece(&piece(0, "Hello "), 1);
             let mut later = Live::default();
             live.restore(before.unwritten());
             later.restore(before.unwritten());
             assert!(live.stop().is_empty(), "it is complete");
-            let shown = later.piece(&piece(0, "Hello ")).map(|(_, what)| what);
+            let shown = later.piece(&piece(0, "Hello "), 1).map(|(_, what)| what);
             let all = What::Wrote { text: "Hello world".to_owned(), writing: false };
             assert_eq!(shown, (!written).then_some(all));
         }
@@ -273,14 +288,29 @@ mod tests {
         for last in [true, false] {
             let mut live = Live::default();
             let piece = |id: &str, last: bool| json!({ "message_id": id, "index": 0, "delta": "It is there.", "final": last });
-            live.new_turn();
+            live.new_turn(0);
             assert_eq!(live.taken("It is there."), None);
-            assert!(live.piece(&piece("m1", last)).is_none());
+            assert!(live.piece(&piece("m1", last), 1).is_none());
             assert!(live.stop().is_empty());
-            live.new_turn();
-            let shown = live.piece(&piece("m2", true)).map(|(id, _)| id);
+            live.new_turn(2);
+            let shown = live.piece(&piece("m2", true), 3).map(|(id, _)| id);
             assert_eq!(shown.as_deref(), Some("live:m2"));
             assert_eq!(live.taken("It is there."), shown);
         }
+    }
+    /// A busy computer passes on the hook of the first reply only when the next turn has begun.
+    #[test]
+    fn a_reply_that_comes_in_the_next_turn_shows_once() {
+        let piece =
+            |id: &str| json!({ "message_id": id, "index": 0, "delta": "OK", "final": true });
+        let mut live = Live::default();
+        live.new_turn(1);
+        assert_eq!(live.taken("OK"), None);
+        live.new_turn(5);
+        assert!(live.piece(&piece("m1"), 3).is_none());
+        let shown = live.piece(&piece("m2"), 7).map(|(id, _)| id);
+        assert_eq!(shown.as_deref(), Some("live:m2"));
+        assert_eq!(live.taken("OK"), shown);
+        assert!(live.unwritten().is_empty());
     }
 }

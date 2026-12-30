@@ -793,13 +793,13 @@ impl Follow {
                 self.submitted = now();
                 self.screen.submits(event["prompt"].as_str().unwrap_or_default());
                 self.said.clear();
-                self.live.new_turn();
+                self.live.new_turn(hook.about.since);
                 let (since, said) = (Instant::now(), self.reading.said);
                 self.early = Some(Early { since, said, pieces: Vec::new() });
                 self.work();
             }
             "MessageDisplay" if agent.is_none() => {
-                if let Some(piece) = self.live.piece(&event) {
+                if let Some(piece) = self.live.piece(&event, hook.about.since) {
                     self.writes(piece);
                 }
             }
