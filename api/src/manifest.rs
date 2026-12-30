@@ -111,8 +111,8 @@ pub struct Program {
     pub as_somebody: bool,
     /// It asks for a password by itself.
     pub asks_password: bool,
-    /// It has shells of its own in panes, each with a prompt.
-    pub panes: bool,
+    /// It has shells of its own in panes, each with a prompt. This variable is set in them: `TMUX`.
+    pub panes: Option<String>,
     /// It takes seconds to start: words for it wait until its module says it is ready.
     pub slow: bool,
     /// Its own checkouts inside a project: `.codex/worktrees`.
@@ -139,7 +139,7 @@ impl Default for Program {
             gives_terminal: None,
             as_somebody: false,
             asks_password: false,
-            panes: false,
+            panes: None,
             slow: false,
             checkouts: Vec::new(),
         }

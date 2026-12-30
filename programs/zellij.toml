@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'zellij'
+
+[program]
+commands = ['zellij']
+panes = 'ZELLIJ'
+
+[start]
+offer = false
