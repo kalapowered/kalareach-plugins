@@ -199,8 +199,9 @@ fn footer(state: &State, width: usize) -> String {
 #[derive(Default)]
 pub struct Page {
     rows: Vec<String>,
-    /// The row that the terminal's cursor is in.
+    /// The row and the column that the terminal's cursor is in.
     at: usize,
+    column: usize,
     /// The rows above this one have left the terminal for good, also when fewer are left.
     top: usize,
     size: (usize, usize),
@@ -212,6 +213,10 @@ impl Page {
         let size = crossterm::terminal::size().unwrap_or((100, 40));
         let size = (usize::from(size.0).max(20), usize::from(size.1).max(5));
         let (rows, (row, column)) = rows(state, size.0);
+        if (&rows, row, column, size) == (&self.rows, self.at, self.column, self.size) {
+            // The real one prints nothing at rest either.
+            return;
+        }
         let same = rows.iter().zip(&self.rows).take_while(|(new, old)| new == old).count();
         let mut out = String::from("\x1b[?2026h");
         let mut from = same;
@@ -244,7 +249,7 @@ impl Page {
         }
         self.top = self.top.max(rows.len().saturating_sub(size.1));
         self.rows = rows;
-        self.at = row;
+        (self.at, self.column) = (row, column);
         self.size = size;
         let mut to = std::io::stdout().lock();
         // Whoever closes the terminal ends this process too.
