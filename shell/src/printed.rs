@@ -4,6 +4,7 @@
 
 use crate::words::Split;
 use kr_plugin_api::call::{Alias, Answer, Words};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Whether the shell takes `CC` for the alias `cc`.
@@ -13,23 +14,42 @@ pub enum Case {
     Any,
 }
 
+impl Case {
+    /// The text with its names as they are looked up.
+    fn looked_up(self, text: &str) -> Cow<'_, str> {
+        match self {
+            Case::Exact => Cow::Borrowed(text),
+            Case::Any => Cow::Owned(text.to_ascii_lowercase()),
+        }
+    }
+}
+
+/// So much of a history is taken apart, the newest first: a module can't work for long, and this is
+/// more than enough to tell what somebody uses.
+const COUNTED: usize = 100 * 1024;
+
 /// These names with how often each begins a command among the lines of the history. `split` takes
 /// a line apart as the shell does.
 pub fn aliases<'a>(
     split: impl Fn(&str) -> Split,
     case: Case,
     defined: impl Iterator<Item = (String, String)>,
-    history: impl Iterator<Item = &'a str>,
+    history: impl DoubleEndedIterator<Item = &'a str>,
 ) -> Answer {
     let defined: HashMap<String, String> = defined.collect();
-    let key = |name: &str| match case {
-        Case::Exact => name.to_owned(),
-        Case::Any => name.to_lowercase(),
-    };
-    let mut used: HashMap<String, u32> = defined.keys().map(|name| (key(name), 0)).collect();
-    for line in history {
-        for word in split(line).commands.iter().filter_map(Words::name) {
-            if let Some(count) = used.get_mut(&key(word)) {
+    let mut used: HashMap<String, u32> =
+        defined.keys().map(|name| (case.looked_up(name).into_owned(), 0)).collect();
+    let mut left = COUNTED;
+    for line in history.rev() {
+        let line = case.looked_up(line);
+        // Most lines have none of the names in them, and to see that is quick.
+        let mut words = line.split(ends).filter(|word| !word.is_empty());
+        if line.len() > left || !words.any(|word| used.contains_key(word)) {
+            continue;
+        }
+        left -= line.len();
+        for word in split(&line).commands.iter().filter_map(Words::name) {
+            if let Some(count) = used.get_mut(word) {
                 *count += 1;
             }
         }
@@ -37,10 +57,18 @@ pub fn aliases<'a>(
     let alias = |(name, means): (&String, &String)| Alias {
         name: name.clone(),
         means: means.clone(),
-        used: used.get(&key(name)).copied().unwrap_or(0),
+        used: used.get(&*case.looked_up(name)).copied().unwrap_or(0),
         starts: starts(split(means)),
     };
     Answer::Aliases { aliases: defined.iter().map(alias).collect() }
+}
+
+/// Whether a name can't go on with this.
+fn ends(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t' | ';' | '|' | '&' | '(' | ')' | '<' | '>' | '{' | '}' | '`' | '"' | '\'' | '\\'
+    )
 }
 
 /// Its first command, from the program on.

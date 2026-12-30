@@ -42,8 +42,8 @@ pub enum Call {
     Open { shell: String, text: String },
     /// The commands of a line, each as its words. [`Answer::Split`].
     Split { shell: String, line: String },
-    /// The person's aliases, from what the shell's own command prints and the last megabyte of its
-    /// history. [`Answer::Aliases`].
+    /// The person's aliases, from what the shell's own command prints and the end of its history.
+    /// [`Answer::Aliases`].
     Aliases { shell: String, printed: String, history: String },
     /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
     /// have moved it), `root`. [`Answer::StartFiles`], or [`Answer::Unknown`] from a shell without any.
