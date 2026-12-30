@@ -25,7 +25,6 @@ fn call(call: Call) -> Answer {
         Call::Split { line, .. } => read(&line).0.into(),
         Call::Launch { session, env, .. } => Answer::Launch(Launch {
             env: BTreeMap::from([("PROMPT".to_owned(), prompt(&session, &env))]),
-            titles: vec!["cmd.exe".to_owned()],
             ..Launch::default()
         }),
         _ => Answer::Unknown,

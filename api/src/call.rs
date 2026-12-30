@@ -112,13 +112,8 @@ pub enum Answer {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Launch {
-    /// The first word, if it isn't the path: "-zsh".
-    pub name: Option<String>,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
-    /// The ends of titles that only name the shell, in any letter case: "pwsh.exe". The host shows its
-    /// own title for them.
-    pub titles: Vec<String>,
 }
 
 /// One command of a line, without quotes, redirections and the text of a heredoc.

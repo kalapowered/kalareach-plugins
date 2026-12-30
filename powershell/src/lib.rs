@@ -44,11 +44,9 @@ fn call(call: Call) -> Answer {
             printed::aliases(split, Case::Any, printed::pairs(&printed), history.lines())
         }
         Call::StartFiles { shell, os, folders, .. } => start::files(&shell, os, &folders),
-        Call::Launch { os: Os::Windows, path, .. } => Answer::Launch(Launch {
+        Call::Launch { os: Os::Windows, .. } => Answer::Launch(Launch {
             // It would greet the person again in the same window.
             args: vec!["-NoLogo".to_owned()],
-            // It names the window after its own file, again after every program that it runs.
-            titles: path.rsplit(['\\', '/']).next().map(str::to_owned).into_iter().collect(),
             ..Launch::default()
         }),
         _ => Answer::Unknown,
@@ -96,20 +94,5 @@ mod tests {
             assert!(open("pwsh", text) && !open("powershell", text));
         }
         assert!(open("powershell", "ls |\n"));
-    }
-    #[test]
-    fn a_title_that_ends_in_its_file_says_nothing() {
-        let launch = Call::Launch {
-            os: Os::Windows,
-            session: "abc234".to_owned(),
-            path: r"C:\Program Files\PowerShell\7\pwsh.exe".to_owned(),
-            login: false,
-            env: Default::default(),
-        };
-        let Answer::Launch(launch) = call(launch) else { panic!("no launch") };
-        assert_eq!(
-            (launch.args, launch.titles),
-            (vec!["-NoLogo".to_owned()], vec!["pwsh.exe".to_owned()])
-        );
     }
 }

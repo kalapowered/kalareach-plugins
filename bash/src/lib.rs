@@ -27,10 +27,9 @@ fn call(call: Call) -> Answer {
     }
 }
 
-/// Its windows are login shells, and their profile would go to the home folder. Left alone, the title
-/// of the window is the file of the shell.
+/// Its windows are login shells, and their profile would go to the home folder.
 fn git_bash(login: bool) -> Launch {
-    let mut launch = Launch { titles: vec!["bash.exe".to_owned()], ..Launch::default() };
+    let mut launch = Launch::default();
     if login {
         launch.args = vec!["--login".to_owned(), "-i".to_owned()];
         launch.env.insert("CHERE_INVOKING".to_owned(), "1".to_owned());
