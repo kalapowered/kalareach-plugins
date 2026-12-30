@@ -24,8 +24,7 @@ fn a_phone_allows_denies_and_says_always() {
     scene.kr.say(&run("touch one.txt && echo made"));
     scene.to("the dialog stands");
     let ask = scene.asked();
-    let AskWhat::Permission { kind, detail, .. } = &ask.what else { panic!("{ask:?}") };
-    assert_eq!(*kind, Kind::Command);
+    let AskWhat::Permission { detail, .. } = &ask.what else { panic!("{ask:?}") };
     assert!(detail.starts_with("touch one.txt && echo made"), "{detail}");
     scene.kr.answer(&ask.id, Answer::Allow { always: None });
 
@@ -80,7 +79,16 @@ fn the_desk_answers_and_the_phones_hear_how() {
     scene.to("stopped");
     assert_eq!(
         scene.in_short(),
-        ["me", "ran", "asked -> Allowed", "claude", "me", "ran, stopped", "asked -> Denied at the computer", "note: Stopped."]
+        [
+            "me",
+            "ran",
+            "asked -> Allowed",
+            "claude",
+            "me",
+            "ran, stopped",
+            "asked -> Denied at the computer",
+            "note: Stopped."
+        ]
     );
     let kr = scene.finish();
     let how: Vec<_> = kr.unasked.iter().map(|(_, how)| format!("{how:?}")).collect();
@@ -97,8 +105,7 @@ fn an_edit_and_a_new_file_show_what_they_change() {
          notes.md with the one line \"High water\". Then say done.",
     );
     let edit = scene.until_answer();
-    let AskWhat::Permission { kind, detail, .. } = &edit.what else { panic!("{edit:?}") };
-    assert_eq!(*kind, Kind::Change);
+    let AskWhat::Permission { detail, .. } = &edit.what else { panic!("{edit:?}") };
     assert_eq!(detail, "/home/me/rec/edits/tides.py");
     // The host makes the diff itself, with the whole lines of the file.
     let files = edit.files.clone().unwrap();
@@ -136,8 +143,7 @@ fn a_cell_of_a_notebook_is_a_change_too() {
          print('high'). Then say done.",
     );
     let ask = scene.until_answer();
-    let AskWhat::Permission { kind, diff, .. } = &ask.what else { panic!("{ask:?}") };
-    assert_eq!(*kind, Kind::Change);
+    let AskWhat::Permission { diff, .. } = &ask.what else { panic!("{ask:?}") };
     assert!(diff.as_ref().is_some_and(|diff| diff.contains("print('high')")), "{diff:?}");
     scene.kr.answer(&ask.id, Answer::Allow { always: None });
     scene.finish();
@@ -225,8 +231,7 @@ fn a_plan_is_sent_back_with_words_and_the_next_one_goes_ahead() {
          nothing, check nothing.",
     );
     let plan = scene.until_answer();
-    let AskWhat::Permission { kind, always, .. } = &plan.what else { panic!("{plan:?}") };
-    assert_eq!(*kind, Kind::Plan);
+    let AskWhat::Permission { always, .. } = &plan.what else { panic!("{plan:?}") };
     assert!(!always.is_empty());
     let say = Some("Call it ebb() instead.".to_owned());
     scene.kr.answer(&plan.id, Answer::Deny { say });
@@ -361,10 +366,11 @@ fn an_update_from_before_the_plugin_loses_nothing() {
     scene.kr.restart();
     scene.kr.pass(Duration::from_secs(1));
     assert_eq!(scene.in_short(), rows);
-    assert!(scene.kr.shows.commands.iter().flatten().any(|button| button.id == "model"));
     assert!(scene.kr.answer_to_what_it_saw(&ask, Answer::Allow { always: None }));
     scene.to("denied with words");
     assert_eq!(scene.in_short(), ["me", "ran", "asked -> Allowed", "claude"]);
+    // It knows where Claude Code runs without a new hook, and so has its lists.
+    assert!(scene.kr.shows.commands.iter().flatten().any(|button| button.id == "model"));
 }
 
 #[test]
