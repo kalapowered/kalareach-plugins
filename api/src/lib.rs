@@ -565,11 +565,14 @@ pub enum Want {
     Type(Type),
 
     // ---- Hooks
-    /// Prints the tail, which is JSON, as the hook's answer. Without a tail the hook prints nothing and ends. Words
-    /// once, and only after [`Event::Answer`] for the [`Ask`] that names this hook: several can wait
-    /// at the same time, and a yes is for one of them. What needs nobody stands in the manifest.
+    /// Prints the tail, which is JSON, as the hook's answer. Without a tail the hook prints nothing and
+    /// ends. Words once, and only `on` the [`On::Answer`] to an [`Ask`] that names this hook: several
+    /// can wait at the same time, a question can change, and a yes is for one of them. Once that is
+    /// over they fail with [`Error::NotSent`]. What needs nobody stands in the manifest.
     Print {
         hook: String,
+        #[serde(default)]
+        on: On,
     },
     /// The hook isn't about this process. Another instance gets it, a new one if need be.
     PassOn {

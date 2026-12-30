@@ -3,7 +3,8 @@
 //! Hooks: the program starts `kr hook` by itself when something happens in it, and that one waits
 //! for a word where it asks for one.
 
-use crate::api::{self, Want};
+use crate::api::{self, On, Want};
+use crate::ask::Reply;
 use crate::host;
 use crate::instance::{HERE, Over};
 use serde::Serialize;
@@ -51,23 +52,23 @@ impl HookReply {
         HookReply { hook: about.id.clone(), open: about.waits, over: heard }
     }
 
-    /// Gives the hook what to print, as JSON. Only after a person has answered the question of this
+    /// Gives the hook what to print, as JSON, because of a person's answer to the question of this
     /// hook ([`crate::api::talk::Ask::hook`]). Whether it has printed that, so that the program has
-    /// it: None where nobody can say.
-    pub async fn send(mut self, value: impl Serialize) -> Option<bool> {
+    /// it: false also when the answer had ended by then, None where nobody can say.
+    pub async fn send(mut self, answer: &Reply, value: impl Serialize) -> Option<bool> {
         // Dropped as it is, it lets the hook go on without a word.
         let Ok(words) = serde_json::to_vec(&value) else { return Some(false) };
         if !self.open {
             return Some(false);
         }
         self.open = false;
-        let hook = self.hook.clone();
+        let (hook, on) = (self.hook.clone(), answer.on());
         // A task of its own, so that it goes on when nobody waits for us any more.
         crate::spawn(async move {
-            let printed = host::done(Want::Print { hook: hook.clone() }, &words).await;
+            let printed = host::done(Want::Print { hook: hook.clone(), on }, &words).await;
             // `kr` didn't take it, and the program still waits: it asks at the computer then.
             if printed.is_err() {
-                host::tell(Want::Print { hook }, &[]);
+                host::tell(Want::Print { hook, on: On::Nobody }, &[]);
             }
         });
         match *self.over.wait_for(|over| *over != Over::NotYet).await.ok()? {
@@ -87,7 +88,7 @@ impl HookReply {
 impl Drop for HookReply {
     fn drop(&mut self) {
         if self.open && *self.over.borrow() == Over::NotYet {
-            host::tell(Want::Print { hook: self.hook.clone() }, &[]);
+            host::tell(Want::Print { hook: self.hook.clone(), on: On::Nobody }, &[]);
         }
     }
 }

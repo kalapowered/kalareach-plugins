@@ -395,11 +395,53 @@ fn a_hook_gets_no_yes_that_nobody_said() {
         while let Some(event) = started.events.next().await {
             if let Event::Hook(hook) = event {
                 let _ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
-                hook.reply.send(json!({ "allow": true })).await;
+                let another = started.cx.ask(ask("two", None)).reply().await.unwrap();
+                hook.reply.send(&another, json!({ "allow": true })).await;
             }
         }
     }
-    kr!(task).hook("May", &json!({}));
+    let mut kr = kr!(task);
+    kr.hook("May", &json!({}));
+    kr.answer("two", YES);
+}
+
+#[test]
+fn words_for_a_hook_are_for_the_question_that_was_answered_and_come_in_time() {
+    /// Keeps the first yes, asks something else for the same hook, and then says the first one.
+    async fn keeps_it(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Hook(hook) = event else { continue };
+            let first = ask("one", Some(hook.about.id.clone()));
+            let second = Ask { what: permission("make install"), ..first.clone() };
+            let yes = started.cx.ask(first).reply().await.unwrap();
+            let no = started.cx.ask(second).reply().await.unwrap();
+            let printed = hook.reply.send(&yes, json!({ "allow": true })).await;
+            no.printed(printed, "It asks at the computer.");
+        }
+    }
+    let mut kr = kr!(keeps_it);
+    let hook = kr.hook("May", &json!({}));
+    kr.answer("one", YES);
+    kr.answer("one", Answer::Deny { say: None });
+    // Without a word, so the program asks by itself.
+    assert_eq!(kr.print_of(&hook), Some(&b""[..]));
+    assert!(matches!(kr.answered.last(), Some((_, Taken::Refused { .. }))), "{:?}", kr.answered);
+
+    /// By then the phone has said that nobody knows.
+    async fn is_slow(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Hook(hook) = event else { continue };
+            let mut ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
+            let yes = ticket.reply().await.unwrap();
+            sleep(Duration::from_secs(15)).await;
+            assert_eq!(hook.reply.send(&yes, json!({ "allow": true })).await, Some(false));
+        }
+    }
+    let mut kr = kr!(is_slow);
+    let hook = kr.hook("May", &json!({}));
+    kr.answer("one", YES);
+    kr.pass(Duration::from_secs(16));
+    assert_eq!(kr.print_of(&hook), Some(&b""[..]));
 }
 
 #[test]
@@ -409,7 +451,8 @@ fn a_question_goes_on_after_a_restart_with_the_same_hook() {
             let Event::Hook(hook) = event else { continue };
             let mut ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
             let answer = ticket.reply().await.unwrap();
-            answer.printed(hook.reply.send("yes").await, "It has gone on.");
+            let printed = hook.reply.send(&answer, "yes").await;
+            answer.printed(printed, "It has gone on.");
         }
     }
     let mut kr = kr!(task);

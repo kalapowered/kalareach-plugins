@@ -156,7 +156,6 @@ pub struct Kr {
     /// The questions whose answer the plugin has, and has said nothing about.
     answering: HashMap<String, (u64, Instant)>,
     /// The hooks that may print words, because a person has answered.
-    may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
     joined: Option<u64>,
     /// The plain program runs in the place of its stand-in.
@@ -323,7 +322,6 @@ impl Kr {
             early: Vec::new(),
             seen: HashMap::new(),
             answering: HashMap::new(),
-            may_print: HashSet::new(),
             streams: BTreeMap::new(),
             joined: None,
             plainly: false,
@@ -434,7 +432,6 @@ impl Kr {
         }
         self.early_words.clear();
         self.answering.clear();
-        self.may_print.clear();
         self.asked_before = self.asks.iter().map(|ask| ask.id.clone()).collect();
         self.asks_end = (!self.asks.is_empty()).then(|| Instant::now() + ASKS);
         self.begin();
@@ -457,8 +454,6 @@ impl Kr {
         for event in &mut events {
             if let Event::Answer { ask, of, .. } = event {
                 *of = self.asked[ask];
-                let open = self.asks.iter().find(|open| open.id == *ask);
-                self.may_print.extend(open.and_then(|open| open.hook.clone()));
                 self.answering.insert(ask.clone(), (self.count, Instant::now()));
             }
         }
@@ -753,7 +748,6 @@ impl Kr {
             self.early.push((seen.id.clone(), answer));
             return true;
         }
-        self.may_print.extend(seen.hook.clone());
         let of = self.asked[&seen.id];
         self.event(Event::Answer { ask: seen.id.clone(), of, answer }, &[]);
         true
@@ -1176,7 +1170,6 @@ impl Kr {
                 if let Some((of, answer)) = early.map(|at| self.early.remove(at)) {
                     // An answer to other words counts for nothing.
                     if !changed {
-                        self.may_print.extend(ask.hook.clone());
                         self.tell(Event::Answer { ask: of, of: id, answer });
                     }
                 }
@@ -1185,7 +1178,6 @@ impl Kr {
                     let text = "The question changed. Look again.".to_owned();
                     let how = Taken::Refused { text, over: false };
                     self.answered.push((ask.id.clone(), how));
-                    self.may_print.retain(|hook| Some(hook) != ask.hook.as_ref());
                 }
                 match self.asks.iter_mut().find(|open| open.id == ask.id) {
                     Some(open) => *open = ask,
@@ -1200,6 +1192,12 @@ impl Kr {
                     self.answering.remove(&ask);
                     self.unasked.push((ask, how));
                 }
+                self.reply(id, Reply::Done);
+            }
+            // It reads differently by now, and its phone has heard so.
+            Want::Answered { ask, of, .. }
+                if self.asked.get(&ask).is_some_and(|last| *last > of) =>
+            {
                 self.reply(id, Reply::Done);
             }
             Want::Answered { ask, of, how } => {
@@ -1233,18 +1231,24 @@ impl Kr {
                 let typed = self.types(&how, tail);
                 self.reply(id, Reply::Typed(typed));
             }
-            Want::Print { hook } => {
-                assert!(
-                    tail.is_empty() || self.may_print.contains(&hook),
-                    "words for {hook}, and no person has answered its question"
-                );
+            Want::Print { hook, on } => {
+                if !tail.is_empty() {
+                    let asks = |open: &Ask| open.hook.as_ref() == Some(&hook);
+                    let mine = matches!(&on, On::Answer { ask, .. }
+                        if self.asks.iter().any(|open| open.id == *ask && asks(open)));
+                    assert!(mine, "words for {hook}, and no person has answered its question");
+                    if self.over(&on).is_some() {
+                        return self.fail(id, Error::NotSent, "nobody waits for that any more");
+                    }
+                }
                 let waits = self.hooks.iter().position(|(one, _)| one.id == hook);
                 if let Some(at) = waits {
                     self.hooks.remove(at);
-                    self.printed.push((hook.clone(), tail));
+                    self.printed.push((hook.clone(), tail.clone()));
                 }
                 self.reply(id, Reply::Done);
-                self.tell(Event::HookOver { hook, printed: Some(waits.is_some()) });
+                let printed = Some(waits.is_some() && !tail.is_empty());
+                self.tell(Event::HookOver { hook, printed });
             }
             Want::PassOn { hook } => {
                 self.hooks.retain(|(one, _)| one.id != hook);

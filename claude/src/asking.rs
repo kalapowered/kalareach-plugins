@@ -628,8 +628,7 @@ async fn wait(
                     let (input, ways) = (&event["tool_input"], &event["permission_suggestions"]);
                     let output = ask::output(&reply.answer, tool, input, ways, &back);
                     let words = ask::in_words(&reply.answer);
-                    let came = Instant::now();
-                    match asks.reply.send(output).await {
+                    match asks.reply.send(&reply, output).await {
                         Some(true) => {
                             reply.taken();
                             End::Taken(words)
