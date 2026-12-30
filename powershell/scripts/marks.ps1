@@ -14,7 +14,7 @@ $global:__kr = @{
     # The programs that some variables are hidden from, and these as `NAME=value`.
     Hides = @(& { $args } {hides})
     Read = $function:PSConsoleHostReadLine; Prompt = $null; Ran = $false; Folder = ''
-    Aside = $null; Cursor = 0; Back = $false; Kept = $null
+    Aside = $null; Stood = $null; Cursor = 0; Back = $false; Kept = $null
     # What is there before the person's profile runs, which is not theirs.
     Aliases = [Collections.Generic.HashSet[string]]::new([string[]]@((Get-Alias).Name))
     Functions = [Collections.Generic.HashSet[string]]::new([string[]]@((Get-ChildItem Function:).Name))
@@ -128,7 +128,7 @@ function global:__kr_hook {
         # It may show whether the last command worked.
         if (-not $ok) { Write-Error 'kr' -ErrorAction Ignore }
         $text = & $global:__kr.Prompt
-        "$($text -join '')$(__kr_mark "133;B;aid=$env:KR_SESSION;aside=1")"
+        "$($text -join '')$(__kr_mark "133;B;aid=$env:KR_SESSION;aside=1;wipe=1")"
     }
 
     # The phone sends this key, which no keyboard has, before a command of its own.
@@ -151,11 +151,26 @@ function global:__kr_hook {
         # kr types it only once this has said that nothing else stands there.
         [Console]::Write((__kr_mark "133;S;aid=$env:KR_SESSION"))
     }
-    Set-PSReadLineKeyHandler -Chord F24 -ScriptBlock $aside
-    switch ((Get-PSReadLineOption).EditMode) {
-        Vi { Set-PSReadLineKeyHandler -Chord F24 -ViMode Command -ScriptBlock $aside }
-        # There a lone Esc waits for the key after it.
-        Emacs { Set-PSReadLineKeyHandler -Chord 'Escape,F24' -ScriptBlock $aside }
+    # And this one after a Stop: PowerShell may have read the start of a line that the Stop took back.
+    # It throws away what was typed since a line from before came back.
+    $wipe = {
+        [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+        if ((Get-PSReadLineOption).EditMode -eq 'Vi') {
+            [Microsoft.PowerShell.PSConsoleReadLine]::ViInsertMode()
+        }
+        if ($global:__kr.Stood) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert($global:__kr.Stood)
+            [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($global:__kr.Cursor)
+        }
+        [Console]::Write((__kr_mark "133;W;aid=$env:KR_SESSION"))
+    }
+    foreach ($key in @(@('F24', $aside), @('F23', $wipe))) {
+        Set-PSReadLineKeyHandler -Chord $key[0] -ScriptBlock $key[1]
+        switch ((Get-PSReadLineOption).EditMode) {
+            Vi { Set-PSReadLineKeyHandler -Chord $key[0] -ViMode Command -ScriptBlock $key[1] }
+            # There a lone Esc waits for the key after it.
+            Emacs { Set-PSReadLineKeyHandler -Chord "Escape,$($key[0])" -ScriptBlock $key[1] }
+        }
     }
     # The line comes back at the next prompt, once that one waits for keys.
     $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -Action {
@@ -163,6 +178,7 @@ function global:__kr_hook {
             $global:__kr.Back = $false
             [Microsoft.PowerShell.PSConsoleReadLine]::Insert($global:__kr.Aside)
             [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($global:__kr.Cursor)
+            $global:__kr.Stood = $global:__kr.Aside
             $global:__kr.Aside = $null
         }
     }
@@ -180,7 +196,7 @@ function global:__kr_hook {
     __kr_path
 
     # This prompt is drawn already.
-    [Console]::Write("$(__kr_folder)$(__kr_mark "133;B;aid=$env:KR_SESSION;aside=1")")
+    [Console]::Write("$(__kr_folder)$(__kr_mark "133;B;aid=$env:KR_SESSION;aside=1;wipe=1")")
 }
 
 function global:PSConsoleHostReadLine {
@@ -190,6 +206,7 @@ function global:PSConsoleHostReadLine {
         Remove-Item function:__kr_hook
     }
     $global:__kr.Back = $null -ne $global:__kr.Aside
+    $global:__kr.Stood = $null
     # PSReadLine shows whether the last command worked.
     if (-not $ok) { Write-Error 'kr' -ErrorAction Ignore }
     $line = & $global:__kr.Read

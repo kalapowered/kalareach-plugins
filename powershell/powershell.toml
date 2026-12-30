@@ -34,6 +34,10 @@ scripts = [
 [shell.aside_keys]
 windows = "\u001b[135;0;0;1;0;1_\u001b[135;0;0;0;0;1_"
 
+# F23 throws away what stands there after a Stop.
+[shell.wipe_keys]
+windows = "\u001b[134;0;0;1;0;1_\u001b[134;0;0;0;0;1_"
+
 # Lets scripts that are on this computer run, where nobody has decided about that. Windows comes
 # without it for PowerShell 5.1, and a profile would be an error in every window. A policy that
 # somebody chose stays. In the constrained language that some companies set, ours can't run.

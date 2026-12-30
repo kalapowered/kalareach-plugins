@@ -42,12 +42,17 @@ if not set -q __kr_marks
     end
 
     function __kr_command --on-event fish_preexec
+        set -e __kr_told
         __kr_quiet "$argv[1]"
         printf '\e]133;C;cmdline_url=%s;aid=%s\a' (string escape --style=url -- "$argv[1]") "$KR_SESSION"
     end
 
     function __kr_command_over --on-event fish_postexec
-        printf '\e]133;D;%s;aid=%s\a' $status "$KR_SESSION"
+        __kr_over $status
+    end
+
+    function __kr_over
+        printf '\e]133;D;%s;aid=%s\a' $argv[1] "$KR_SESSION"
         __kr_restore
     end
 
@@ -92,7 +97,13 @@ if not set -q __kr_marks
                 # The mark after the prompt has to come from inside it.
                 function fish_prompt
                     __kr_their_prompt
-                    printf '\e]133;B;aid=%s;aside=1\a' "$KR_SESSION"
+                    # Ctrl+C in the moment after a command ends the events that tell of its end and of
+                    # this prompt.
+                    if not set -q __kr_told
+                        __kr_over 130
+                        __kr_prompt
+                    end
+                    printf '\e]133;B;aid=%s;aside=1;wipe=1\a' "$KR_SESSION"
                 end
             end
             # Where installed programs are found from: this shell's PATH, without our own folder.
@@ -117,7 +128,12 @@ if not set -q __kr_marks
             printf '\e]7;file://%s%s\a' "$hostname" (string escape --style=url -- "$PWD")
         end
         printf '\e]133;A;aid=%s\a' "$KR_SESSION"
+        set -g __kr_told 1
+        set -g __kr_stood ''
+        set -g __kr_stood_at 0
         if set -q __kr_saved
+            set -g __kr_stood $__kr_saved
+            set -g __kr_stood_at $__kr_cursor
             commandline -r -- $__kr_saved
             commandline -C $__kr_cursor
             set -e __kr_saved
@@ -128,6 +144,7 @@ if not set -q __kr_marks
     # That one is typed letter by letter, so vi keys must not be left where letters are commands. kr
     # types it only once this has said that nothing else stands there.
     function __kr_aside
+        __kr_stands
         # Its lines one by one, as fish drops the last of the new lines at the end of a text.
         set -l line (commandline)
         if test -n "$line"
@@ -139,7 +156,36 @@ if not set -q __kr_marks
         bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
         printf '\e]133;S;aid=%s\a' "$KR_SESSION"
     end
+
+    # Throws away what was typed at this prompt, after a Stop from a phone: fish may have read the start
+    # of a line that the Stop took back.
+    function __kr_wipe
+        commandline -r ''
+        bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
+        # A Ctrl+C that came while fish was busy waits in it until the next signal. It would then drop
+        # what the person types by then, so that signal comes now. This one does nothing else.
+        set -g __kr_wiping 1
+        command sh -c '(sleep 0.02; kill -URG $1) >/dev/null 2>&1 &' sh $fish_pid
+    end
+
+    # The line that had been put aside, once that Ctrl+C can't take it any more.
+    function __kr_stands
+        set -q __kr_wiping; or return
+        set -e __kr_wiping
+        test -z "$__kr_stood"; and return
+        commandline -r -- $__kr_stood
+        commandline -C $__kr_stood_at
+    end
+
+    # Then kr hears that the prompt is clean.
+    function __kr_wiped --on-signal URG
+        set -q __kr_wiping; or return 0
+        __kr_stands
+        printf '\e]133;W;aid=%s\a' "$KR_SESSION"
+    end
+
     for mode in default insert visual replace replace_one operator
         bind -M $mode \e\[57999u __kr_aside
+        bind -M $mode \e\[57990u __kr_wipe
     end
 end

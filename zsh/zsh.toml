@@ -29,6 +29,12 @@ scripts = [
 mac = "\u001b[57999u"
 linux = "\u001b[57999u"
 
+# The same for what stands there after a Stop: its own key, behind a space for a Ctrl-C that the shell
+# hasn't noticed yet, and behind the end of a paste.
+[shell.wipe_keys]
+mac = " \u001b[201~\u001b[57990u"
+linux = " \u001b[201~\u001b[57990u"
+
 # The zero byte keeps apart what `.zshenv` may print.
 [shell.tells]
 ZDOTDIR = ['-c', 'printf "\0%s" "$ZDOTDIR"']

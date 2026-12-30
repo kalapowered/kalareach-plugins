@@ -29,3 +29,10 @@ scripts = [
 [shell.aside_keys]
 mac = "\u001b[57999u"
 linux = "\u001b[57999u"
+
+# The same for what stands there after a Stop: its own key, behind a space for a Ctrl-C that the shell
+# hasn't noticed yet, and behind the end of a paste. In between stands an answer of the terminal: fish
+# is deaf to keys while it waits for that, and the Stop threw it away.
+[shell.wipe_keys]
+mac = " \u001b[201~\u001b[?6c\u001b[57990u"
+linux = " \u001b[201~\u001b[?6c\u001b[57990u"

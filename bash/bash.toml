@@ -31,6 +31,13 @@ mac = "\u001b[57999u"
 linux = "\u001b[57999u"
 windows = "\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;53;1;0;1_\u001b[0;0;55;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;117;1;0;1_"
 
+# The same for what stands there after a Stop: its own key, behind a space for a Ctrl-C that the shell
+# hasn't noticed yet, and behind the end of a paste.
+[shell.wipe_keys]
+mac = " \u001b[201~\u001b[57990u"
+linux = " \u001b[201~\u001b[57990u"
+windows = "\u001b[0;0;32;1;0;1_\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;50;1;0;1_\u001b[0;0;48;1;0;1_\u001b[0;0;49;1;0;1_\u001b[0;0;126;1;0;1_\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;53;1;0;1_\u001b[0;0;55;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;48;1;0;1_\u001b[0;0;117;1;0;1_"
+
 [[shell.kinds]]
 name = 'bash'
 title = 'Git Bash'

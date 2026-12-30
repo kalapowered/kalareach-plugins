@@ -4,6 +4,7 @@
 
 (( ${+__kr_marks} )) && return 0
 typeset -g __kr_marks=1 __kr_ran=0 __kr_pwd= __kr_esc_was= __kr_going= __kr_put= __kr_spelt=
+typeset -g __kr_told= __kr_wiping= __kr_stood= __kr_stood_at=0
 # A shell started inside this one finds it set, and hands nothing over as the session's own.
 [[ ${KR_SHELL-} == $KR_SESSION:* ]] || export KR_SHELL=$KR_SESSION:$$
 typeset -ga __kr_kept=()
@@ -84,10 +85,12 @@ __kr_precmd() {
   __kr_path
   __kr_drawn
   print -n "\e]133;A;aid=$KR_SESSION\a"
+  __kr_told=1
 }
 
 __kr_preexec() {
   local REPLY
+  __kr_told=
   __kr_spells
   __kr_quiet "$3"
   __kr_encode "${1:-$3}"
@@ -96,6 +99,11 @@ __kr_preexec() {
 }
 
 __kr_line_ready() {
+  # Ctrl+C while the prompt is made ends the hooks before it, and with them ours.
+  if [[ -z $__kr_told && $CONTEXT == start ]]; then
+    __kr_return 130
+    __kr_precmd >$TTY
+  fi
   # zsh has drawn by now what stands there already, such as a line that was put aside.
   local typed=$PREBUFFER$BUFFER
   # What was put aside is back. Where more is to be read already, such as the second line of what a
@@ -108,7 +116,12 @@ __kr_line_ready() {
       typeset -g __kr_put=
     fi
   fi
-  print -n "\e]133;B;aid=$KR_SESSION;aside=1${typed:+;typed=1}\a" >$TTY
+  typeset -g __kr_stood=$BUFFER __kr_stood_at=$CURSOR
+  print -n "\e]133;B;aid=$KR_SESSION;aside=1;wipe=1${typed:+;typed=1}\a" >$TTY
+  if [[ -n $__kr_wiping ]]; then
+    typeset -g __kr_wiping=
+    __kr_wiped
+  fi
   if [[ -n $__kr_going ]]; then
     typeset -g __kr_going=
     # Not where something else put a line there, as `print -z` does. kr asks once more.
@@ -139,6 +152,23 @@ __kr_aside() {
   fi
   __kr_gone
 }
+
+# Throws away what was typed at this prompt, after a Stop from a phone: zsh may have read the start of
+# a line that the Stop took back.
+__kr_wipe() {
+  zle -K main
+  if [[ -n $PREBUFFER ]]; then
+    # A line that goes on is dropped as a whole, and this is said at the prompt that comes then.
+    typeset -g __kr_wiping=1
+    zle .send-break
+    return
+  fi
+  REGION_ACTIVE=0
+  BUFFER=$__kr_stood CURSOR=$__kr_stood_at
+  __kr_wiped
+}
+
+__kr_wiped() { print -n "\e]133;W;aid=$KR_SESSION\a" >$TTY }
 
 # zsh asks nothing about the spelling of the phone's line: the next one would be the answer.
 __kr_gone() {
@@ -188,10 +218,14 @@ __kr_first_prompt() {
   zmodload zsh/zle
   autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init __kr_line_ready
   zle -N __kr_aside
+  zle -N __kr_wipe
   zle -N __kr_esc_esc
   local map
   for map in emacs viins vicmd; do
     bindkey -M $map '\e[57999u' __kr_aside
+    bindkey -M $map '\e[57990u' __kr_wipe
+    # The end of a paste stands before that key, and would ring where there is none.
+    bindkey -M $map -s '\e[201~' ''
   done
   # Behind a vi command that waits for a movement: that is cancelled first. zsh 5.0 has no such keys.
   bindkey -M viopp -s '\e[57999u' '\e\e[57999u' 2>/dev/null

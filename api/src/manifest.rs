@@ -237,6 +237,10 @@ pub struct Shell {
     /// The keys that put a half-typed line aside for one of ours, as bytes, by system (`mac`, `linux`,
     /// `windows`). The shell says by itself whether it can.
     pub aside_keys: BTreeMap<String, String>,
+    /// The keys that throw away what was typed at its prompt, after a Stop from a phone. A Ctrl-C
+    /// that the shell hasn't noticed yet takes the key behind it, so they begin with a space. They
+    /// also end a paste that was cut off.
+    pub wipe_keys: BTreeMap<String, String>,
     /// Its prompt never reads line by line.
     pub edits: bool,
     /// What it asks with (y/n) is answered with Enter.

@@ -7,7 +7,7 @@
 # A shell started inside this one finds it set, and hands nothing over as the session's own.
 [[ ${KR_SHELL-} == "$KR_SESSION":* ]] || export KR_SHELL=$KR_SESSION:$$
 __kr_marks=1 __kr_installed= __kr_ran=0 __kr_waiting= __kr_saved= __kr_point=0 __kr_pwd=
-__kr_number= __kr_line= __kr_history=
+__kr_number= __kr_line= __kr_history= __kr_stood= __kr_stood_at=0
 __kr_c=('' '' ';more=1')
 __kr_in_path __kr_shims {root}/shims
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
@@ -147,6 +147,8 @@ __kr_first() {
 
 # Last in PROMPT_COMMAND, right before the prompt.
 __kr_last() {
+  # Ctrl+C ends what runs in PROMPT_COMMAND, and bash goes on behind it.
+  ((!__kr_ran)) || __kr_first 130 || :
   if [[ $PWD != "$__kr_pwd" ]]; then
     __kr_pwd=$PWD
     local REPLY folder=$PWD
@@ -156,6 +158,8 @@ __kr_last() {
     printf '\033]7;file://%s%s\007' "${HOSTNAME-}" "$REPLY"
   fi
   __kr_path
+  # Before the mark: Ctrl+C can end this function at any point.
+  __kr_waiting=1
   printf '\033]133;A;aid=%s\007' "$KR_SESSION"
   # Once a key has run a function, bash 3.2 shows PS1 also where a line goes on. So there the mark says
   # whether PS1 has been shown before since this, and the history has got a line since then, which it
@@ -165,10 +169,11 @@ __kr_last() {
   [[ -n $__kr_new ]] || more='${__kr_c[(__kr_more=__kr_drawn++*(__kr_fixed<1)?HISTCMD>__kr_at:(__kr_at=HISTCMD)*0)*2]}'
   case ${PS1-} in
     *'133;B'*) ;;
-    *) PS1="${PS1-}"'\[\033]133;B;aid='"$KR_SESSION"';aside=1;ps1=${__kr_marks-}'"$more"'\007\]' ;;
+    *) PS1="${PS1-}"'\[\033]133;B;aid='"$KR_SESSION"';aside=1;wipe=1;ps1=${__kr_marks-}'"$more"'\007\]' ;;
   esac
   # And what bash shows where a line goes on, which says so to kr and to __kr_empty.
-  __kr_more=0 __kr_later= __kr_drawn=0
+  [[ -n $__kr_new || -z $__kr_stood ]] || __kr_clears
+  __kr_stood= __kr_stood_at=0 __kr_more=0 __kr_later= __kr_drawn=0
   case ${PS2-} in
     *'133;P'*) ;;
     *) PS2='\[\033]133;P;k=s${__kr_c[__kr_more=1]};aid='"$KR_SESSION"'\007\]'"${PS2-}" ;;
@@ -180,7 +185,6 @@ __kr_last() {
     [[ -n $__kr_new ]] || { __kr_saved= && bind -m emacs '"\e[0n": "\e[57992u\e[57994u\e[57993u\e[57996u\C-x\C-]"'; }
     printf '\033[5n'
   fi
-  __kr_waiting=1
 }
 
 # What kr stands in front of comes first, so that it is connected however it is started.
@@ -216,7 +220,21 @@ __kr_back() {
   # What was typed since, while the phone's command ran, goes on behind it. An older bash counts
   # bytes here and a newer one letters, and both stop at the end.
   [[ -z $READLINE_LINE ]] || __kr_point=$((4 * (${#__kr_saved} + ${#READLINE_LINE})))
+  __kr_stood=$__kr_saved __kr_stood_at=$__kr_point
   READLINE_LINE=$__kr_saved$READLINE_LINE READLINE_POINT=$__kr_point __kr_saved=
+}
+
+# Throws away what was typed at this prompt, after a Stop from a phone: bash may have read the start of
+# a line that the Stop took back. Where a line goes on its start would stay, and kr presses Ctrl+C.
+__kr_wipe() {
+  ((!__kr_more)) || return 0
+  READLINE_LINE=$__kr_stood READLINE_POINT=$__kr_stood_at
+  __kr_wiped
+}
+
+__kr_wiped() {
+  ((!__kr_more)) || return 0
+  printf '\033]133;W;aid=%s\007' "$KR_SESSION"
 }
 
 __kr_flag() {
@@ -224,23 +242,39 @@ __kr_flag() {
   __kr_empty
 }
 
+# In bash 3.2 the line that was put aside is back.
 __kr_unbind() {
   bind '"\e[0n": redraw-current-line'
+  __kr_stood=1
+  __kr_clears '\e[57994u\e[57989u\e[57993u'
+}
+
+# What clears the line in bash 3.2. $1 brings back the one that was put aside, the last but one that
+# was killed.
+__kr_clears() {
+  bind -m emacs '"\e[57990u": "\e[57996u#\e[57995u'"${1-}"'\C-x\C-w"'
 }
 
 __kr_bind() {
   local map
+  # The end of a paste stands before the key after a Stop, and would ring where there is none.
+  for map in emacs vi-insert vi-command; do
+    bind -m "$map" '"\e[201~": ""'
+  done
   if [[ -n $__kr_new ]]; then
     for map in emacs vi-insert vi-command; do
       bind -m "$map" -x '"\e[57998u": __kr_aside'
+      bind -m "$map" -x '"\e[57991u": __kr_wipe'
       bind -m "$map" -x '"\e[0n": __kr_back'
       # Through a key of its own, as bash finds no function for one that ended a history search.
       bind -m "$map" '"\e[57999u": "\e[57998u"'
+      bind -m "$map" '"\e[57990u": "\e[57991u"'
     done
     # What comes behind it is typed letter by letter, so vi keys must not be left where letters are
     # commands. And with the usual keys, a lone Esc still waits for the key after it.
     bind -m emacs '"\e\e[57999u": "\e[57998u"'
     bind -m vi-command '"\e[57999u": "\e[57997u\e[57998u"'
+    bind -m vi-command '"\e[57990u": "\e[57997u\e[57991u"'
     bind -m vi-command '"\e[57997u": vi-insertion-mode'
     # Behind a vi command that waits for a movement, which takes the Esc.
     bind -m vi-command '"[57999u": "\e[57997u\e[57998u"'
@@ -252,6 +286,7 @@ __kr_bind() {
     bind -m emacs '"\e[57996u": end-of-line'
     bind -m emacs '"\e[57995u": kill-whole-line'
     bind -m emacs '"\e[57994u": yank'
+    bind -m emacs '"\e[57989u": yank-pop'
     bind -m emacs '"\e[57993u": backward-delete-char'
     bind -m emacs '"\e[57992u": beginning-of-line'
     bind -m vi-insert '"\C-x\C-_": kill-whole-line'
@@ -268,6 +303,12 @@ __kr_bind() {
     bind -m emacs '"\e\e[57999u": "\e[57996u#\e[57995u\C-x\C-^"'
     bind -m vi-command '"\e\e[57999u": "\C-x\C-_\C-x\C-o\C-x\C-b"'
     bind -m vi-command '"[57999u": "\C-x\C-_\C-x\C-o\C-x\C-b"'
+    # The same way it is only cleared.
+    bind -m emacs -x '"\C-x\C-w": __kr_wiped'
+    bind -m vi-insert -x '"\C-x\C-w": __kr_wiped'
+    __kr_clears
+    bind -m vi-insert '"\e[57990u": "\C-x\C-_\C-x\C-w"'
+    bind -m vi-command '"\e[57990u": "\C-x\C-_\C-x\C-o\C-x\C-w"'
   fi
 } 2>/dev/null
 
