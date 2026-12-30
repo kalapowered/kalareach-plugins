@@ -1,20 +1,28 @@
 # KalaReach plugins
 
-[KalaReach](https://github.com/kalapowered/kalareach) lets you use your computer's terminals from your phone. It learns about a program (its name, how to run it and what buttons to use with it) from a plugin. A plugin is a short file in this repository. These files are included with KalaReach, and between versions it fetches a signed list of them so that new buttons can be released without a new version.
+[KalaReach](https://github.com/kalapowered/kalareach) lets you use your computer's terminals from your phone. What it knows about a program is in a plugin, and all of ours are here: for agents such as Claude Code and Codex, for shells, and for editors, pagers and other programs. They come with KalaReach. Between versions it fetches a signed list of newer ones, so a new button doesn't have to wait for a new version.
+
+Most plugins are a short text file. A few have code as well, which follows its program while it runs.
 
 ## Your first button in ten minutes
 
-You will need KalaReach installed on your computer and paired with your phone. These instructions use `bc`, a calculator included with macOS and most Linux systems.
+You need KalaReach on your computer and on your phone. This uses `bc`, a calculator that macOS and most Linux systems have.
 
-1. Create an empty file `~/.kalareach/plugins/bc.toml`. (On Windows, the directory is `%USERPROFILE%\.kalareach\plugins`.)
+1. Make an empty file `~/.kalareach/plugins/bc.toml`. (On Windows the folder is `%USERPROFILE%\.kalareach\plugins`.)
 
-2. Enter the following text and save the file.
+2. Put this in it and save it.
 
    ```toml
-   version = 1
+   version = 2
    name = "bc"
+
+   [program]
    commands = ["bc"]
-   start = "{command} -l"
+
+   [start]
+   line = "{command} -l"
+
+   [screen]
    quit = "quit<enter>"
 
    [[button]]
@@ -23,30 +31,41 @@ You will need KalaReach installed on your computer and paired with your phone. T
    keys = "4*a(1)<enter>"
    ```
 
-3. Run the check with KalaReach. It should tell you `1 plugin file, all fine.`
+3. Have it checked. It should say `1 plugin file, all fine.`
 
    ```sh
    kr plugins check ~/.kalareach/plugins
    ```
 
-4. Open a terminal for this computer on your phone. Within a minute, you should see a button for Start bc. Press it.
+4. Open a terminal of this computer on your phone. Within a minute it has a button Start bc. Press it.
 
-5. Press the button for Pi. You should see `bc` respond with `3.14159265358979323844`.
+5. Press Pi. `bc` answers `3.14159265358979323844`.
 
-This is a complete plugin. The `version` key specifies the format version. The `name` key specifies the human-readable name, and the `commands` key specifies the command names it can be run as. The `start` key specifies what to type to start it, and the `quit` key specifies how to quit it. Each button is specified with an `id`, a `name` and the `keys` that it presses. Once in use, an `id` should not be changed.
+That is a whole plugin. `name` is what your phone calls the program, `commands` are the names that it runs under, `line` is what the Start button types, and `quit` is how to leave the program. Each button has an `id`, a `name` and the `keys` that it presses. Once people use it, never change an `id`.
 
-To write your own plugin, duplicate this file, renaming it for your program, and edit it. Whenever you save the file, the buttons will update within a minute, with no restarts required. If there is a problem with a line, the check will tell you about it, and KalaReach will ignore your file.
+For your own program, copy the file, name it after the program and change the lines. KalaReach takes it up within a minute each time that you save it. If there is a mistake in it, the check names the line, and KalaReach leaves the file out until it is right.
 
-For the programs it names, your file will take precedence over ours, letting you test plugin changes before submitting them. (The exception is Claude Code, Codex, OpenCode and nano, whose buttons KalaReach provides itself.)
+Your file wins over ours for the programs that it names, so you can try a change before you send it in. A program whose plugin has code keeps its buttons.
 
-Plugins are textual and do not execute code, but they can type in your terminal, so check any plugins you get from other people.
+A file runs nothing by itself, but its buttons type into your terminal. So read one that you got from somebody else before you use it.
+
+[How to write a plugin](docs/plugins.md) has every line and key, and a whole plugin with code.
+
+## What is where
+
+- `programs/` has the files for programs that need no code.
+- Each plugin with code has a folder: `claude`, `codex`, `opencode` and `nano`, and `zsh`, `bash`, `fish`, `powershell`, `sh` and `cmd` for the shells.
+- `api/` has the types: all that KalaReach and a plugin can say to each other.
+- `sdk/` is the kit that plugins are written with, with three examples and a KalaReach for tests.
+- `all/` lists all plugins. KalaReach takes them from there.
+- `check.sh` runs every check of the code, and `build.sh <folder>` builds the modules.
+
+On 64-bit Linux, `build.sh` gives the same bytes as our release, so you can check that a module which KalaReach fetched was built from this source.
 
 ## Send it in
 
-To contribute a plugin, fork this repository, add your file and submit a pull request. The check will be run on it here, and you can also run it yourself with `kr plugins check .`. You will be asked to sign the [contributor agreement](CLA.md) the first time.
-
-For details of all the lines and key names, see [How to write one](https://github.com/kalapowered/kalareach/blob/main/docs/plugins.md).
+Fork this repository, add your plugin and make a pull request. You can run its checks yourself first: `kr plugins check programs` for the files and `./check.sh` for code. The first time, you are asked to sign the [contributor agreement](CLA.md).
 
 ## Licence
 
-These files are licensed under [Apache 2.0](LICENSE).
+[Apache 2.0](LICENSE), for everything here.
