@@ -1,0 +1,2 @@
+# Git on Windows would otherwise check files out with CRLF, which breaks the shells' scripts.
+* text=auto eol=lf
