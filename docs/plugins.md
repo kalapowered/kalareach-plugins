@@ -258,11 +258,13 @@ async fn start(started: Started) {
     }
 }
 
-/// Puts new lines of the log into the conversation. The id of a line is its place in the log: when
-/// the plugin was started again it reads all of them again, and the ones from before are no news.
+/// Puts new lines of the log into the conversation. The id of a line is which parrot wrote it, and
+/// where: a plugin that was started again reads all of them again, and the ones from before are no
+/// news. The number of a process can come again, so the time of its start belongs to it.
 fn read(cx: &Cx, new: &Batch) {
+    let process = cx.process();
     for (place, line) in new.lines() {
-        let id = format!("{}-{place}", cx.process().pid);
+        let id = format!("{}-{}-{place}", process.pid, process.started);
         if cx.has(&id) {
             continue;
         }
@@ -341,7 +343,7 @@ It is ordinary async Rust with one thread. A module has no clock, no files, no n
 
 Three things to know before you write your own:
 
-- An item needs an id that comes from the program, never from a counter. `kr` can start a plugin again at any time, and then it reads the log from the beginning. Your phone still has the messages, the buttons and "finished" from before. So say "finished" only for an item that is new, which `cx.has` tells you.
+- An item needs an id that comes from the program, never from a counter, and that no other item in the session gets later. `kr` can start a plugin again at any time, and then it reads the log from the beginning. Your phone still has the messages, the buttons and "finished" from before. So say "finished" only for an item that is new, which `cx.has` tells you.
 - `Did::Plain` hands something back to `kr`, which then does what it does for a program without code. It types words, but it doesn't put them into the conversation. It doesn't even type them for an agent, because Enter could allow something there, so an agent's plugin types them itself.
 - Every wish gets one answer. Say `Did::No` only if surely nothing happened, and `Did::Unsure` if nobody can tell.
 

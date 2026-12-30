@@ -35,11 +35,13 @@ async fn start(started: Started) {
     }
 }
 
-/// Puts new lines of the log into the conversation. The id of a line is its place in the log: when
-/// the plugin was started again it reads all of them again, and the ones from before are no news.
+/// Puts new lines of the log into the conversation. The id of a line is which parrot wrote it, and
+/// where: a plugin that was started again reads all of them again, and the ones from before are no
+/// news. The number of a process can come again, so the time of its start belongs to it.
 fn read(cx: &Cx, new: &Batch) {
+    let process = cx.process();
     for (place, line) in new.lines() {
-        let id = format!("{}-{place}", cx.process().pid);
+        let id = format!("{}-{}-{place}", process.pid, process.started);
         if cx.has(&id) {
             continue;
         }
