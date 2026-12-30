@@ -295,7 +295,7 @@ async fn hello(cx: &Cx, person: u64) -> Did {
     match cx.type_if(b"hello\r", Type { on, only, ..Type::default() }).await {
         Typed::Read => Did::Done,
         Typed::No { .. } => no(Why::NotNow, "The parrot is still busy."),
-        _ => Did::Unsure { text: "Look at the terminal: that may have arrived.".to_owned() },
+        _ => Did::Unsure { text: "Look in Terminal: that may have arrived.".to_owned() },
     }
 }
 
@@ -421,7 +421,7 @@ Make a pull request to this repository. A file goes to `programs/`, and this che
 kr plugins check programs
 ```
 
-A plugin with code is its folder and a line in three lists: `members` in `Cargo.toml`, `all/Cargo.toml` and `all/src/code.rs`. The first of these commands finds a list that you forgot and a mistake in the manifest, and brings `Cargo.lock` up to date, which belongs to the change. The second runs all our checks:
+A plugin with code is its folder and a line in three lists: `members` and `[dependencies]` in `Cargo.toml`, and `src/code.rs`. The first of these commands finds a list that you forgot and a mistake in the manifest, and brings `Cargo.lock` up to date, which belongs to the change. The second runs all our checks:
 
 ```sh
 cargo test -p kr-plugins
