@@ -677,13 +677,13 @@ impl Kr {
     /// The program ran a hook that waits for an answer. Its id is for [`Kr::print_of`].
     #[track_caller]
     pub fn hook(&mut self, name: &str, event: &serde_json::Value) -> String {
-        self.hook_with(self.program.process.pid, name, event, true)
+        self.hook_with(self.program.process.pid, now(), name, event, true)
     }
 
     /// The same for one that only tells.
     #[track_caller]
     pub fn hook_tells(&mut self, name: &str, event: &serde_json::Value) {
-        self.hook_with(self.program.process.pid, name, event, false);
+        self.hook_with(self.program.process.pid, now(), name, event, false);
     }
 
     /// The same from another process, which may be one of [`Kr::processes`]. It waits if the manifest
@@ -692,13 +692,21 @@ impl Kr {
     pub fn hook_of(&mut self, pid: u32, name: &str, event: &serde_json::Value) -> String {
         let rules = self.manifest.hooks.as_ref();
         let waits = rules.is_some_and(|rules| rules.wait.iter().any(|one| one == name));
-        self.hook_with(pid, name, event, waits)
+        self.hook_with(pid, now(), name, event, waits)
+    }
+
+    /// A hook that waits and whose process began at `since`: it comes late from a busy computer, or
+    /// asks again after `kr` was away.
+    #[track_caller]
+    pub fn hook_since(&mut self, since: u64, name: &str, event: &serde_json::Value) -> String {
+        self.hook_with(self.program.process.pid, since, name, event, true)
     }
 
     #[track_caller]
     fn hook_with(
         &mut self,
         pid: u32,
+        since: u64,
         name: &str,
         event: &serde_json::Value,
         waits: bool,
@@ -710,7 +718,7 @@ impl Kr {
         self.count += 1;
         let id = format!("hook-{}", self.count);
         let (name, env) = (name.to_owned(), BTreeMap::new());
-        let hook = Hook { id: id.clone(), name, pid, env, since: now(), waits };
+        let hook = Hook { id: id.clone(), name, pid, env, since, waits };
         let event = event.to_string().into_bytes();
         if waits {
             self.hooks.push((hook.clone(), event.clone()));

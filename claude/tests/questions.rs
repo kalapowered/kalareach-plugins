@@ -468,3 +468,46 @@ fn the_time_of_a_step_begins_with_the_yes_of_a_phone() {
     });
     assert!(took.is_some_and(|took| (2500..3500).contains(&took)), "{took:?}");
 }
+
+/// Claude asks the same as before, word for word, and a busy computer brings the hook late, before
+/// the call is written down. It is a new question, and not the one that was answered.
+#[test]
+fn a_question_that_comes_late_is_not_taken_for_the_one_before() {
+    const TRANSCRIPT: &str = "/home/me/.claude/projects/w/s.jsonl";
+    let mut kr =
+        Kr::new(kr_claude::plugin(), program("claude")).on_run(|_, _| (b"{}".to_vec(), 0)).start();
+    let write = |kr: &mut Kr, kind: &str, content: Value| {
+        let ms = now() - 1_767_225_600_000;
+        let at =
+            format!("2026-01-01T00:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
+        let record = json!({ "type": kind, "uuid": format!("r{ms}"), "timestamp": at,
+                             "message": { "role": kind, "content": content } });
+        kr.append(TRANSCRIPT, format!("{record}\n"));
+    };
+    let input = json!({ "questions": [{ "question": "Which fruit?", "header": "Fruit",
+        "multiSelect": false, "options": [{ "label": "Apple" }, { "label": "Pear" }] }] });
+    let event = json!({ "tool_name": "AskUserQuestion", "tool_input": input, "cwd": "/home/me",
+                        "transcript_path": TRANSCRIPT, "source": "startup" });
+    kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
+    kr.hook_tells("SessionStart", &event);
+    write(&mut kr, "user", json!("Ask me twice"));
+    let call =
+        json!([{ "type": "tool_use", "id": "t1", "name": "AskUserQuestion", "input": input }]);
+    write(&mut kr, "assistant", call);
+    kr.hook("PermissionRequest", &event);
+    kr.pass(Duration::from_secs(1));
+    let first = kr.asks[0].id.clone();
+    kr.answer(&first, Answer::Deny { say: None });
+    write(
+        &mut kr,
+        "user",
+        json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "No" }]),
+    );
+    kr.pass(Duration::from_secs(20));
+    assert!(kr.asks.is_empty());
+
+    kr.hook_since(now() - 5000, "PermissionRequest", &event);
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.asks.len(), 1);
+    assert_ne!(kr.asks[0].id, first);
+}

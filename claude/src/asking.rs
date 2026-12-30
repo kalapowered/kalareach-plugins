@@ -121,15 +121,16 @@ impl Follow {
     pub fn ask(&mut self, mut asks: Asks) {
         // Before anything waits: the call may be over by the time that the card is made.
         let again = asks.has_asked_for(AGAIN);
-        let Asks { from, event, .. } = &mut asks;
+        let Asks { from, since, event, .. } = &mut asks;
         let agent = event["agent_id"].as_str().map(str::to_owned);
         let tool = event["tool_name"].as_str().unwrap_or_default();
         let input = &event["tool_input"];
         let known = self.asking.get(from).cloned().or_else(|| self.call_of(&agent, tool, input));
-        // One that asks again after a restart may be about a call that has ended. A new one is about
+        // One that asks again after a restart may be about a call that has ended, but not about one
+        // that ended before it asked: a busy computer can bring a new one late too. A new one is about
         // a call that may not be written down yet.
         let again = again && agent.is_none();
-        let ended = || self.reading.ended_call(tool, input).filter(|_| again);
+        let ended = || self.reading.ended_call(tool, input, *since).filter(|_| again);
         if let Some(call) = known.or_else(ended) {
             self.asking.insert(from.clone(), call.clone());
             event[CALL] = call.into();

@@ -91,6 +91,13 @@ struct Call {
     at: u64,
 }
 
+/// A call that has its result, which came at this time. The name and the input only of the newest.
+struct Ended {
+    id: String,
+    at: u64,
+    what: Option<(String, Value)>,
+}
+
 /// The note of a turn that the person stopped.
 pub const STOPPED: &str = "Stopped.";
 
@@ -168,7 +175,7 @@ pub struct Reading {
     /// How many messages and commands of the person's, and news for Claude, it has.
     pub said: usize,
     /// Those that have a result, the newest first, and of the last ones also what they were.
-    ended: VecDeque<(String, Option<(String, Value)>)>,
+    ended: VecDeque<Ended>,
     /// The command of Claude Code's own that was typed last.
     command: String,
     /// The shell line of the person's whose output hasn't come: its item, time and words.
@@ -268,18 +275,20 @@ impl Reading {
     }
 
     pub fn has_ended(&self, call: &str) -> bool {
-        self.ended.iter().any(|(id, _)| id == call)
+        self.ended.iter().any(|ended| ended.id == call)
     }
 
-    /// The last call with this name and input that has a result, unless another one has none.
-    pub fn ended_call(&self, name: &str, input: &Value) -> Option<String> {
+    /// The last call with this name and input that got its result after `since`, unless another one
+    /// has none.
+    pub fn ended_call(&self, name: &str, input: &Value, since: u64) -> Option<String> {
         if self.open_call(name, input, |_| false).is_some() {
             return None;
         }
-        let same = |(_, what): &&(String, Option<(String, Value)>)| {
-            what.as_ref().is_some_and(|(of, with)| of == name && with == input)
+        let same = |ended: &&Ended| {
+            let is = |(of, with): &(String, Value)| of == name && with == input;
+            ended.at >= since && ended.what.as_ref().is_some_and(is)
         };
-        self.ended.iter().find(same).map(|(id, _)| id.clone())
+        self.ended.iter().find(same).map(|ended| ended.id.clone())
     }
 
     /// The tool of a call without a result.
@@ -582,9 +591,9 @@ impl Reading {
         let id = block["tool_use_id"].as_str().unwrap_or_default();
         let call = self.open.remove(id);
         let what = call.as_ref().map(|call| (call.name.clone(), call.input.clone()));
-        self.ended.push_front((id.to_owned(), what));
-        if let Some((_, what)) = self.ended.get_mut(COMPARED) {
-            *what = None;
+        self.ended.push_front(Ended { id: id.to_owned(), at, what });
+        if let Some(ended) = self.ended.get_mut(COMPARED) {
+            ended.what = None;
         }
         self.ended.truncate(ENDED);
         let Some(call) = call else { return };
