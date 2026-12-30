@@ -221,6 +221,10 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
         detail.push_str(&format!("\nin {cwd}"));
         files.names.push((cwd.to_owned(), cwd.to_owned()));
     }
+    if !offers("accept") {
+        let text = "Answer in the terminal: Codex doesn't take a plain yes to this.";
+        return (in_terminal(text), Kind::Terminal);
+    }
     let extra = &params["additionalPermissions"];
     if !extra.is_null() {
         let Some(access) = access(extra, &mut files.names) else {
@@ -559,6 +563,7 @@ mod tests {
             json!({ "command": ["rm", "-rf", "/"], "additionalPermissions": access }),
             json!({ "command": " ", "kind": "writeStdin" }),
             json!({ "command": "ls", "additionalPermissions": { "camera": true } }),
+            json!({ "command": "ls", "availableDecisions": ["acceptForSession", "decline"] }),
         ] {
             let (what, kind) = ask(method, &params, None, "/w").unwrap();
             assert!(matches!(kind, Kind::Terminal), "{params}");

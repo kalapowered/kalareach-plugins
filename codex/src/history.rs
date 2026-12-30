@@ -149,9 +149,7 @@ impl Follow {
         made.reverse();
         for (at, item) in items.iter().enumerate() {
             if held[at] || !older(at) {
-                if !held[at] {
-                    self.catches_up(item);
-                }
+                self.catches_up(item, held[at]);
                 let done = item["status"] != "inProgress";
                 self.show(item, done);
                 if !done {
@@ -192,12 +190,15 @@ impl Follow {
     }
 
     /// Something that was said while we were away can answer what still waits on the phones, and a
-    /// plan that the turn has made is asked about at its end.
-    fn catches_up(&mut self, item: &Value) {
+    /// plan that the turn has made is asked about at its end. `held`: the conversation had it, so it
+    /// was said before what waits.
+    fn catches_up(&mut self, item: &Value, held: bool) {
         match item["type"].as_str() {
             Some("userMessage") => {
-                self.answered_in_passing(item);
-                self.plan_answered(item);
+                if !held {
+                    self.answered_in_passing(item);
+                    self.plan_answered(item);
+                }
                 self.plan = None;
             }
             Some("plan") if self.since.is_some() => {

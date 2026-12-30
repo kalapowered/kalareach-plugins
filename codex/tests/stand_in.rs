@@ -204,6 +204,28 @@ fn goes_back_when_another_conversation_does_not_open() {
 }
 
 #[test]
+fn a_main_process_that_comes_during_a_switch_hears_of_no_conversation() {
+    let (mut kr, screen) = running(&[]);
+    kr.message(Side::Screen, &json!({ "id": 1, "method": "initialize", "params": {} }));
+    let Some((Act::Pass { id: Some(id), .. }, _)) = acts(&mut kr).pop() else { panic!() };
+    let id: Value = serde_json::from_str(&id).unwrap();
+    kr.message(Side::Server, &json!({ "id": id, "result": {} }));
+    opens(&mut kr, screen, "a");
+    let mut hears = |restart: Option<&str>| {
+        if let Some(restart) = restart {
+            kr.happened(Happened::Told, restart.as_bytes());
+        }
+        acts(&mut kr);
+        kr.main_joins();
+        sent(&acts(&mut kr), Side::Main).remove(0).1["thread"]["id"].clone()
+    };
+    assert_eq!(hears(None), "a");
+    // The same one again, as after a plan.
+    assert_eq!(hears(Some(r#"{"kind":"restart","resume":"a"}"#)), "a");
+    assert_eq!(hears(Some(r#"{"kind":"restart","resume":"b"}"#)), Value::Null);
+}
+
+#[test]
 fn a_slow_server_is_let_go_and_plain_codex_runs() {
     let mut kr = codex(&[]);
     acts(&mut kr);

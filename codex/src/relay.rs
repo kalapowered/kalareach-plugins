@@ -563,6 +563,11 @@ impl Relay {
             }
             Ok(Down::Restart { resume }) => {
                 self.screen = None;
+                // A main process that comes only now mustn't take the one that is left for the one
+                // on the screen, and send there what was meant for the next.
+                if self.thread.as_ref().map(|thread| &thread.id) != resume.as_ref() {
+                    self.thread = None;
+                }
                 self.news.push(News::Restart(resume));
             }
             Ok(Down::Quit) => self.news.push(News::Quit),

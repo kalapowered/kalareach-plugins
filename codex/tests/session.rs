@@ -411,6 +411,30 @@ fn words_with_a_late_no_go_nowhere() {
 }
 
 #[test]
+fn a_plan_from_before_a_restart_is_asked_about_when_its_turn_ends() {
+    let plans = || {
+        let mut settings = settings();
+        settings["collaborationMode"] = json!({ "mode": "plan" });
+        json!({ "id": T, "turn": "t1", "settings": settings })
+    };
+    let mut codex = Codex::new();
+    let hello = json!({ "kind": "hello", "instance": "i1", "thread": plans(), "quits": true,
+        "pending": [] });
+    codex.up(hello.clone());
+    codex.history(json!([]));
+    let plan = json!({ "type": "plan", "id": "p1", "text": PLAN });
+    codex.item("item/completed", "t1", plan.clone());
+    codex.kr.restart();
+    codex.kr.phones(Phones { look: true, show_held: true });
+    codex.up(hello);
+    codex.history(json!([{ "turnId": "t1", "startedAtMs": 1, "item": plan }]));
+    assert!(codex.kr.asks.is_empty(), "the turn goes on");
+    codex.ends("t1", "completed");
+    let AskWhat::Permission { detail, .. } = &codex.kr.asks[0].what else { panic!() };
+    assert_eq!(detail, PLAN);
+}
+
+#[test]
 fn a_plan_is_carried_out_only_where_it_was_made() {
     let mut codex = Codex::planned();
     let ask = codex.kr.asks[0].id.clone();
