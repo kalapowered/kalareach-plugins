@@ -97,6 +97,19 @@ fn title(tool: &Tool) -> (String, String) {
     }
 }
 
+/// The picture of a tool's row. One of a connected server has the plain one.
+fn icon(name: &str) -> &'static str {
+    match name {
+        "shell" => "command",
+        "read" => "file",
+        "write" | "edit" | "patch" | "apply_patch" => "edit",
+        "glob" | "grep" => "search",
+        "webfetch" | "websearch" => "web",
+        "subagent" | "task" | "execute" => "run",
+        _ => "",
+    }
+}
+
 /// The items for a tool call. A question has none: it is shown as the question that it asks.
 pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
     if tool.name == "question" {
@@ -125,7 +138,7 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
     let said = said(tool);
     let (output, more) = end_of(&said, BYTES, LINES);
     let output = output.to_owned();
-    let icon = String::new();
+    let icon = icon(tool.name).to_owned();
     let ran = Ran { title, detail, state, output, more, exit, took, folder: None, icon };
     vec![(tool.id.to_owned(), What::Ran(ran))]
 }
@@ -364,6 +377,39 @@ mod tests {
         assert_eq!((*added, *removed), (1, 1));
         assert_eq!(file.path, "/work/hello.txt");
         assert_eq!(diff, "@@ -1,1 +1,1 @@\n-hello\n+hi\n");
+    }
+
+    #[test]
+    fn gives_each_tool_its_picture() {
+        let picture = |name: &str| {
+            let nothing = &Value::Null;
+            let tool = Tool {
+                id: "msg_1:call_1",
+                name,
+                input: nothing,
+                status: "running",
+                content: nothing,
+                metadata: nothing,
+                error: nothing,
+            };
+            match super::tool(&tool, "/work", None).pop() {
+                Some((_, What::Ran(ran))) => ran.icon,
+                other => panic!("{name}: {other:?}"),
+            }
+        };
+        for (icon, names) in [
+            ("command", &["shell"][..]),
+            ("file", &["read"]),
+            ("edit", &["write", "edit", "patch", "apply_patch"]),
+            ("search", &["glob", "grep"]),
+            ("web", &["webfetch", "websearch"]),
+            ("run", &["subagent", "task", "execute"]),
+            ("", &["skill", "github_create_issue"]),
+        ] {
+            for name in names {
+                assert_eq!(picture(name), icon, "{name}");
+            }
+        }
     }
 
     /// A row has the end of a long output, and a phone can ask for all of it.
