@@ -684,29 +684,37 @@ pub struct AtPrompt {
     pub person: Option<u64>,
 }
 
-/// What a turn may have made. A file that nothing here names gets no card.
+/// What happened in a turn that may have made files. The host finds the names in it, looks at each
+/// file and puts the cards. One that nothing here names gets none.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Made {
     pub since: Millis,
     pub folder: String,
     pub reply: String,
-    pub named: Vec<Named>,
+    pub ran: Vec<Command>,
+    pub wrote: Vec<Written>,
     /// Those that have a card already.
     pub shown: Vec<String>,
 }
 
+/// A command that ran, with the scripts that it starts: a file that it names counts if it changed
+/// after `at`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Named {
-    pub name: String,
+pub struct Command {
+    pub command: String,
     pub folder: String,
     pub at: Millis,
-    /// The words of a command that named it, so that a script it runs is read too.
-    pub command: String,
-    /// `command` is no command but the text that was written into this file. What it names counts
-    /// once a command runs it.
-    pub of: Option<String>,
+}
+
+/// Text that was written into this file. What it names counts once a command runs the file.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Written {
+    pub path: String,
+    pub text: String,
+    pub at: Millis,
 }
 
 /// Its own program, with other arguments. The manifest lists which ones (`[run]`).
