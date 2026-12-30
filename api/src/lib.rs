@@ -254,11 +254,14 @@ pub enum Event {
         hook: String,
         printed: Option<bool>,
     },
-    /// The first answer to one of its asks. Later ones don't get here, and neither does one to
-    /// something else than what is asked now, or with a choice that wasn't offered. It has 14 seconds
-    /// to pass it on and to say how that went, [`Want::Answered`].
+    /// The first answer to one of its asks. Later ones don't get here, and neither does one with a
+    /// choice that wasn't offered. `of`: the request that asked this. If that wasn't the last one for
+    /// this ask, the module has changed the question meanwhile: the answer counts for nothing, and the
+    /// host tells the phone. Else the module has 14 seconds to pass it on and to say how that went,
+    /// [`Want::Answered`].
     Answer {
         ask: String,
+        of: u64,
         answer: Answer,
     },
     /// To a request with this number. The tail holds the bytes, where there are some.
@@ -495,16 +498,21 @@ pub enum Want {
     // ---- Questions to the person
     /// Shows it on every phone. The same id again changes it, and rings nobody twice. A phone answers
     /// what it had on its screen: once anything changed that a yes covers, the host takes no answer to
-    /// what was there before.
+    /// what was there before, and lets none that the module has got already do anything.
+    ///
+    /// The number of this request says which question an answer is for: it is the `of` of all that is
+    /// said about that answer. What names an older one does nothing.
     Ask(Ask),
     /// It is over without an answer of a phone.
     Unask {
         ask: String,
+        of: u64,
         how: Over,
     },
     /// What became of the answer. A phone says "Allowed" only after `Taken`.
     Answered {
         ask: String,
+        of: u64,
         how: Taken,
     },
     /// What on the screen waits for a key, and no hook says so. The host compares the rows that the
@@ -831,8 +839,8 @@ pub enum On {
     /// This message, until it was taken, is held or forgotten. Its words are typed once: when it was
     /// on its way already, only keys go in for it.
     Message { item: String },
-    /// The answer to this ask, until its [`Want::Answered`].
-    Answer { ask: String },
+    /// The answer to what the request `of` asked, until its [`Want::Answered`].
+    Answer { ask: String, of: u64 },
     /// The person's last Stop, for as long as nobody has wished or typed anything since: an agent can
     /// go on by itself later, once a command in the background has ended. Only the key that stops it.
     Stop,

@@ -110,9 +110,8 @@ thread_local! {
 /// A question that is on the phones.
 pub(crate) struct OpenAsk {
     pub answers: oneshot::Sender<Answer>,
-    /// The request that changed it, until `kr` has done it. An answer that comes before that was
-    /// given to what was there before.
-    pub changing: Option<u64>,
+    /// The request that asked it last. An answer to what was there before counts for nothing.
+    pub of: u64,
 }
 
 /// How a hook ended: whether it printed the answer. None where nobody can say.
@@ -204,9 +203,6 @@ pub(crate) fn settled(id: u64) {
     // Not there any more while a thread of a test ends.
     let _ = HERE.try_with(|here| {
         here.changes.borrow_mut().retain(|(of, _)| *of != id);
-        for ask in here.asks.borrow_mut().values_mut() {
-            ask.changing.take_if(|changing| *changing == id);
-        }
     });
 }
 
@@ -290,25 +286,27 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
                 over.send_replace(Over::Now(printed));
             }
         }
-        Told::Answer { ask, answer } => {
-            let mut asks = here.asks.borrow_mut();
-            if asks.get(&ask).is_some_and(|open| open.changing.is_some()) {
-                let text = "The question changed. Look again.".to_owned();
-                let how = Taken::Refused { text, over: false };
-                host::tell(Want::Answered { ask, how }, &[]);
-                return;
-            }
-            let waits = asks.remove(&ask);
-            drop(asks);
-            if waits.is_none_or(|waits| waits.answers.send(answer).is_err()) {
-                let text = "That question isn't open any more.".to_owned();
-                let how = Taken::Refused { text, over: true };
-                host::tell(Want::Answered { ask, how }, &[]);
+        Told::Answer { ask, of, answer } => {
+            let open = {
+                let mut asks = here.asks.borrow_mut();
+                // The question changed meanwhile, and `kr` tells the phone.
+                if asks.get(&ask).is_some_and(|open| open.of != of) {
+                    return;
+                }
+                asks.remove(&ask)
+            };
+            if open.is_none_or(|open| open.answers.send(answer).is_err()) {
+                host::tell(Want::Answered { ask, of, how: closed() }, &[]);
             }
         }
         Told::StandIn(happened) => here.tell(Event::StandIn(happened, tail.to_vec())),
         Told::Reply { .. } | Told::Unknown => {}
     });
+}
+
+/// The answer came after the question, and surely didn't get to the program.
+pub(crate) fn closed() -> Taken {
+    Taken::Refused { text: "That question isn't open any more.".to_owned(), over: true }
 }
 
 /// What a person hears where the plugin dropped their wish without a word.

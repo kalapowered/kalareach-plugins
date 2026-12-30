@@ -27,6 +27,8 @@ const CIRCLE: usize = 100_000;
 const KEY: Duration = Duration::from_millis(300);
 /// So long the questions of the last instance stay without a word of the next one.
 const ASKS: Duration = Duration::from_secs(10);
+/// So long an answer lets the plugin do something.
+const ANSWER: Duration = Duration::from_secs(14);
 /// So long words wait for a program that is slow to start and hasn't said that it is ready.
 const READY: Duration = Duration::from_secs(20);
 /// A message that is taken sooner never shows as one that waits.
@@ -135,12 +137,14 @@ pub struct Kr {
     /// Questions of the last instance that this one hasn't asked again, until when they stay, and the
     /// answers that they got meanwhile.
     asked_before: HashSet<String>,
+    /// The request that asked each question last.
+    asked: HashMap<String, u64>,
     asks_end: Option<Instant>,
     early: Vec<(String, Answer)>,
     /// From when on phones have a row for it.
     seen: HashMap<String, Instant>,
     /// The questions whose answer the plugin has, and has said nothing about.
-    answering: HashSet<String>,
+    answering: HashMap<String, (u64, Instant)>,
     /// The hooks that may print words, because a person has answered.
     may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
@@ -297,10 +301,11 @@ impl Kr {
             waited: HashMap::new(),
             others: HashSet::new(),
             asked_before: HashSet::new(),
+            asked: HashMap::new(),
             asks_end: None,
             early: Vec::new(),
             seen: HashMap::new(),
-            answering: HashSet::new(),
+            answering: HashMap::new(),
             may_print: HashSet::new(),
             streams: BTreeMap::new(),
             joined: None,
@@ -419,11 +424,15 @@ impl Kr {
 
     // ---------------------------------------------------------------------------- what happens
 
-    /// All of this arrives in one go, before the plugin has said a word to any of it.
-    pub fn at_once(&mut self, events: Vec<Event>) {
-        for event in &events {
-            if let Event::Answer { ask, .. } = event {
-                self.answering.insert(ask.clone());
+    /// All of this arrives in one go, before the plugin has said a word to any of it. An answer is
+    /// one to what is asked now, whatever its `of` says.
+    pub fn at_once(&mut self, mut events: Vec<Event>) {
+        for event in &mut events {
+            if let Event::Answer { ask, of, .. } = event {
+                *of = self.asked[ask];
+                let open = self.asks.iter().find(|open| open.id == *ask);
+                self.may_print.extend(open.and_then(|open| open.hook.clone()));
+                self.answering.insert(ask.clone(), (self.count, Instant::now()));
             }
         }
         self.todo.extend(events.into_iter().map(|event| (event, Vec::new())));
@@ -690,15 +699,18 @@ impl Kr {
         {
             assert!(always.iter().any(|one| one.id == *id), "{id} wasn't offered");
         }
-        if !self.asks.contains(seen) || !self.answering.insert(seen.id.clone()) {
+        if !self.asks.contains(seen) || self.answering.contains_key(&seen.id) {
             return false;
         }
+        self.count += 1;
+        self.answering.insert(seen.id.clone(), (self.count, Instant::now()));
         if self.asked_before.contains(&seen.id) {
             self.early.push((seen.id.clone(), answer));
             return true;
         }
         self.may_print.extend(seen.hook.clone());
-        self.event(Event::Answer { ask: seen.id.clone(), answer }, &[]);
+        let of = self.asked[&seen.id];
+        self.event(Event::Answer { ask: seen.id.clone(), of, answer }, &[]);
         true
     }
 
@@ -1035,20 +1047,28 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Ask(ask) => {
-                let over = self.answered.iter().map(|(of, _)| of);
+                let open = |how: &Taken| matches!(how, Taken::Refused { over: false, .. });
+                let over = self.answered.iter().filter(|(_, how)| !open(how)).map(|(of, _)| of);
                 let over = over.chain(self.unasked.iter().map(|(of, _)| of));
                 let again = over.filter(|of| **of == ask.id).count();
                 assert_eq!(again, 0, "the question {} was over", ask.id);
                 self.asked_before.remove(&ask.id);
+                self.asked.insert(ask.id.clone(), id);
+                let changed = self.asks.iter().any(|open| open.id == ask.id && *open != ask);
                 let early = self.early.iter().position(|(of, _)| *of == ask.id);
                 if let Some((of, answer)) = early.map(|at| self.early.remove(at)) {
                     // An answer to other words counts for nothing.
-                    if self.asks.contains(&ask) {
+                    if !changed {
                         self.may_print.extend(ask.hook.clone());
-                        self.tell(Event::Answer { ask: of, answer });
-                    } else {
-                        self.answering.remove(&of);
+                        self.tell(Event::Answer { ask: of, of: id, answer });
                     }
+                }
+                // The phone hears it from `kr`, and the plugin needs say nothing.
+                if changed && self.answering.remove(&ask.id).is_some() {
+                    let text = "The question changed. Look again.".to_owned();
+                    let how = Taken::Refused { text, over: false };
+                    self.answered.push((ask.id.clone(), how));
+                    self.may_print.retain(|hook| Some(hook) != ask.hook.as_ref());
                 }
                 match self.asks.iter_mut().find(|open| open.id == ask.id) {
                     Some(open) => *open = ask,
@@ -1056,13 +1076,23 @@ impl Kr {
                 }
                 self.reply(id, Reply::Done);
             }
-            Want::Unask { ask, how } => {
-                self.close_ask(&ask);
-                self.unasked.push((ask, how));
+            Want::Unask { ask, of, how } => {
+                let open = self.asks.iter().any(|open| open.id == ask);
+                if open && self.asked.get(&ask) == Some(&of) {
+                    self.close_ask(&ask);
+                    self.answering.remove(&ask);
+                    self.unasked.push((ask, how));
+                }
                 self.reply(id, Reply::Done);
             }
-            Want::Answered { ask, how } => {
-                assert!(self.answering.remove(&ask), "nobody has answered {ask}");
+            // The desk was faster, and every phone has heard that.
+            Want::Answered { ask, .. } if self.unasked.iter().any(|(one, _)| *one == ask) => {
+                self.reply(id, Reply::Done);
+            }
+            Want::Answered { ask, of, how } => {
+                let last = self.asked.get(&ask) == Some(&of);
+                let answered = last && self.answering.remove(&ask).is_some();
+                assert!(answered, "nobody has answered what request {of} asked as {ask}");
                 if !matches!(how, Taken::Refused { over: false, .. }) {
                     self.close_ask(&ask);
                 }
@@ -1349,8 +1379,12 @@ impl Kr {
                 }
                 (self.waited.get(item).copied().unwrap_or_default(), one.is_some())
             }
-            // A Stop takes the program's question away, and its hook says so.
-            On::Answer { ask } => (self.stopped, self.answering.contains(ask)),
+            On::Answer { ask, of } => match self.answering.get(ask) {
+                Some((since, at)) if self.asked.get(ask) == Some(of) => {
+                    (*since, at.elapsed() < ANSWER)
+                }
+                _ => return Some(Not::Late),
+            },
             // The number of the last Stop is that of its wish.
             On::Stop => {
                 let since = self.wished.keys().any(|wish| *wish > self.stopped);

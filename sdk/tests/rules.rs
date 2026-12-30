@@ -70,7 +70,7 @@ fn a_yes_to_what_was_asked_before_is_none_to_what_is_asked_now() {
     let seen = kr.asks[0].clone();
     // The answer was on its way as the question changed.
     let desk = Told::Desk(Desk { keys: 1, ..Desk::default() });
-    kr.at_once(vec![desk, Told::Answer { ask: "one".to_owned(), answer: YES }]);
+    kr.at_once(vec![desk, Told::Answer { ask: "one".to_owned(), of: 0, answer: YES }]);
     assert!(matches!(&kr.answered[..], [(_, Taken::Refused { over: false, .. })]));
     // This phone has the old one on its screen.
     assert_ne!(kr.asks[0], seen);
