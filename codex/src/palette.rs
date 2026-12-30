@@ -94,7 +94,7 @@ pub fn commands(
                 name: "Set up".into(),
                 detail: sandbox::explanation(missing),
             };
-            let button = button("sandbox", "Set up sandbox", "", "shield");
+            let button = button("sandbox", "Set up sandbox", "", "");
             commands.push(picker(button, vec![set_up], None));
         }
         commands.push(button("new", "New conversation", "/new", "new"));
@@ -105,7 +105,7 @@ pub fn commands(
             .filter_map(|listed| conversation(listed, now))
             .collect();
         if !threads.is_empty() {
-            let resume = button("resume", "Resume", "/resume", "history");
+            let resume = button("resume", "Resume", "/resume", "resume");
             commands.push(picker(resume, threads, None));
         }
     }
@@ -139,11 +139,11 @@ pub fn commands(
         .collect();
     if !efforts.is_empty() {
         let effort = settings["effort"].as_str().or_else(|| settings["reasoningEffort"].as_str());
-        let button = button("effort", "Effort", "/model", "effort");
+        let button = button("effort", "Effort", "/model", "");
         commands.push(picker(button, efforts, effort));
     }
     let permissions = PERMISSIONS.iter().map(|(id, name, ..)| choice(id, name, "")).collect();
-    let allowed = button("permissions", "Permissions", "/permissions", "permissions");
+    let allowed = button("permissions", "Permissions", "/permissions", "");
     commands.push(picker(allowed, permissions, permission(settings)));
     let modes = vec![choice("default", "Default", ""), choice("plan", "Plan", "")];
     let mode = settings["collaborationMode"]["mode"].as_str().unwrap_or("default");
@@ -156,7 +156,7 @@ pub fn commands(
             if let Some(name) = skill["name"].as_str() {
                 let id = format!("skill/{name}");
                 let hint = format!("${name}");
-                commands.push(fill(&id, name, &hint, "skill", "What should it do?"));
+                commands.push(fill(&id, name, &hint, "run", "What should it do?"));
             }
         }
     }
