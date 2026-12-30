@@ -18,7 +18,7 @@ use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
-use kr_plugin::text::{end_of, short};
+use kr_plugin::text::end_of;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
@@ -844,9 +844,9 @@ impl Follow {
                 }
             }
             "StopFailure" => {
-                self.turn_over(SessionState::Finished { at: now(), failed: true });
                 let message = event["last_assistant_message"].as_str().unwrap_or_default();
-                self.cx.line(short(message, 120));
+                message.clone_into(&mut self.said);
+                self.turn_over(SessionState::Finished { at: now(), failed: true });
             }
             "Interrupt" => {
                 // A no at the desk. It can be here some milliseconds before the hook that asked ends.
@@ -982,11 +982,7 @@ impl Follow {
             spawn(async move { cx.made(made).await });
             self.over = now();
         }
-        let finished = matches!(state, SessionState::Finished { .. });
         self.rest(state);
-        if finished {
-            self.cx.line(first_words(&self.said));
-        }
     }
 
     /// Shows a reply as far as it has come, once the message before it is there.
@@ -1051,8 +1047,12 @@ impl Follow {
         self.working = None;
         self.left_working = false;
         self.stopping = false;
+        // Before the state: phones ring for that, and show this line.
+        self.cx.line(match state {
+            SessionState::Finished { .. } => first_words(&self.said),
+            _ => String::new(),
+        });
         self.cx.state(state);
-        self.cx.line("");
         self.cx.can_queue(false);
         self.look_for_past();
         self.palette();
@@ -1149,8 +1149,12 @@ impl Follow {
         for pending in self.waiting.extract_if(.., |pending| !pending.now).collect::<Vec<_>>() {
             let files = pending.files.into_iter().map(file_ref).collect();
             let said = Said { text: pending.text, files };
+            // Its row at once: `kr` shows one that waits only after a moment, for those that are
+            // taken in that time, and until then the words would be gone from the phone.
+            let id = format!("{LATER}{}-{}", now(), held::serial());
+            self.cx.put(&*id, What::Said(said.clone()));
             let message = Message { conversation: conversation.clone(), said, send: String::new() };
-            self.cx.queue(&format!("{LATER}{}-{}", now(), held::serial()), message);
+            self.cx.queue(&id, message);
             pending.wish.say(Did::Done);
         }
     }
