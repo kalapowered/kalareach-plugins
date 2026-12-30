@@ -190,9 +190,13 @@ pub struct StartFile {
     /// Not if the file says one of these, because it loads another one that has our line.
     #[serde(default)]
     pub unless: Vec<String>,
-    /// The line goes after what has to be first: a byte order mark, `#!`, `using `.
+    /// The line goes after what has to be first: a byte order mark, `using `.
     #[serde(default)]
     pub after: Vec<String>,
+    /// What begins and ends a comment of several lines: `<#` and `#>`. One can stand before or between
+    /// what has to be first. A line that begins with `#` is a comment everywhere.
+    #[serde(default)]
+    pub comment: Option<(String, String)>,
     /// "\r\n" for PowerShell.
     #[serde(default)]
     pub ends: Option<String>,
