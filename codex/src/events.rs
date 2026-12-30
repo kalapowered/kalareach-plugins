@@ -27,7 +27,7 @@ impl Follow {
     pub fn server(&mut self, mut message: Value) {
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         if let Some(id) = message.get("id").cloned() {
-            self.request(id, &method, &message["params"], message["shortened"] == true);
+            self.request(id, &method, &message["params"]);
             return;
         }
         let params = message["params"].take();

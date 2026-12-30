@@ -618,22 +618,28 @@ impl Relay {
         }
         let (instance, thread) = (self.instance.clone(), self.thread.clone());
         self.tell(&Up::Hello { instance, thread, pending, quits: true });
-        for (number, shortened) in whole {
-            self.tell_whole(number, shortened);
+        for (number, request) in whole {
+            self.tell_whole(number, &request);
         }
     }
 
-    /// Passes a request of the server's on once more. If `kr` doesn't have it any more, what is left of
-    /// it goes instead, and says that it isn't all.
-    fn tell_whole(&self, message: u64, mut shortened: Value) {
+    /// Passes a request of the server's on once more. If `kr` doesn't have it any more, only the
+    /// terminal can answer it: nobody allows what they can't see whole. A main process of before the
+    /// plugins would offer that, whatever we say of the rest. A question with this id has no answer
+    /// on a phone in any version, and its words are shown.
+    fn tell_whole(&self, message: u64, request: &Value) {
         let Some(conn) = self.main else { return };
         let around = Some(around_as("server"));
         let pass = Act::Pass { message, to: Side::Main, conn: Some(conn), id: None, around };
         let passed = host::ask(Want::StandIn(pass), &[]);
+        let question =
+            json!({ "id": "mcp_tool_call_approval", "question": "Codex asks something long." });
+        let params = json!({ "threadId": request["params"]["threadId"], "questions": [question] });
+        let method = "item/tool/requestUserInput";
+        let message = json!({ "id": request["id"], "method": method, "params": params });
         spawn(async move {
             if passed.await.is_err() {
-                shortened["shortened"] = true.into();
-                let line = serde_json::to_vec(&Up::Server { message: shortened });
+                let line = serde_json::to_vec(&Up::Server { message });
                 tell(Act::Send { to: Side::Main, conn: Some(conn) }, &line.unwrap_or_default());
             }
         });

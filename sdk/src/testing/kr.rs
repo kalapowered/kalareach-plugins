@@ -160,6 +160,8 @@ pub struct Kr {
     joined: Option<u64>,
     /// The plain program runs in the place of its stand-in.
     plainly: bool,
+    /// Messages that can't be passed on any more.
+    forgotten: Vec<u64>,
     /// The stand-in has said how to go on by hand, so it can't become the plain program any more.
     later: bool,
     /// The requests that started its server and its screen last.
@@ -323,6 +325,7 @@ impl Kr {
             streams: BTreeMap::new(),
             joined: None,
             plainly: false,
+            forgotten: Vec::new(),
             screen_is: None,
             main_is: None,
             hooks: Vec::new(),
@@ -895,6 +898,11 @@ impl Kr {
         self.stand_in_leaves();
     }
 
+    /// The stand-in lets go of this message, as it does once it has too many.
+    pub fn forgets(&mut self, message: u64) {
+        self.forgotten.push(message);
+    }
+
     /// What comes of the next thing that is typed. The program doesn't get it, unless it is `Read`.
     pub fn next_typed(&mut self, typed: Typed) {
         self.next_typed.push_back(typed);
@@ -1422,6 +1430,9 @@ impl Kr {
                 Act::Send { to, conn: Some(conn) } | Act::Pass { to, conn: Some(conn), .. },
             ) if self.connection(to) != Some(conn) => {
                 self.fail(id, Error::Gone, "that connection has ended");
+            }
+            Want::StandIn(Act::Pass { message, .. }) if self.forgotten.contains(&message) => {
+                self.fail(id, Error::NotFound, "that message isn't kept any more");
             }
             Want::StandIn(act) => {
                 match &act {

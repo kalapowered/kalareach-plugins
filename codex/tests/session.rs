@@ -501,17 +501,6 @@ fn a_history_that_never_comes_is_no_new_conversation() {
 }
 
 #[test]
-fn a_question_that_came_shortened_is_for_the_terminal() {
-    let mut codex = Codex::opened();
-    codex.starts("t1");
-    let question = json!({ "id": "q", "question": "Which key?", "options": null });
-    let message = json!({ "id": 9, "method": "item/tool/requestUserInput", "shortened": true,
-        "params": { "threadId": T, "turnId": "t1", "itemId": "i1", "questions": [question] } });
-    codex.up(json!({ "kind": "server", "message": message }));
-    assert!(codex.kr.asks.is_empty(), "that an answer is secret may be what is missing");
-}
-
-#[test]
 fn a_queue_that_can_t_be_read_holds_nothing() {
     let mut codex = Codex::opened();
     codex.starts("t1");

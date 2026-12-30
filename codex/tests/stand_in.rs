@@ -374,11 +374,11 @@ fn plain_codex_takes_over_where_the_server_broke_before_any_words() {
     assert!(matches!(last[..], [(Act::EndScreen, _), (Act::Plain, _)]), "{last:?}");
 }
 
-#[test]
-fn a_main_process_that_joins_again_gets_a_long_request_whole() {
-    let (mut kr, _) = running(&[]);
+/// Codex asks for a yes to a command that is so long that only its beginning gets here.
+fn asks_for_a_long_one(kr: &mut Kr) {
     let method = "item/commandExecution/requestApproval";
-    let preview = json!({ "id": 9, "method": method, "params": { "command": "cat <<E" } });
+    let params = json!({ "threadId": "th-1", "command": "cat <<E" });
+    let preview = json!({ "id": 9, "method": method, "params": params });
     let happened = Happened::Message {
         from: Side::Server,
         of: 1,
@@ -389,6 +389,12 @@ fn a_main_process_that_joins_again_gets_a_long_request_whole() {
         short: true,
     };
     kr.happened(happened, preview.to_string().as_bytes());
+}
+
+#[test]
+fn a_main_process_that_joins_again_gets_a_long_request_whole() {
+    let (mut kr, _) = running(&[]);
+    asks_for_a_long_one(&mut kr);
     kr.message(Side::Screen, &json!({ "id": 1, "method": "initialize", "params": {} }));
     let Some((Act::Pass { id: Some(id), .. }, _)) = acts(&mut kr).pop() else { panic!() };
     let id: Value = serde_json::from_str(&id).unwrap();
@@ -398,6 +404,19 @@ fn a_main_process_that_joins_again_gets_a_long_request_whole() {
     let hello = sent(&all, Side::Main).remove(0).1;
     assert_eq!(hello["pending"], json!([{ "id": 9 }]), "it waits, and comes by itself");
     assert_eq!(passed(&all, 77)[0].0, Side::Main);
+
+    // Once `kr` has let go of it, nothing goes there that looks as if it could be allowed, also to a
+    // main process that is older than this.
+    kr.forgets(77);
+    kr.main_joins();
+    let left = sent(&acts(&mut kr), Side::Main);
+    let [(_, hello), (_, left)] = &left[..] else { panic!("{left:?}") };
+    assert_eq!(hello["pending"], json!([{ "id": 9 }]));
+    let (method, question) =
+        (&left["message"]["method"], &left["message"]["params"]["questions"][0]);
+    assert_eq!((&left["message"]["id"], method), (&json!(9), &json!("item/tool/requestUserInput")));
+    assert_eq!(question["id"], "mcp_tool_call_approval");
+    assert!(!left.to_string().contains("cat <<E"), "{left}");
 }
 
 #[test]
