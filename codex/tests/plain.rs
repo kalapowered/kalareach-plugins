@@ -40,10 +40,15 @@ fn types(screen: &mut Screen, bytes: &[u8], held: &mut String) {
     at_rest(screen, held);
 }
 
-fn codex() -> Kr {
+/// It has drawn nothing yet.
+fn new() -> Kr {
     let mut held = String::new();
     let kr = Kr::new(kr_codex::plugin(), program("codex"));
-    let mut kr = kr.on_type(move |screen, bytes| types(screen, bytes, &mut held)).start();
+    kr.on_type(move |screen, bytes| types(screen, bytes, &mut held)).start()
+}
+
+fn codex() -> Kr {
+    let mut kr = new();
     kr.change(|screen| at_rest(screen, ""));
     kr
 }
@@ -78,23 +83,43 @@ fn types_words_and_then_enter() {
 
 #[test]
 fn words_wait_for_a_codex_that_starts() {
-    let mut kr = Kr::new(kr_codex::plugin(), program("codex")).start();
+    let mut kr = new();
     kr.say("fix it");
     kr.pass(Duration::from_secs(1));
     assert_eq!(kr.all_typed(), "");
     assert!(matches!(kr.shows.screen, Some(Shown::Rows { .. })), "its screen is there to look at");
-    // Its tool servers are still starting.
-    kr.change(|screen| {
-        at_rest(screen, "");
-        screen.title = "\u{280b} work".to_owned();
-    });
-    kr.pass(Duration::from_secs(1));
-    assert_eq!(kr.all_typed(), "");
-    kr.change(|screen| screen.title = "work".to_owned());
+    kr.change(|screen| at_rest(screen, ""));
     kr.pass(Duration::from_secs(1));
     assert_eq!(kr.all_typed(), "fix it\r");
-    // From then on it means a turn.
-    kr.change(|screen| screen.title = "\u{280b} work".to_owned());
+}
+
+#[test]
+fn a_tool_server_that_hangs_keeps_no_words_back() {
+    let mut held = String::new();
+    // Codex's title spins until the server has started, and it offers to queue what is typed.
+    let new = |screen: &mut Screen, held: &str| {
+        at_rest(screen, held);
+        screen.title = "\u{280b} work".to_owned();
+        screen.rows.get_mut(&0).unwrap().text = "  >_ OpenAI Codex (v0.180.0)".to_owned();
+        if !held.is_empty() {
+            screen.rows.values_mut().last().unwrap().text = "  tab to queue message".to_owned();
+        }
+    };
+    let kr = Kr::new(kr_codex::plugin(), program("codex"));
+    let types = move |screen: &mut Screen, bytes: &[u8]| {
+        types(screen, bytes, &mut held);
+        new(screen, &held);
+    };
+    let mut kr = kr.on_type(types).start();
+    kr.change(|screen| new(screen, ""));
+    let wish = kr.say("fix it");
+    kr.pass(Duration::from_secs(1));
+    done(&kr, wish);
+    assert_eq!(kr.all_typed(), "fix it\r");
+    // Once something was said, it means a turn.
+    kr.change(|screen| {
+        screen.rows.insert(1, Row { text: "› fix it".to_owned(), ..Row::default() });
+    });
     let wish = kr.say("and this");
     refused(&kr, wish, "working");
 }

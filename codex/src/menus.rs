@@ -291,20 +291,33 @@ pub fn cant_type(words: &str) -> Option<&'static str> {
         .then_some("Send a Codex command alone and in full, like /status, or type it in Terminal.")
 }
 
-/// Whether the window's title says that Codex is busy.
-pub fn spins(title: &str) -> bool {
-    let spinner = |c| ('\u{2801}'..='\u{28ff}').contains(&c);
-    title.contains("Action Required") || title.chars().any(spinner)
-}
-
 /// Whether a turn runs: Codex then says how to stop it, offers to queue what is typed, or spins in
 /// the window's title. An approval can appear at any moment of it.
 pub fn works(rows: &[String], cursor: Option<usize>, title: Option<&str>) -> bool {
+    let title = title.unwrap_or_default();
+    if title.contains("Action Required")
+        || rows.iter().any(|row| row.starts_with(['•', '◦']) && row.contains(" to interrupt)"))
+    {
+        return true;
+    }
+    // It spins and offers to queue also until its tool servers have started. One that never does
+    // takes a minute, and Codex takes words all that time.
+    if is_new(rows, cursor) {
+        return false;
+    }
     // The offer to queue stands below the box, whose words may say the same.
     let below = cursor.map_or(0, |at| at + 1);
-    title.is_some_and(spins)
-        || rows.iter().any(|row| row.starts_with(['•', '◦']) && row.contains(" to interrupt)"))
+    title.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
         || rows.iter().skip(below).any(|row| row.contains("to queue message"))
+}
+
+/// Whether nothing has been said yet: Codex's heading is there, and nothing between it and the box.
+fn is_new(rows: &[String], cursor: Option<usize>) -> bool {
+    let Some(at) = the_box(rows, cursor) else { return false };
+    let above = &rows[..at];
+    let heading = above.iter().rposition(|row| row.contains(">_ OpenAI Codex"));
+    let said = |row: &String| row.starts_with(['›', '»', '•', '◦', '■', '⚠', '✗', '✔', '>']);
+    heading.is_some_and(|at| !above[at + 1..].iter().any(said))
 }
 
 /// Whether Codex's box holds these words and nothing before them, so that Enter sends them and
@@ -509,6 +522,13 @@ mod tests {
         assert!(works(&rows("› and\n  tab to queue message"), Some(0), None));
         assert!(works(&rows("› "), Some(0), Some("⠹ work")));
         assert!(works(&rows("› "), Some(0), Some("[ ! ] Action Required | work")));
+        // Its tool servers still start.
+        let new = "  >_ OpenAI Codex (v0.180.0)\n     ~/work\n";
+        let starts = rows(&format!("{new}› fix it\n  tab to queue message"));
+        assert!(!works(&starts, Some(2), Some("⠹ work")));
+        assert!(works(&starts, Some(2), Some("[ ! ] Action Required | work")));
+        let turn = rows(&format!("{new}› fix it\n\n› and\n  gpt-6 · ~/work"));
+        assert!(works(&turn, Some(4), Some("⠹ work")));
         assert!(!works(&rows("• Done. Press esc to leave.\n\n› "), Some(2), Some("work")));
         // Words in the box that say the same.
         assert!(!works(&rows("› how do I get\n  to queue message\n  gpt-6"), Some(1), None));
