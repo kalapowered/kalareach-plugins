@@ -254,6 +254,25 @@ fn a_stand_in_passes_on_what_its_sides_say() {
 }
 
 #[test]
+fn a_late_reply_never_reaches_the_next_server() {
+    async fn task(_: Started) {
+        let (set, unset) = (Default::default(), Vec::new());
+        let serve = Act::Serve { args: Vec::new(), set, unset, frames: Frames::Lines };
+        let first = stand_in::act(serve.clone(), &[]).await.unwrap();
+        let second = stand_in::act(serve, &[]).await.unwrap();
+        let mut sent = Vec::new();
+        for server in [first, second] {
+            let act = Act::Send { to: Side::Server, conn: Some(server) };
+            sent.push(stand_in::act(act, b"{}").await.is_ok());
+        }
+        says(format!("{sent:?}")).await;
+    }
+    let plugin = plugin(|started| begin(task(started)));
+    let kr = Kr::in_place(plugin, testing::stand_in("small", &[])).start();
+    assert_eq!(said(&kr), "[false, true]");
+}
+
+#[test]
 fn a_late_reply_never_reaches_the_next_screen() {
     async fn task(mut started: Started) {
         let mut screens = Vec::new();

@@ -91,7 +91,7 @@ pub enum Act {
     /// Answers [`Happened::Head`].
     Let { head: u64, pass: bool },
     /// Sends the tail to a side. `conn`: only to this connection of [`Happened::Connected`] or
-    /// [`Happened::Joined`]. One that is gone fails with [`crate::Error::Gone`], so that a late reply
+    /// [`Happened::Joined`], or to the server that this request started. One that is gone fails with [`crate::Error::Gone`], so that a late reply
     /// never reaches the next one, whose ids begin again. The module may not have seen yet that
     /// another one came, so give it for every reply.
     Send {

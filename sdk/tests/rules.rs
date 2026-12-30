@@ -80,6 +80,67 @@ fn a_yes_to_what_was_asked_before_is_none_to_what_is_asked_now() {
 }
 
 #[test]
+fn a_yes_that_nobody_looked_at_yet_is_none_to_the_next_question() {
+    async fn task(started: Started) {
+        let mut ticket = started.cx.ask(ask("one", None));
+        sleep(Duration::from_secs(1)).await;
+        ticket.show(permission("make install"), None);
+        let answer = ticket.reply().await.unwrap();
+        started.cx.line(format!("{:?}", answer.answer));
+        answer.taken();
+    }
+    let mut kr = kr!(task);
+    kr.answer("one", YES);
+    kr.pass(Duration::from_secs(2));
+    assert!(matches!(&kr.answered[..], [(_, Taken::Refused { over: false, .. })]));
+    assert_eq!((kr.asks[0].what.clone(), &kr.shows.line), (permission("make install"), &None));
+    let no = Answer::Deny { say: None };
+    kr.answer("one", no.clone());
+    assert_eq!(kr.shows.line, Some(format!("{no:?}")));
+    assert!(matches!(&kr.answered[..], [_, (_, Taken::Taken)]));
+}
+
+#[test]
+fn an_answer_lets_nothing_be_typed_after_a_stop_or_much_later() {
+    async fn task(started: Started) {
+        for id in ["one", "two"] {
+            let mut ticket = started.cx.ask(ask(id, None));
+            let answer = ticket.reply().await.unwrap();
+            let mut typed = Vec::new();
+            for wait in [0, 5, 10] {
+                sleep(Duration::from_secs(wait)).await;
+                let only = started.cx.screen().only([0]);
+                let how = Type { on: answer.on(), only, ..Type::default() };
+                typed.push(started.cx.type_if(b"y", how).await);
+            }
+            started.cx.line(format!("{typed:?}"));
+        }
+    }
+    let all = |last: [Typed; 3]| Some(format!("{last:?}"));
+    let mut kr = kr!(task);
+    kr.answer("one", YES);
+    kr.pass(Duration::from_secs(20));
+    assert_eq!(kr.shows.line, all([Typed::Read, Typed::Read, Typed::No { why: Not::Late }]));
+    kr.answer("two", YES);
+    kr.stop();
+    kr.pass(Duration::from_secs(20));
+    let stopped = Typed::No { why: Not::Stopped };
+    assert_eq!(kr.shows.line, all([Typed::Read, stopped, stopped]));
+}
+
+#[test]
+fn only_the_first_may_send_a_message() {
+    async fn task(started: Started) {
+        let said = Said { text: "hello".to_owned(), files: Vec::new() };
+        let message = Message { conversation: String::new(), said, send: String::new() };
+        started.cx.queue("one", message);
+        let (first, second) = (started.cx.sending("one"), started.cx.sending("one"));
+        started.cx.line(format!("{:?}", kr_plugin::join!(first, second)));
+    }
+    assert_eq!(kr!(task).shows.line.as_deref(), Some("(true, false)"));
+}
+
+#[test]
 fn typing_ends_with_what_it_is_for() {
     async fn task(mut started: Started) {
         while let Some(event) = started.events.next().await {

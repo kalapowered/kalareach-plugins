@@ -602,12 +602,20 @@ impl Kr {
     }
 
     fn press_the_stop_key(&mut self) {
-        let key = self.manifest.screen.stop.as_deref().unwrap_or("ctrl+c");
-        if !key.is_empty() {
-            let bytes = crate::keys::bytes(key, self.screen.app_cursor);
-            let bytes = bytes.unwrap_or_else(|| panic!("`stop` of [screen]: {key} is no key"));
+        let bytes = self.stop_key();
+        if !bytes.is_empty() {
             self.press_bytes(bytes, On::Stop);
         }
+    }
+
+    /// Empty: no key stops it.
+    fn stop_key(&self) -> Vec<u8> {
+        let key = self.manifest.screen.stop.as_deref().unwrap_or("ctrl+c");
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let bytes = crate::keys::bytes(key, self.screen.app_cursor);
+        bytes.unwrap_or_else(|| panic!("`stop` of [screen]: {key} is no key"))
     }
 
     fn stops(&mut self) -> u64 {
@@ -831,10 +839,7 @@ impl Kr {
     pub fn message(&mut self, from: Side, json: &serde_json::Value) -> u64 {
         self.count += 1;
         let tail = json.to_string();
-        let of = match from {
-            Side::Server => Some(self.serve_is).filter(|of| *of > 0),
-            side => self.connection(side),
-        };
+        let of = self.connection(from);
         let happened = Happened::Message {
             from,
             of: of.unwrap_or_else(|| panic!("there is no {from:?}: start it, or let it connect")),
@@ -874,7 +879,7 @@ impl Kr {
         match side {
             Side::Screen => self.screen_is,
             Side::Main => self.main_is,
-            Side::Server => None,
+            Side::Server => Some(self.serve_is).filter(|of| *of > 0),
         }
     }
 
@@ -1024,7 +1029,8 @@ impl Kr {
             }
             Want::Sending { item } => {
                 let one = self.waits.iter_mut().find(|one| one.item == item);
-                let one = one.filter(|one| one.stands != Stands::Held);
+                // Once: what is on its way may be there already.
+                let one = one.filter(|one| one.stands == Stands::Waits);
                 let sent = one.map(|one| one.stands = Stands::Sent).is_some();
                 self.reply(id, if sent { Reply::Yes } else { Reply::No });
             }
@@ -1447,6 +1453,9 @@ impl Kr {
             how.on != On::Stop || !how.words && !words.contains(['\r', '\n']),
             "{words:?} isn't a key that stops something"
         );
+        if how.on == On::Stop {
+            assert_eq!(self.stop_key(), tail, "only the key that stops it, `stop` of [screen]");
+        }
         if let Some(why) = self.may_not(how) {
             return Typed::No { why };
         }
