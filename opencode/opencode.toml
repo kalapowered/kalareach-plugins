@@ -57,6 +57,8 @@ buys = [
 [stand_in]
 command = "opencode"
 proxy = true
+# Its screen gives a request up after 15 seconds and sends it again.
+proxy_waits = 12
 
 # With no room left to watch files, its server would wait for ever. Both names, because OpenCode
 # goes by the first of them that is set.

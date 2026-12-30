@@ -516,6 +516,10 @@ pub struct StandInRules {
     pub env: Vec<String>,
     /// The host listens on a port for its screen, see [`crate::stand_in::Act::Proxy`].
     pub proxy: bool,
+    /// So many seconds a request there waits for [`crate::stand_in::Act::Let`] before its connection
+    /// is closed. Fewer than its screen waits before it sends the request again, or the server gets
+    /// both. 10 if it doesn't say.
+    pub proxy_waits: Option<u32>,
     /// Set for all that it starts when the person has no room left to watch files on Linux.
     pub unwatched: BTreeMap<String, String>,
 }

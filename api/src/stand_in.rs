@@ -88,7 +88,7 @@ pub enum Act {
     /// Again after another server came: the target is tied to the process of the server, and when that
     /// ends every connection ends in the same step, because its port may be anybody's then.
     Proxy { target: String, change: Vec<(String, String)>, show: Vec<String> },
-    /// Answers [`Happened::Head`].
+    /// Answers [`Happened::Head`], within `proxy_waits` of the manifest.
     Let { head: u64, pass: bool },
     /// Sends the tail to a side. `conn`: only to this connection of [`Happened::Connected`] or
     /// [`Happened::Joined`], or to the server that this request started. One that is gone fails with [`crate::Error::Gone`], so that a late reply
