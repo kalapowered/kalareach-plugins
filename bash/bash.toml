@@ -5,7 +5,7 @@ name = 'bash'
 
 [program]
 takes_value = ['-c', '-o', '-O']
-scripts = { endings = ['.sh'], code = ['-c', '-n'] }
+scripts = { endings = ['.sh', '.bash'], code = ['-c', '-n'] }
 
 [start]
 offer = false
@@ -32,6 +32,7 @@ windows = "\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;53;1;0;1_\u001b[0;
 
 [[shell.kinds]]
 name = 'bash'
+title = 'Git Bash'
 at = ['{ProgramFiles}/Git/bin/bash.exe', '{LOCALAPPDATA}/Programs/Git/bin/bash.exe']
 # The `bash.exe` that Windows has on PATH starts Linux instead.
 beside = { program = 'git', path = '../bin/bash.exe' }

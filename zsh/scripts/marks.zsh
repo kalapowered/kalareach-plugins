@@ -7,6 +7,8 @@ typeset -g __kr_marks=1 __kr_ran=0 __kr_pwd= __kr_esc_was= __kr_going= __kr_put=
 # A shell started inside this one finds it set, and hands nothing over as the session's own.
 [[ ${KR_SHELL-} == $KR_SESSION:* ]] || export KR_SHELL=$KR_SESSION:$$
 typeset -ga __kr_kept=()
+# The programs that some variables are hidden from, and these as `NAME=value`.
+typeset -ga __kr_hides=({hides})
 
 # The bytes of $1 as they go into a URL, in REPLY.
 __kr_encode() {
@@ -27,27 +29,41 @@ __kr_drawn() {
     SPROMPT=$'%{\e]133;C;aid='$KR_SESSION$'\a%}'$SPROMPT
 }
 
-# A coding agent gets no Pushary, which would ask on the phone what KalaReach asks already. Our
-# own `claude`, `codex` and `opencode` see to that themselves; this is for one that is started by its
-# full path. Only for this command: at the next prompt the shell has what it had.
+# A coding agent doesn't get the settings of what would ask on the phone what KalaReach asks already.
+# Where kr stands in front of such a program it sees to that itself; this is for one that is started
+# by its full path. Only for this command: at the next prompt the shell has what it had.
 __kr_quiet() {
-  # Under our own options, and what the match leaves behind stays in here.
+  # Under our own options.
   emulate -L zsh
-  local agent='(^|[[:space:];&|(/])(claude|codex|opencode)($|[[:space:];&|)"'\''])'
-  local MATCH MBEGIN MEND match mbegin mend
-  # While KalaReach is off, Pushary stays.
-  [[ $1 =~ $agent && ! -e {root}/off ]] || return 0
-  __kr_kept=("${PUSHARY_API_KEY-}" "${PUSHARY_CONFIG_FILE-}")
-  unset PUSHARY_API_KEY
-  export PUSHARY_CONFIG_FILE={root}/no-pushary
+  local one name found= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
+  for one in ${__kr_hides:#*=*}; do
+    [[ " $1 " != *${~before}$one${~after}* ]] || found=1
+  done
+  # While KalaReach is off, they stay.
+  [[ -n $found && ! -e {root}/off ]] || return 0
+  __kr_kept=()
+  for one in ${(M)__kr_hides:#*=*}; do
+    name=${one%%=*}
+    __kr_kept+=($name "${(P)name}")
+    __kr_set $name "${one#*=}"
+  done
+}
+
+# With nothing for a value it is gone.
+__kr_set() {
+  if [[ -n $2 ]]; then
+    export "$1=$2"
+  else
+    unset $1
+  fi
 }
 
 __kr_restore() {
   emulate -L zsh
-  (( $#__kr_kept )) || return 0
-  [[ -z $__kr_kept[1] ]] || export PUSHARY_API_KEY=$__kr_kept[1]
-  unset PUSHARY_CONFIG_FILE
-  [[ -z $__kr_kept[2] ]] || export PUSHARY_CONFIG_FILE=$__kr_kept[2]
+  local name value
+  for name value in "${(@)__kr_kept}"; do
+    __kr_set $name "$value"
+  done
   __kr_kept=()
 }
 
@@ -100,7 +116,7 @@ __kr_line_ready() {
   fi
 }
 
-# kr's own claude and codex come first, so that they are connected however they are started.
+# What kr stands in front of comes first, so that it is connected however it is started.
 __kr_path() {
   # Whatever the options are, a folder with a space in its name stays one folder.
   emulate -L zsh

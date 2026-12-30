@@ -12,6 +12,8 @@ __kr_c=('' '' ';more=1')
 __kr_in_path __kr_shims {root}/shims
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
 __kr_kept=()
+# The programs that some variables are hidden from, and these as `NAME=value`.
+__kr_hides=({hides})
 ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) && __kr_new=1
 
 # The bytes of $1 as they go into a URL, in REPLY. When it returns, bash warns on the error output if
@@ -65,28 +67,56 @@ __kr_output() {
   fi
 }
 
-# A coding agent gets no Pushary, which would ask on the phone what KalaReach asks already. Our
-# own `claude`, `codex` and `opencode` see to that themselves; this is for one that is started by its
-# full path. Only for this command: at the next prompt the shell has what it had.
+# Whether the line has one of those names in it, in a single test, because this runs before every
+# command of a loop.
+__kr_names() {
+  local one name test=
+  for one in "${__kr_hides[@]-}"; do
+    [[ -n $one && $one != *=* ]] || continue
+    printf -v name %q "$one"
+    test+="${test:+ || }\$1 == *$name*"
+  done
+  eval "__kr_named() { [[ ${test:--n ''} ]]; }"
+}
+__kr_names
+unset -f __kr_names
+
+# A coding agent doesn't get the settings of what would ask on the phone what KalaReach asks already.
+# Where kr stands in front of such a program it sees to that itself; this is for one that is started
+# by its full path. Only for this command: at the next prompt the shell has what it had.
 __kr_quiet() {
   # Patterns, not =~: what that matched it leaves in BASH_REMATCH, which is the person's.
-  local name found= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
-  for name in claude codex opencode; do
-    [[ " $1 " == *$before$name$after* ]] && found=1
+  local one name found= kept= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
+  for one in "${__kr_hides[@]-}"; do
+    [[ -n $one && $one != *=* && " $1 " == *$before"$one"$after* ]] && found=1
   done
-  # While KalaReach is off, Pushary stays.
+  # While KalaReach is off, they stay.
   [[ -n $found && ! -e {root}/off ]] || return 0
   # Saved once: a line that names an agent twice comes through here twice.
-  ((${#__kr_kept[@]})) || __kr_kept=("${PUSHARY_API_KEY-}" "${PUSHARY_CONFIG_FILE-}")
-  unset PUSHARY_API_KEY
-  export PUSHARY_CONFIG_FILE={root}/no-pushary
+  ((${#__kr_kept[@]} == 0)) || kept=1
+  for one in "${__kr_hides[@]}"; do
+    [[ $one == *=* ]] || continue
+    name=${one%%=*}
+    [[ -n $kept ]] || __kr_kept+=("$name=${!name-}")
+    __kr_set "$one"
+  done
+}
+
+# Of `NAME=value`. With nothing for a value it is gone.
+__kr_set() {
+  if [[ -n ${1#*=} ]]; then
+    export "$1"
+  else
+    unset "${1%%=*}"
+  fi
 }
 
 __kr_restore() {
   ((${#__kr_kept[@]})) || return 0
-  [[ -z ${__kr_kept[0]} ]] || export PUSHARY_API_KEY="${__kr_kept[0]}"
-  unset PUSHARY_CONFIG_FILE
-  [[ -z ${__kr_kept[1]} ]] || export PUSHARY_CONFIG_FILE="${__kr_kept[1]}"
+  local one
+  for one in "${__kr_kept[@]}"; do
+    __kr_set "$one"
+  done
   __kr_kept=()
 }
 
@@ -153,7 +183,7 @@ __kr_last() {
   __kr_waiting=1
 }
 
-# kr's own claude and codex come first, so that they are connected however they are started.
+# What kr stands in front of comes first, so that it is connected however it is started.
 __kr_path() {
   local rest=":$PATH:"
   [[ -d $__kr_shims && $PATH != "$__kr_shims":* ]] || return 0
@@ -302,7 +332,7 @@ __kr_each() {
   [[ -n $__kr_fixed || ${PROMPT_COMMAND-} == __kr_first* &&
     (${PROMPT_COMMAND-} == *__kr_last || "${PROMPT_COMMAND[*]-}" == *__kr_last) ]] ||
     __kr_rewrap "$1" "$code" "$3"
-  [[ $1 != *claude* && $1 != *codex* && $1 != *opencode* ]] || __kr_quiet "$1"
+  ! __kr_named "$1" || __kr_quiet "$1"
 }
 
 # Sets up everything once the person's start files have run.
@@ -379,9 +409,7 @@ __kr_debug() {
       ! __kr_within "$BASH_COMMAND" "${PROMPT_COMMAND-}"; then
       __kr_started
     fi
-    [[ -n $__kr_hooked ||
-      $BASH_COMMAND != *claude* && $BASH_COMMAND != *codex* && $BASH_COMMAND != *opencode* ]] ||
-      __kr_quiet "$BASH_COMMAND"
+    [[ -n $__kr_hooked ]] || ! __kr_named "$BASH_COMMAND" || __kr_quiet "$BASH_COMMAND"
     eval "${__kr_prior_command-}"
   fi
 }

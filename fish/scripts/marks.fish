@@ -7,27 +7,33 @@ if not set -q __kr_marks
     # A shell started inside this one finds it set, and hands nothing over as the session's own.
     string match -q -- "$KR_SESSION:*" "$KR_SHELL"; or set -gx KR_SHELL $KR_SESSION:$fish_pid
 
-    # A coding agent gets no Pushary, which would ask on the phone what KalaReach asks already.
-    # Our own `claude`, `codex` and `opencode` see to that themselves; this is for one that is
-    # started by its full path. Only for this command, and only with variables of this shell's own,
+    # The programs that some variables are hidden from, and these as `NAME=value`.
+    set -g __kr_hides {hides}
+
+    # A coding agent doesn't get the settings of what would ask on the phone what KalaReach asks
+    # already. Where kr stands in front of such a program it sees to that itself; this is for one that
+    # is started by its full path. Only for this command, and only with variables of this shell's own,
     # which leave what the person has saved for all shells as it was.
     function __kr_quiet
-        string match -qr -- '(^|[\s;&|(/])(claude|codex|opencode)($|[\s;&|)"\'])' "$argv[1]"
+        set -l names (string match -v -- '*=*' $__kr_hides | string escape --style=regex | string join '|')
+        test -n "$names"
+        and string match -qr -- '(^|[\s;&|(/])('$names')($|[\s;&|)"\'])' "$argv[1]"
         or return 0
-        # While KalaReach is off, Pushary stays.
+        # While KalaReach is off, they stay.
         test -e {root}/off; and return 0
         set -g __kr_kept
-        for name in PUSHARY_API_KEY PUSHARY_CONFIG_FILE
-            set -qg $name; and set -a __kr_kept $name=$$name
+        for entry in (string match -- '*=*' $__kr_hides)
+            set -l pair (string split -m1 = -- $entry)
+            set -qg $pair[1]; and set -a __kr_kept $pair[1]=$$pair[1]
+            set -gx $pair[1] "$pair[2]"
         end
-        set -gx PUSHARY_API_KEY ''
-        set -gx PUSHARY_CONFIG_FILE {root}/no-pushary
     end
 
     function __kr_restore
         set -q __kr_kept; or return 0
-        set -eg PUSHARY_API_KEY
-        set -eg PUSHARY_CONFIG_FILE
+        for entry in (string match -- '*=*' $__kr_hides)
+            set -eg (string split -m1 = -- $entry)[1]
+        end
         for entry in $__kr_kept
             set -l pair (string split -m1 = -- $entry)
             set -gx $pair[1] $pair[2]
@@ -45,7 +51,7 @@ if not set -q __kr_marks
         __kr_restore
     end
 
-    # kr's own claude and codex come first, so that they are connected however they are started.
+    # What kr stands in front of comes first, so that it is connected however it is started.
     function __kr_path
         set -l shims {root}/shims
         test -d $shims; and test "$PATH[1]" != $shims
