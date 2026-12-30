@@ -3,30 +3,38 @@
 //! What the host has to know about a plugin before any of its code runs: which program it is for,
 //! what that needs around it, and what the module may do. A plugin that needs no code is only this
 //! file, `<id>.toml`. In a module it is the custom section `kalareach`.
+//!
+//! The host asks the first half of this of every process in front, at every look, so it is data.
+//!
+//! A host skips what it doesn't know here, so that a file can say something new and still serve
+//! those of before. Only half a [`Rule`] would be another rule: such a file isn't read at all.
 
+use crate::Os;
 use crate::talk::Choice;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// The name of the section in a module that holds the manifest as TOML.
 pub const SECTION: &str = "kalareach";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// 2. A `kr` that doesn't know a version keeps the plugin that it has.
     pub version: u32,
-    /// The [`crate::INTERFACE`] of its module. None: it has no module.
+    /// The [`crate::INTERFACE`] of its module. None: it has no module. With one, no other file can
+    /// take its commands, and a person's own file with its id changes only how it is offered.
     #[serde(default)]
     pub interface: Option<u32>,
     pub name: String,
-    #[serde(default)]
+    /// The picture on its Start button.
+    #[serde(default = "start_icon")]
     pub icon: String,
-    #[serde(default)]
+    /// Where its Start button stands. Lower comes first.
+    #[serde(default = "last")]
     pub order: u32,
     /// How the host finds out that this program runs, or is installed.
     #[serde(default)]
-    pub program: Option<Program>,
+    pub program: Program,
     #[serde(default)]
     pub shell: Option<Shell>,
     #[serde(default)]
@@ -39,8 +47,8 @@ pub struct Manifest {
     pub hooks: Option<Hooks>,
     #[serde(default)]
     pub session: Session,
-    /// Files that the host writes under `~/.kalareach`, whole, before any session starts. `{kr}`,
-    /// `{root}` are filled in as the file needs it. The name, and the name inside the module.
+    /// Files that the host writes under `~/.kalareach`, whole, before any session starts, in this
+    /// order.
     #[serde(default, rename = "file")]
     pub files: Vec<OwnFile>,
     #[serde(default)]
@@ -49,76 +57,268 @@ pub struct Manifest {
     pub allow: Allow,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+fn start_icon() -> String {
+    "start".to_owned()
+}
+
+fn last() -> u32 {
+    100
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Program {
-    /// The names it runs under.
+    /// The names it runs under, without `.exe`.
     pub commands: Vec<String>,
-    /// Folders of npm packages and of installers that mean it: `@openai/codex`, `claude/versions/`.
+    /// Folders that nothing else lives in, of npm and of installers: `@openai/codex`,
+    /// `claude/versions/`. What runs from there is this program, whatever its file is called.
     pub packages: Vec<String>,
+    /// What it calls itself where that is none of its commands. It means the first of those.
+    pub called: Vec<String>,
     /// Where it is installed besides PATH, from the home folder: `.claude/local`.
     pub folders: Vec<String>,
-    /// Not offered on these systems.
-    pub not_on: Vec<crate::Os>,
-    /// First words behind the command that print something and leave: it is not this program then.
-    pub prints: Vec<String>,
+    /// Files by its name that are not it.
+    pub skip: Vec<Skip>,
+
     /// A coding agent.
     pub agent: bool,
+    pub role: Option<Role>,
     /// While it runs, the session is this program. `docker` only runs commands.
-    pub stays: Option<bool>,
-    /// It is waited for: what git or ssh starts is no session of its own.
-    pub under: Vec<String>,
+    pub stays: bool,
+    /// With these arguments it prints and leaves. Nobody talks to it then.
+    pub leaves: Vec<Rule>,
+    /// It reads by itself what a person types, so its screen shows. As `stays` if this says nothing.
+    pub shows: Option<When>,
+    /// It is there for the person alone and never "working": a debugger, a list to pick from. As
+    /// `shows` if this says nothing.
+    pub waits: Option<When>,
+    /// Options that take the next word as their value: `--user`, or one letter each, as in `-ug`.
+    pub takes_value: Vec<String>,
+    /// Behind its options begins another command, which then decides: `sudo`, `env`, `npx`.
+    pub leads: bool,
+    /// It runs scripts, which are the programs then.
+    pub scripts: Option<Scripts>,
+
+    /// It gives what it runs a terminal of its own and hands on what is typed.
+    pub gives_terminal: Option<Where>,
+    /// What it runs is somebody else's, and a system can keep such a program to itself.
+    pub as_somebody: bool,
+    /// It asks for a password by itself.
+    pub asks_password: bool,
+    /// It has shells of its own in panes, each with a prompt.
+    pub panes: bool,
     /// It takes seconds to start: words for it wait until its module says it is ready.
     pub slow: bool,
-    /// It waits for the person and isn't "working": a pager, a picker.
-    pub waits: bool,
     /// Its own checkouts inside a project: `.codex/worktrees`.
     pub checkouts: Vec<String>,
 }
 
-/// Facts about a shell that the host uses in the step in which it types.
+impl Default for Program {
+    fn default() -> Program {
+        Program {
+            commands: Vec::new(),
+            packages: Vec::new(),
+            called: Vec::new(),
+            folders: Vec::new(),
+            skip: Vec::new(),
+            agent: false,
+            role: None,
+            stays: true,
+            leaves: Vec::new(),
+            shows: None,
+            waits: None,
+            takes_value: Vec::new(),
+            leads: false,
+            scripts: None,
+            gives_terminal: None,
+            as_somebody: false,
+            asks_password: false,
+            panes: false,
+            slow: false,
+            checkouts: Vec::new(),
+        }
+    }
+}
+
+/// Both count more than the program that started them: `git log` is a pager then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Shows a page, and waits for the person to leaf on or leave.
+    Pager,
+    /// Has the person pick a line from a list.
+    Picker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Where {
+    /// On this computer: `sudo`.
+    Here,
+    /// On another one, or in a container. No path of this one means anything there.
+    Away,
+}
+
+/// A file that has the program's name and is something else.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Skip {
+    /// It lies in a folder of this name,
+    pub folder: Option<String>,
+    /// unless there is something there whose name begins so.
+    pub unless: Option<String>,
+    /// It lies beside this file.
+    pub beside: Option<String>,
+}
+
+/// How a program that runs scripts is told what to run.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scripts {
+    /// What the names of scripts end in. The program is called by what is before it.
+    pub endings: Vec<String>,
+    /// Options behind which stands the program itself, and no script: `-c`.
+    pub code: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum When {
+    Always(bool),
+    /// When one of them holds.
+    Rules(Vec<Rule>),
+}
+
+/// What the arguments of a program say. All that a rule names has to be so.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Rule {
+    /// One of these is among the arguments. One that ends in `*` only has to begin so.
+    pub has: Vec<String>,
+    /// And one of these.
+    pub also: Vec<String>,
+    /// And none of these.
+    pub no: Vec<String>,
+    /// The very first argument is one of these.
+    pub first: Vec<String>,
+    /// There are no more words than this that are no options.
+    pub words: Option<u32>,
+    /// They end with a shell and its options, as in `exec -it web sh`. Right behind an option such
+    /// a word is what the option is set to, but not behind one of these.
+    pub shell_after: Option<Vec<String>>,
+}
+
+/// Facts about a shell that the host uses in the step in which it types. One that nobody has a
+/// plugin for is only a name in `kinds`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Shell {
     /// One plugin can serve several that read the same words: sh, dash, ash.
-    pub kinds: Vec<String>,
-    /// "Command Prompt". Empty: "Terminal".
-    pub title: String,
+    pub kinds: Vec<Kind>,
+    /// On these systems its module answers for shells that have none.
+    pub answers_for_others: Vec<Os>,
     /// A new window joins KalaReach by itself.
     pub joins: bool,
-    /// Our lines in it mark each prompt and command.
-    pub marks: bool,
-    /// It can put a half-typed line aside for one of ours and bring it back.
-    pub aside: bool,
-    /// The keys that ask for that, as bytes, for each system.
+    /// What our lines in it mark.
+    pub marks: Marks,
+    /// We have no lines for it there.
+    pub marks_not_on: Vec<Os>,
+    /// The keys that put a half-typed line aside for one of ours, as bytes, by system (`mac`, `linux`,
+    /// `windows`). The shell says by itself whether it can.
     pub aside_keys: BTreeMap<String, String>,
-    /// It takes several lines as one paste.
-    pub paste: bool,
     /// Its prompt never reads line by line.
     pub edits: bool,
-    /// Ctrl+C at an empty prompt draws no new one.
-    pub quiet_stop: bool,
-    /// A line that it doesn't take stays in its editor.
-    pub keeps_refused: bool,
     /// What before a word skips an alias.
     pub past_alias: String,
+    /// The variables that its questions get, because the others can be keys: `PROMPT`, `ZDOTDIR`.
+    pub env: Vec<String>,
     pub scripts: Vec<OwnFile>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
+pub struct Kind {
+    /// The name of its file, without its ending: "pwsh".
+    pub name: String,
+    /// "PowerShell". Empty: "Terminal".
+    pub title: String,
+    /// Where it is if not on PATH: `{ProgramFiles}/PowerShell/7/pwsh.exe`.
+    pub at: Vec<String>,
+    /// It is in this place, seen from a program on PATH: Git Bash is `../bin/bash.exe` from
+    /// `git.exe`.
+    pub beside: Option<Beside>,
+    /// The person's shell where the system names none: the one with the lowest number that is there.
+    pub own: Option<u32>,
+    pub check: Option<Check>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Beside {
+    pub program: String,
+    pub path: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Marks {
+    #[default]
+    None,
+    /// Only where a prompt begins.
+    Prompts,
+    /// Also what runs, and how it ended.
+    Commands,
+}
+
+/// Runs the shell once at setup, before our lines go in: Windows can forbid scripts. The host takes
+/// this only from plugins of our own list, and only for the shell's own program. It gives it 10
+/// seconds and no window.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Check {
+    pub args: Vec<String>,
+    /// Variables that it runs without. `*` at the end stands for the rest of a name.
+    pub without: Vec<String>,
+    /// What it prints, and what that means.
+    pub says: BTreeMap<String, Said>,
+    /// It printed something else: no lines, and this for the person.
+    pub otherwise: String,
+    /// What takes back what it changed. Noted before it runs, so that uninstall needs no plugin.
+    pub undo: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Said {
+    /// Our lines can go in.
+    pub ok: bool,
+    /// It changed something, which uninstall takes back.
+    pub changed: bool,
+    /// For the person.
+    pub tell: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StartButton {
+    /// It has a button where it is installed.
+    pub offer: bool,
     /// `{command}` is the program, `{value}` what was asked for.
-    pub line: Option<String>,
+    pub line: String,
+    /// The button asks for a line first, or offers choices.
     pub ask: Option<String>,
     pub pick: Option<Vec<String>>,
-    pub hint: String,
+}
+
+impl Default for StartButton {
+    fn default() -> StartButton {
+        StartButton { offer: true, line: "{command}".to_owned(), ask: None, pick: None }
+    }
 }
 
 /// A button that types keys. A module gives its own with [`crate::Show::commands`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Button {
+    /// Phones keep what a person pinned by it, so it never changes.
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -128,34 +328,69 @@ pub struct Button {
     pub keys: String,
     #[serde(default)]
     pub ask: Option<String>,
-    #[serde(default)]
+    /// Plain words, or a table for each choice.
+    #[serde(default, deserialize_with = "choices")]
     pub pick: Option<Vec<Choice>>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+fn choices<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Choice>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Word(String),
+        Choice(Choice),
+    }
+    let all = Option::<Vec<Either>>::deserialize(from)?;
+    let one = |either| match either {
+        Either::Word(word) => Choice { id: word.clone(), name: word, detail: String::new() },
+        Either::Choice(choice) => choice,
+    };
+    Ok(all.map(|all| all.into_iter().map(one).collect()))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScreenRules {
+    /// The first row begins with one of these: so the host knows a program that draws in another
+    /// one's process, as nano does under git and ssh.
+    pub draws: Vec<String>,
     /// The module gets the screen.
     pub events: bool,
-    /// The module takes the keys that Conversation sends.
-    pub keys: bool,
-    /// Words are typed as they are, without Enter: an editor.
+    /// The keys that the module gets, `esc` and the like. The host types all others itself.
+    pub takes: Vec<String>,
+    /// Words are typed as they are, without Enter: an editor, a program that takes single keys.
     pub text: bool,
-    /// A swipe scrolls it with the wheel.
-    pub wheel: bool,
-    /// A tap may move the cursor.
-    pub cursor: Option<bool>,
+    /// A tap on another line moves the cursor there with the arrow keys.
+    pub edits: bool,
+    /// A tap may move the cursor at all.
+    pub cursor: bool,
     /// The keys that leave it.
     pub quit: Option<String>,
-    /// Its own Stop, if that isn't Ctrl+C.
+    /// Its own Stop, if that isn't Ctrl+C. Empty: no key at all.
     pub stop: Option<String>,
     /// Words on a screen that a key there would buy something. They come on top of the host's own.
     pub buys: Vec<String>,
 }
 
+impl Default for ScreenRules {
+    fn default() -> ScreenRules {
+        ScreenRules {
+            draws: Vec::new(),
+            events: false,
+            takes: Vec::new(),
+            text: false,
+            edits: false,
+            cursor: true,
+            quit: None,
+            stop: None,
+            buys: Vec::new(),
+        }
+    }
+}
+
 /// `kr hook <plugin>` is started by the program itself. It is small and knows only this.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Hooks {
     /// Where the event's name stands in its JSON.
     pub name: String,
@@ -174,7 +409,7 @@ pub struct Hooks {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Fixed {
     pub event: String,
     /// A field of the event, and what it has to look like (`*` at either end).
@@ -184,7 +419,7 @@ pub struct Fixed {
 
 /// What every new session gets for this program.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Session {
     pub set: BTreeMap<String, String>,
     /// Added to a list of paths, after what the person has in it.
@@ -193,37 +428,57 @@ pub struct Session {
     pub hide: BTreeMap<String, String>,
 }
 
+/// A placeholder in it is always a whole word, and the host fills it as the file's reader needs it:
+/// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. `{kr}` is the
+/// program, `{root}` is `~/.kalareach`, and `{hides}` are the commands and variables of
+/// [`Session::hide`] of all plugins.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OwnFile {
+    /// Below `~/.kalareach`.
     pub path: String,
     /// A file beside the manifest, which the build puts into the module.
     pub from: String,
     #[serde(default)]
-    pub not_on: Vec<crate::Os>,
+    pub not_on: Vec<Os>,
+    /// It begins with a byte order mark. Without one, PowerShell 5.1 reads another code page.
+    #[serde(default)]
+    pub bom: bool,
+    /// How its lines end, if not with "\n".
+    #[serde(default)]
+    pub ends: Option<String>,
 }
 
 /// `kr` stands in front of this command on PATH.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct StandInRules {
-    /// The command.
+    /// The plain name of the command.
     pub command: String,
     /// Only to change its variables ([`Session::hide`]): the module isn't asked.
     pub only_env: bool,
-    pub not_on: Vec<crate::Os>,
+    pub not_on: Vec<Os>,
+    /// The variables that the module needs.
     pub env: Vec<String>,
+    /// The host listens on a port for its screen, see [`crate::stand_in::Act::Proxy`].
+    pub proxy: bool,
+    /// Set for all that it starts when the person has no room left to watch files on Linux.
+    pub unwatched: BTreeMap<String, String>,
 }
 
 /// What the module may do. The host refuses everything else, and a person sees this list before
 /// they allow a module of their own.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Allow {
     /// Keys and words for its own program.
     pub types: bool,
     /// Folders of its program, by the variable that can move them: `CLAUDE_CONFIG_DIR = "~/.claude"`.
     pub config: BTreeMap<String, String>,
+    /// Only these below the ones of `config`: a program's folder can hold the login of its account.
+    /// Empty: all of them.
+    pub read: Vec<String>,
+    /// This in the folder of the session and in every one above it: `.claude/commands`.
+    pub above: Vec<String>,
     /// First words with which it may start its own program again.
     pub run: Vec<String>,
     /// HTTP to ports of its own program on this computer.
