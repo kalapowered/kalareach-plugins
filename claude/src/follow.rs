@@ -19,11 +19,12 @@ use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Stands, Wish, 
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::text::end_of;
-use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
+use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::pin::pin;
 
 /// The one of the two modes that asks more. An empty one is not known.
 fn stricter<'a>(one: &'a str, other: &'a str) -> &'a str {
@@ -43,10 +44,13 @@ const WATCH: u32 = 4;
 /// How long Claude Code may take to write down a command that a button typed, in milliseconds. It
 /// writes /compact only once it has summarised.
 const WRITES: u64 = 600_000;
-/// It looks that often for this long after anything came: output, a hook or a phone. Then it rests,
-/// so that a laptop on battery doesn't notice a Claude Code that waits.
+/// It looks that often for this long after anything came: another picture, a hook or a phone. Then it
+/// rests, so that a laptop on battery doesn't notice a Claude Code that waits.
 const BUSY: Duration = Duration::from_secs(3);
 const REST: Duration = Duration::from_secs(30);
+/// How long the buttons wait for the lists of models and commands. A phone leaves each one where it
+/// is and puts what comes later behind them, so the model would stand last.
+const LISTS: Duration = Duration::from_secs(4);
 /// A Claude Code that has just started is timed: it may wait for a key, or never say anything.
 const SETTLING: Duration = Duration::from_secs(20);
 /// A mode that stayed this long was chosen. Shift+Tab goes through others on its way round.
@@ -106,32 +110,19 @@ pub enum Msg {
     Queue(oneshot::Sender<Waiting>),
     /// Claude Code took the held command that was sent. It writes some down under another name,
     /// such as /review as /code-review, so its row may hear nothing else.
-    Sent {
-        serial: u64,
-        command: bool,
-    },
+    Sent { serial: u64, command: bool },
     /// Stop is under way from now on. `halts`: a person stopped work, so nothing begins by itself.
-    Taking {
-        halts: bool,
-    },
+    Taking { halts: bool },
     /// Stop is done, with what became of the messages that waited. `rests`: nothing runs.
-    Took {
-        back: Back,
-        rests: bool,
-    },
+    Took { back: Back, rests: bool },
     /// How things are, for whoever has the keyboard in hand and types next.
     Now(oneshot::Sender<Now>),
     /// An ask is over, with what it came to if that is known.
-    AskOver {
-        ask: String,
-        reply: Option<String>,
-    },
+    AskOver { ask: String, reply: Option<String> },
     /// What a yes was for reads differently now: `card` takes the place of `old`.
-    AskAgain {
-        old: String,
-        asks: Box<Asks>,
-    },
-    Catalog(Catalog),
+    AskAgain { old: String, asks: Box<Asks> },
+    /// The lists of models and commands. None: they can't be had, or not soon.
+    Catalog(Option<Catalog>),
     /// The earlier conversations in the same folder.
     Past(Vec<Choice>),
 }
@@ -401,6 +392,10 @@ pub struct Follow {
     pub bypass: bool,
     pub catalog: Catalog,
     asked_catalog: bool,
+    /// The lists have come, or take too long for the buttons to wait for them.
+    pub listed: bool,
+    /// The last picture of the screen that it was told of.
+    pictured: u64,
     pub past: Vec<Choice>,
     /// The name of its folder, if it has a terminal of its own: see [`super::behind`].
     pub behind: Option<String>,
@@ -487,6 +482,8 @@ impl Follow {
             bypass: false,
             catalog: Catalog::default(),
             asked_catalog: false,
+            listed: false,
+            pictured: 0,
             past: Vec::new(),
             behind: None,
         }
@@ -602,7 +599,11 @@ impl Follow {
                 self.wished(wish, Wished::new(id, by, done)).await;
             }
             Event::Hook(hook) => self.hook(hook).await,
-            Event::Screen => {}
+            // A program may draw the very same again and again.
+            Event::Screen => {
+                let picture = self.screen.picture();
+                return std::mem::replace(&mut self.pictured, picture) != picture;
+            }
             Event::Desk | Event::Phones | Event::Waits => return false,
             Event::Ended | Event::StandIn(..) => {}
         }
@@ -702,7 +703,10 @@ impl Follow {
                 self.keep();
             }
             Msg::Catalog(catalog) => {
-                self.catalog = catalog;
+                if let Some(catalog) = catalog {
+                    self.catalog = catalog;
+                }
+                self.listed = true;
                 self.palette();
             }
             Msg::Past(past) => {
@@ -943,10 +947,17 @@ impl Follow {
             config = path::here().join(&home, ".claude");
         }
         spawn(async move {
-            if let Some(catalog) = catalog::fetch(&folder, &config).await
-                && let Some(me) = me.upgrade()
-            {
-                let _ = me.send(Msg::Catalog(catalog));
+            let tell = |catalog| {
+                if let Some(me) = me.upgrade() {
+                    let _ = me.send(Msg::Catalog(catalog));
+                }
+            };
+            let mut fetched = pin!(catalog::fetch(&folder, &config));
+            let soon = timeout(LISTS, fetched.as_mut()).await;
+            let late = soon.is_err();
+            tell(soon.unwrap_or_default());
+            if late && let Some(catalog) = fetched.await {
+                tell(Some(catalog));
             }
         });
     }

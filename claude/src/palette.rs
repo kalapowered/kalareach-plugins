@@ -31,8 +31,10 @@ impl Follow {
             vec![stop]
         } else if self.working.is_some() {
             [stop, self.mode_picker(1)].into_iter().chain(self.ultracode_button(2)).collect()
-        } else {
+        } else if self.listed {
             self.resting()
+        } else {
+            return;
         };
         self.cx.commands(commands);
     }

@@ -6,6 +6,7 @@ mod support;
 
 use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
 use kr_plugin::api::{Did, Wish};
+use kr_plugin::time::Duration;
 use support::Scene;
 
 fn run(scene: &mut Scene, button: &str, value: Option<&str>) -> u64 {
@@ -239,4 +240,25 @@ fn a_picker_that_does_not_come_is_closed_and_the_phone_hears_of_it_in_time() {
         matches!(did, Did::No { text, .. } if text.starts_with("The effort didn't")),
         "{did:?}"
     );
+}
+
+#[test]
+fn a_phone_that_is_there_from_the_start_has_the_model_first() {
+    let mut scene = Scene::open("answers");
+    scene.to("ready");
+    assert_eq!(scene.kr.placed[..3], ["model", "mode", "effort"]);
+}
+
+#[test]
+fn a_program_that_draws_the_same_again_and_again_wakes_nobody() {
+    let mut scene = Scene::open("answers");
+    scene.to("ready");
+    scene.kr.pass(Duration::from_secs(60));
+    let before = scene.kr.woken;
+    for _ in 0..300 {
+        scene.kr.draws_again();
+        scene.kr.pass(Duration::from_millis(200));
+    }
+    let woken = scene.kr.woken - before;
+    assert!(woken <= 3, "woke {woken} times in a minute");
 }

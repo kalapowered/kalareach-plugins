@@ -63,6 +63,12 @@ pub struct Kr {
     /// What is still to be said to the plugin.
     todo: VecDeque<(Event, Vec<u8>)>,
     alarms: Vec<(Instant, u64)>,
+    /// How often a moment has come that the plugin waited for. A computer on battery feels each one,
+    /// so there should be few while the program rests.
+    pub woken: u64,
+    /// The buttons in the order in which a phone has them that was open all the time: it leaves each
+    /// one where it is, and puts what comes later behind them.
+    pub placed: Vec<String>,
     count: u64,
 
     // What phones show.
@@ -258,6 +264,8 @@ impl Kr {
             stand_in: None,
             todo: VecDeque::new(),
             alarms: Vec::new(),
+            woken: 0,
+            placed: Vec::new(),
             count: 0,
             items: Vec::new(),
             shows: Show::default(),
@@ -492,6 +500,7 @@ impl Kr {
             let alarm = self.alarms.iter().copied().filter(|(by, _)| *by <= at).min();
             if let Some((_, id)) = alarm {
                 self.alarms.retain(|(_, of)| *of != id);
+                self.woken += 1;
                 self.reply(id, Reply::Done);
             }
             self.settle();
@@ -959,6 +968,15 @@ impl Kr {
         self.reply(to, Reply::Failed { error, words: words.to_owned() });
     }
 
+    /// The program draws the very same once more.
+    pub fn draws_again(&mut self) {
+        self.screen.printed += 1;
+        if self.program.front.is_some() && self.manifest.screen.events {
+            self.tell(Event::Screen(Screen { rows: BTreeMap::new(), ..self.screen.clone() }));
+        }
+        self.settle();
+    }
+
     fn send_screen(&mut self) {
         let mut screen = self.screen.clone();
         screen.rows.retain(|at, row| *at < screen.lines && *row != Row::default());
@@ -973,6 +991,16 @@ impl Kr {
         self.sent = std::mem::replace(&mut screen.rows, changed);
         if self.program.front.is_some() && self.manifest.screen.events {
             self.tell(Event::Screen(screen));
+        }
+    }
+
+    fn place_buttons(&mut self) {
+        let mut buttons: Vec<_> = self.shows.commands.iter().flatten().collect();
+        buttons.sort_by_key(|button| button.order);
+        for button in buttons {
+            if !self.placed.contains(&button.id) {
+                self.placed.push(button.id.clone());
+            }
         }
     }
 
@@ -1032,6 +1060,7 @@ impl Kr {
             }
             Want::Show(show) => {
                 merge(&mut self.shows, show);
+                self.place_buttons();
                 self.words_for_a_ready_one();
                 self.reply(id, Reply::Done);
             }

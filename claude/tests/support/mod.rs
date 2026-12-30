@@ -16,6 +16,8 @@ use std::path::Path;
 
 /// How long the plugin may take to type or to print what the scene has next.
 const PATIENCE: Duration = Duration::from_secs(12);
+/// How long nothing happens at the end of a scene.
+const MINUTES: Duration = Duration::from_secs(600);
 const STEP: Duration = Duration::from_millis(10);
 
 pub struct Scene {
@@ -103,12 +105,18 @@ impl Scene {
         self.asked()
     }
 
-    /// Goes on to the end.
+    /// Goes on to the end, and then for some minutes in which nothing happens. The plugin may look
+    /// only now and then by then: a laptop feels each time that it wakes.
     #[track_caller]
     pub fn finish(mut self) -> Kr {
         while let Some(line) = self.lines.pop_front() {
             self.play(&line);
         }
+        self.kr.pass(MINUTES);
+        let before = self.kr.woken;
+        self.kr.pass(MINUTES);
+        let woken = self.kr.woken - before;
+        assert!(woken <= 2 * MINUTES.as_secs() / 60, "woke {woken} times in {MINUTES:?}");
         let more = String::from_utf8_lossy(&self.typed()[self.had..]).into_owned();
         assert_eq!(more, "", "typed besides");
         self.kr
