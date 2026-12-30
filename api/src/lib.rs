@@ -59,6 +59,26 @@ pub fn unpack<T: DeserializeOwned>(message: &[u8]) -> Option<(T, &[u8])> {
     Some((serde_json::from_slice(header).ok()?, tail))
 }
 
+/// A map with numbers for keys, as a list of pairs. As a JSON object its keys would be strings, and
+/// serde can't read those back as numbers inside an enum whose name stands among its fields.
+mod by_number {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        map: &BTreeMap<u16, T>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        to.collect_seq(map)
+    }
+
+    pub fn deserialize<'a, T: Deserialize<'a>, D: Deserializer<'a>>(
+        from: D,
+    ) -> Result<BTreeMap<u16, T>, D::Error> {
+        Vec::<(u16, T)>::deserialize(from).map(|pairs| pairs.into_iter().collect())
+    }
+}
+
 // ---------------------------------------------------------------------------------- the start
 
 /// The first message of an instance. The tail is what its last one saved, see [`Want::Save`].
@@ -235,7 +255,7 @@ pub struct Screen {
     pub printed: u64,
     pub cols: u16,
     pub lines: u16,
-    #[serde(default)]
+    #[serde(default, with = "by_number")]
     pub rows: BTreeMap<u16, Row>,
     pub cursor: (u16, u16),
     pub cursor_shown: bool,
@@ -757,6 +777,7 @@ pub struct Type {
 #[serde(default)]
 pub struct Only {
     /// These rows of the screen still read exactly so. Leave out rows that always change.
+    #[serde(with = "by_number")]
     pub rows: BTreeMap<u16, String>,
     pub cursor: Option<(u16, u16)>,
     /// The whole picture is still this one.
@@ -965,4 +986,39 @@ pub struct Piece {
     pub over: bool,
     /// Of a program that has ended.
     pub exit: Option<i32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What one side packs, the other one reads: as JSON it is the same again.
+    fn there_and_back<T: Serialize + DeserializeOwned>(header: T) {
+        let message = pack(&header, b"tail").unwrap();
+        let (read, tail) = unpack::<T>(&message).expect("it can be read");
+        assert_eq!(serde_json::to_value(&read).unwrap(), serde_json::to_value(&header).unwrap());
+        assert_eq!(tail, b"tail");
+    }
+
+    #[test]
+    fn rows_are_read_as_they_were_sent() {
+        let row = Row { text: "> ".into(), faint: Some(2), ..Row::default() };
+        there_and_back(Event::Screen(Screen { rows: [(3, row)].into(), ..Screen::default() }));
+        let only = Only { rows: [(3, "> ".into())].into(), ..Only::default() };
+        there_and_back(Request { id: 1, want: Want::Type(Type { only, ..Type::default() }) });
+        there_and_back(Event::Reply { to: 1, reply: Reply::Typed(Typed::Part { read: 7 }) });
+    }
+
+    #[test]
+    fn what_is_new_harms_nobody() {
+        let new = serde_json::json!({ "event": "weather", "rain": [1, 2] });
+        let message = pack(&new, &[]).unwrap();
+        assert!(matches!(unpack::<Event>(&message), Some((Event::Unknown, _))));
+        let new = serde_json::json!({ "event": "reply", "to": 7, "reply": { "reply": "rain" } });
+        let message = pack(&new, &[]).unwrap();
+        assert!(matches!(
+            unpack::<Event>(&message),
+            Some((Event::Reply { to: 7, reply: Reply::Unknown }, _))
+        ));
+    }
 }
