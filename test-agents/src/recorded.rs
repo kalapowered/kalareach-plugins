@@ -10,8 +10,18 @@ pub struct Recorded(Vec<Said>);
 struct Said {
     /// The method, and for an answer that of its request.
     name: String,
-    answer: bool,
+    kind: Kind,
     body: Value,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// By the screen or the main process.
+    Asked,
+    /// By the server.
+    Said,
+    /// By the server.
+    Answered,
 }
 
 impl Recorded {
@@ -26,14 +36,17 @@ impl Recorded {
                 let (id, method) = (message["id"].to_string(), message["method"].as_str());
                 match method.map(str::to_owned) {
                     Some(name) if line["from"] == "server" => {
-                        said.push(Said { name, answer: false, body: message["params"].take() });
+                        let body = message["params"].take();
+                        said.push(Said { name, kind: Kind::Said, body });
                     }
                     Some(name) => {
-                        asked.insert(id, name);
+                        asked.insert(id, name.clone());
+                        let body = message["params"].take();
+                        said.push(Said { name, kind: Kind::Asked, body });
                     }
                     None if line["from"] == "server" => {
                         let Some(name) = asked.remove(&id) else { continue };
-                        said.push(Said { name, answer: true, body: message });
+                        said.push(Said { name, kind: Kind::Answered, body: message });
                     }
                     None => {}
                 }
@@ -44,7 +57,14 @@ impl Recorded {
 
     /// What a message of the server's carries.
     pub fn says(&self, name: &str) -> Value {
-        self.find(name, |said| !said.answer).unwrap_or_else(|| panic!("never recorded: {name}"))
+        self.find(name, |said| said.kind == Kind::Said)
+            .unwrap_or_else(|| panic!("never recorded: {name}"))
+    }
+
+    /// What a request to the server carries.
+    pub fn asks(&self, name: &str) -> Value {
+        self.find(name, |said| said.kind == Kind::Asked)
+            .unwrap_or_else(|| panic!("never recorded: {name}"))
     }
 
     /// The same, for the message about an item of this type.
@@ -56,7 +76,8 @@ impl Recorded {
     /// The answer to a request: the result, or where the real server only ever refused, the error.
     pub fn answer(&self, name: &str) -> Option<Result<Value, Value>> {
         let of = |field: &str| {
-            let mut body = self.find(name, |said| said.answer && said.body.get(field).is_some())?;
+            let mut body = self
+                .find(name, |said| said.kind == Kind::Answered && said.body.get(field).is_some())?;
             Some(body[field].take())
         };
         of("result").map(Ok).or_else(|| of("error").map(Err))

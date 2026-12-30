@@ -4,6 +4,7 @@
 
 mod command;
 mod requests;
+mod screen;
 mod server;
 mod shapes;
 mod thread;
@@ -15,8 +16,8 @@ pub fn main(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => println!("codex-cli 0.180.0"),
         Some("app-server") => server::serve(),
-        // Without KalaReach between them there is nothing to test.
-        _ => println!("This is plain codex: {}", args.join(" ")),
+        _ if args.iter().any(|word| word == "--remote") => return screen::run(args),
+        _ => screen::plain(args),
     }
     ExitCode::SUCCESS
 }

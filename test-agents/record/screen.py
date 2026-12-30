@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Records what the real Codex screen and the real `codex app-server` say to each other.
 
-    record/screen.py path/to/codex
+    record/screen.py path/to/codex [path/to/another/codex [folder]]
 
-It needs tmux. The pictures of the terminal go beside the messages, as text.
+It needs tmux. The pictures of the terminal go beside the messages, as text. With another codex, the
+first is the server and the other the screen, which shows whether a test agent fits the real one.
 """
 
 import base64
@@ -70,12 +71,12 @@ class Socket:
 
 
 class Tap(codex.Codex):
-    def __init__(self, program, base):
+    def __init__(self, program, screen, base):
         self.screen = self.hello = None
         # KalaReach turns the question tool on for each conversation.
         super().__init__(program, base, "suppress_unstable_features_warning = true\n"
                                         "features.default_mode_request_user_input = true\n")
-        self.program, self.path = program, os.path.join(base, "s")
+        self.program, self.path = screen, os.path.join(base, "s")
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(self.path)
         self.listener.listen()
@@ -124,8 +125,8 @@ class Tap(codex.Codex):
             subprocess.run([*self.tmux, "send-keys", key], check=True)
 
 
-def record(program, base):
-    tap = Tap(program, base)
+def record(program, screen, base):
+    tap = Tap(program, screen, base)
     try:
         thread = tap.says("thread/started")["params"]["thread"]["id"]
         tap.picture("screen-open")
@@ -159,9 +160,11 @@ def record(program, base):
 
 
 if __name__ == "__main__":
+    words = [os.path.abspath(word) for word in sys.argv[1:]]
+    codex.OUT = words[2] if len(words) > 2 else codex.OUT
     os.makedirs(codex.OUT, exist_ok=True)
     folder = tempfile.mkdtemp(prefix="rec-")
     try:
-        record(os.path.abspath(sys.argv[1]), folder)
+        record(words[0], words[1] if len(words) > 1 else words[0], folder)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
