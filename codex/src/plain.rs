@@ -122,7 +122,10 @@ impl Plain {
                 status: String::new(),
             });
         }
-        state.up |= menus::is_up(&rows, cursor_row(&view));
+        // The title spins without a turn, too, until its tool servers have started.
+        let cursor = cursor_row(&view);
+        let starts = view.title().is_some_and(menus::spins) && !menus::works(&rows, cursor, None);
+        state.up |= menus::is_up(&rows, cursor) && !starts;
         let waits = menus::asks(&rows, view.cursor_shown());
         // Words for it needn't wait any longer, if only to be refused.
         if state.up || waits.is_some() || menus::updating(&rows) {

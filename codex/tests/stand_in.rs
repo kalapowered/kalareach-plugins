@@ -252,8 +252,14 @@ fn the_main_process_gets_a_hello_all_that_follows_and_its_own_replies() {
     kr.happened(Happened::Told, answer.to_string().as_bytes());
     let answered = sent(&acts(&mut kr), Side::Server);
     assert_eq!(answered, [(None, json!({ "id": 5, "result": { "decision": "accept" } }))]);
-    kr.message(Side::Screen, &json!({ "id": 5, "result": { "decision": "decline" } }));
+    let late = json!({ "id": 5, "result": { "decision": "decline" } });
+    kr.message(Side::Screen, &late);
     assert!(acts(&mut kr).is_empty());
+    let params = json!({ "threadId": "th", "requestId": 5 });
+    kr.message(Side::Server, &json!({ "method": "serverRequest/resolved", "params": params }));
+    acts(&mut kr);
+    kr.message(Side::Screen, &late);
+    assert!(acts(&mut kr).is_empty(), "nor once the server is done with it");
 
     let call = json!({ "id": "a", "method": "model/list", "params": {} });
     let call = json!({ "kind": "call", "message": call });

@@ -83,9 +83,20 @@ fn words_wait_for_a_codex_that_starts() {
     kr.pass(Duration::from_secs(1));
     assert_eq!(kr.all_typed(), "");
     assert!(matches!(kr.shows.screen, Some(Shown::Rows { .. })), "its screen is there to look at");
-    kr.change(|screen| at_rest(screen, ""));
+    // Its tool servers are still starting.
+    kr.change(|screen| {
+        at_rest(screen, "");
+        screen.title = "\u{280b} work".to_owned();
+    });
     kr.pass(Duration::from_secs(1));
-    assert!(kr.all_typed().starts_with("fix it"));
+    assert_eq!(kr.all_typed(), "");
+    kr.change(|screen| screen.title = "work".to_owned());
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.all_typed(), "fix it\r");
+    // From then on it means a turn.
+    kr.change(|screen| screen.title = "\u{280b} work".to_owned());
+    let wish = kr.say("and this");
+    refused(&kr, wish, "working");
 }
 
 #[test]

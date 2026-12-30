@@ -291,13 +291,15 @@ pub fn cant_type(words: &str) -> Option<&'static str> {
         .then_some("Send a Codex command alone and in full, like /status, or type it in Terminal.")
 }
 
+/// Whether the window's title says that Codex is busy.
+pub fn spins(title: &str) -> bool {
+    let spinner = |c| ('\u{2801}'..='\u{28ff}').contains(&c);
+    title.contains("Action Required") || title.chars().any(spinner)
+}
+
 /// Whether a turn runs: Codex then says how to stop it, offers to queue what is typed, or spins in
 /// the window's title. An approval can appear at any moment of it.
 pub fn works(rows: &[String], cursor: Option<usize>, title: Option<&str>) -> bool {
-    let spins = |title: &str| {
-        let spinner = |c| ('\u{2801}'..='\u{28ff}').contains(&c);
-        title.contains("Action Required") || title.chars().any(spinner)
-    };
     // The offer to queue stands below the box, whose words may say the same.
     let below = cursor.map_or(0, |at| at + 1);
     title.is_some_and(spins)

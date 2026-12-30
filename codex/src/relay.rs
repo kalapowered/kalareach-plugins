@@ -17,6 +17,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// The requests that say something to Codex.
 const SAYS: [&str; 4] = ["turn/start", "turn/steer", "thread/queue/add", "review/start"];
 
+/// So many answered requests are remembered.
+const ANSWERED: usize = 64;
+
 /// What whoever runs the screen needs to know.
 #[derive(Debug, PartialEq)]
 pub enum News {
@@ -110,6 +113,7 @@ pub struct Relay {
     turns: HashMap<String, String>,
     /// The server's requests that nobody has answered, by id.
     pending: BTreeMap<String, Pending>,
+    /// Requests that have their answer, the last ones.
     answered: Vec<String>,
     instance: String,
     /// The server's own folder.
@@ -189,7 +193,7 @@ impl Relay {
                 return; // a phone was sooner, and the server has its answer
             }
             if self.pending.contains_key(id) {
-                self.answered.push(id.clone());
+                self.has_answer(id.clone());
                 let result = message.read()["result"].take();
                 self.tell(&Up::Answered { id: json(id), here: true, result });
             }
@@ -465,7 +469,8 @@ impl Relay {
         if method == "serverRequest/resolved" {
             let key = params["requestId"].to_string();
             self.pending.remove(&key);
-            self.answered.retain(|answered| answered != &key);
+            // The screen may answer before it has read this.
+            self.has_answer(key);
             return;
         }
         let id = params["threadId"].as_str();
@@ -521,6 +526,18 @@ impl Relay {
         }
     }
 
+    /// The server gives each request an id of its own, and takes one answer to it.
+    fn has_answer(&mut self, id: String) {
+        if !self.answered.contains(&id) {
+            self.answered.push(id);
+        }
+        // Those that still wait stay, or they would be offered to a phone again.
+        if self.answered.len() > ANSWERED {
+            let old = self.answered.iter().position(|id| !self.pending.contains_key(id));
+            old.map(|old| self.answered.remove(old));
+        }
+    }
+
     fn main_said(&mut self, line: &[u8]) {
         let Some(conn) = self.main else { return };
         match serde_json::from_slice::<Down>(line) {
@@ -539,7 +556,7 @@ impl Relay {
                 // and an error would end it for the screen too.
                 let key = id.to_string();
                 if self.pending.contains_key(&key) && !self.answered.contains(&key) {
-                    self.answered.push(key);
+                    self.has_answer(key);
                     self.ask_server(&json!({ "id": id, "result": result }));
                     self.tell(&Up::Answered { id, here: false, result });
                 }
