@@ -105,6 +105,33 @@ impl Scene {
         self.asked()
     }
 
+    /// Goes on to the mark with these words while no `kr` is there, and then one begins: the files
+    /// and the screen say what happened, and the hooks are lost.
+    #[track_caller]
+    pub fn away_until(&mut self, mark: &str) {
+        let mut drawn = Vec::new();
+        loop {
+            let line = self.lines.pop_front().unwrap_or_else(|| panic!("no mark {mark:?} comes"));
+            if line["mark"] == mark {
+                break;
+            }
+            if let Some(file) = line.get("file") {
+                let all = self.kr.files.entry(file["path"].as_str().unwrap().to_owned());
+                let all = all.or_default();
+                for line in file["lines"].as_array().unwrap() {
+                    all.extend_from_slice(line.as_str().unwrap().as_bytes());
+                    all.push(b'\n');
+                }
+            } else if line.get("process").is_some() {
+                self.play(&line);
+            } else if line.get("screen").is_some() {
+                drawn.push(line);
+            }
+        }
+        self.kr.restart_without_hooks();
+        drawn.iter().for_each(|line| self.play(line));
+    }
+
     /// Goes on to the end, and then for some minutes in which nothing happens. The plugin may look
     /// only now and then by then: a laptop feels each time that it wakes.
     #[track_caller]

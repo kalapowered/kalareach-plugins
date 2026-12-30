@@ -235,11 +235,14 @@ fn words_for_a_claude_code_that_ends_before_enter_are_dropped_and_not_in_its_pro
     scene.to("writes");
     let wish = scene.kr.say("Write 400 words about tides. No tools.");
     assert!(scene.typed_now(Duration::from_millis(100)).starts_with("Write 400 words"));
-    // The shell writes below what is left of its picture.
+    scene.in_the_prompt("Write 400 words about tides. No tools.");
+    scene.kr.pass(Duration::from_millis(50));
+    // The shell writes over what is left of its picture, a moment before `kr` hears of the end.
     scene.kr.change(|screen| {
+        let prompt = |row: &str| row.starts_with(['─', '❯']);
+        screen.rows.retain(|_, row| !prompt(&row.text));
         let last = *screen.rows.keys().last().unwrap();
-        screen.rows.entry(last + 1).or_default().text = "zsh: killed     claude".to_owned();
-        screen.rows.entry(last + 2).or_default().text = "$".to_owned();
+        screen.rows.entry(last).or_default().text = "zsh: killed     claude".to_owned();
     });
     scene.kr.pass(Duration::from_millis(250));
     scene.kr.end();

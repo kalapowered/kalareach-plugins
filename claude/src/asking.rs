@@ -16,6 +16,7 @@ use kr_plugin::sync::mpsc;
 use kr_plugin::text::short;
 use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
 use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, select, spawn};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -80,6 +81,18 @@ pub struct Open {
     read: bool,
     /// Tells its task what became of it. Gone once it was decided.
     news: Option<mpsc::UnboundedSender<News>>,
+}
+
+/// The row of a question that was open when the last instance ended. Its hook may be gone by now:
+/// then nobody asks again, and nothing else would tell the row that somebody answered at the desk.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    ask: String,
+    call: Option<String>,
+    agent: Option<String>,
+    item: String,
+    title: String,
+    detail: String,
 }
 
 enum News {
@@ -163,6 +176,7 @@ impl Follow {
             self.asking.remove(&asks.from);
             // It was asked before a restart, and its row still waits.
             let item = format!("{call}/ask");
+            self.rows.retain(|row| row.item != item);
             if self.cx.has(&item) {
                 let (title, detail) = ask::headline(&card.what);
                 let reply = Some("Answered at the computer".to_owned());
@@ -216,6 +230,7 @@ impl Follow {
             // By the hook: the same row, however often its card is made.
             None => format!("ask:{from}"),
         };
+        self.rows.retain(|row| row.item != item);
         let line = What::Asked {
             ask: id.clone(),
             title: title.clone(),
@@ -234,6 +249,41 @@ impl Follow {
         spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, self.me.clone()));
         self.palette();
         self.keep();
+    }
+
+    /// The rows of all open questions, for the next instance.
+    pub fn asked_rows(&self) -> Vec<Row> {
+        // The answers to a question of Claude's are the row themselves, and the transcript has them.
+        let open = self.asks.iter().filter(|(_, open)| open.call.as_ref() != Some(&open.item));
+        let open = open.map(|(ask, open)| Row {
+            ask: ask.clone(),
+            call: open.call.clone(),
+            agent: open.agent.clone(),
+            item: open.item.clone(),
+            title: open.title.clone(),
+            detail: open.detail.clone(),
+        });
+        self.rows.iter().cloned().chain(open).collect()
+    }
+
+    /// Settles those that nobody asks again and that are answered.
+    fn settle_rows(&mut self, over: impl Fn(&Follow, &Row) -> bool) {
+        for row in std::mem::take(&mut self.rows) {
+            if over(self, &row) {
+                let Row { ask, item, title, detail, .. } = row;
+                let reply = Some("Answered at the computer".to_owned());
+                self.cx.put(item, What::Asked { ask, title, detail, reply });
+            } else {
+                self.rows.push(row);
+            }
+        }
+    }
+
+    /// What the transcript says about them.
+    pub fn look_for_rows(&mut self) {
+        self.settle_rows(|follow, row| {
+            row.call.as_ref().is_some_and(|call| follow.reading.has_ended(call))
+        });
     }
 
     /// The calls that are asked about, by hook, for the next instance.
@@ -356,6 +406,7 @@ impl Follow {
     pub fn settle_of(&mut self, agent: &Option<String>) {
         // Its calls are over too, also the ones that never got a result because they were refused.
         self.calls.retain(|(of, ..)| of != agent);
+        self.settle_rows(|_, row| row.agent == *agent);
         self.asks.values_mut().filter(|open| open.agent == *agent).for_each(|open| {
             open.settle(None);
         });

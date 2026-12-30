@@ -434,6 +434,12 @@ impl Kr {
         }
     }
 
+    /// The same after some time without `kr`, in which the hooks that waited have ended.
+    pub fn restart_without_hooks(&mut self) {
+        self.hooks.clear();
+        self.restart();
+    }
+
     // ---------------------------------------------------------------------------- what happens
 
     /// All of this arrives in one go, before the plugin has said a word to any of it. An answer is

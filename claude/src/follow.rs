@@ -3,7 +3,7 @@
 //! The task that follows one Claude Code process for as long as it runs: its hooks and its
 //! transcript, and from them the conversation and the state.
 
-use crate::asking::{Asks, Open};
+use crate::asking::{Asks, Open, Row};
 use crate::catalog::{self, Catalog};
 use crate::dialog::Dialog;
 use crate::held::{self, By};
@@ -256,6 +256,7 @@ pub struct Kept {
     yes_no: Option<(String, String)>,
     /// The calls of the questions that are open, by the hooks that ask them.
     asked: BTreeMap<String, String>,
+    asked_rows: Vec<Row>,
     /// Its Stop hooks were running.
     stopping: bool,
     /// It ran in a terminal of its own, see `behind.rs`.
@@ -324,6 +325,8 @@ pub struct Follow {
     /// The calls of hooks whose question isn't on the phones yet: a new one, or one that the main
     /// process before this one had asked and that asks again.
     pub asking: BTreeMap<String, String>,
+    /// The rows of the questions that the last instance asked and nobody has asked again.
+    pub rows: Vec<Row>,
     /// Says to an open question with a yes and a no that it was answered at the terminal.
     pub yes_no: Option<(&'static screen::YesNo, oneshot::Sender<()>)>,
     /// Its yes and its id, also after a restart, until it is answered.
@@ -444,6 +447,7 @@ impl Follow {
             early: None,
             asks: BTreeMap::new(),
             asking: BTreeMap::new(),
+            rows: Vec::new(),
             yes_no: None,
             yes_no_id: None,
             card: Dialog::default(),
@@ -573,6 +577,7 @@ impl Follow {
         let asked = self.yes_no_id.clone();
         self.follow().await;
         self.look_for_said();
+        self.look_for_rows();
         self.look_for_dialog();
         self.finish_left();
         self.deliver().await;
@@ -1795,6 +1800,7 @@ impl Follow {
             before_plan: self.before_plan.clone(),
             yes_no: self.yes_no_id.clone(),
             asked: self.asked_calls(),
+            asked_rows: self.asked_rows(),
             stopping: self.stopping,
             later: Vec::new(),
         };
@@ -1837,6 +1843,7 @@ impl Follow {
         self.before_plan = kept.before_plan;
         self.yes_no_id = kept.yes_no;
         self.asking = kept.asked;
+        self.rows = kept.asked_rows;
         if self.behind.is_some() {
             // Only its questions count there, and the hooks that ask them come again.
             return;

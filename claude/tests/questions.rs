@@ -397,3 +397,17 @@ fn a_question_is_the_same_one_after_a_restart() {
     scene.to("denied with words");
     assert_eq!(scene.in_short(), ["me", "ran", "asked -> Allowed", "claude"]);
 }
+
+/// The call goes on, so the row must not say for ever that it waits.
+#[test]
+fn a_question_that_the_desk_answered_while_kr_was_away_is_answered() {
+    let mut scene = Scene::open("permission_at_desk");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt"));
+    scene.to("Enter at the desk");
+    scene.asked();
+    scene.away_until("asks again");
+    scene.kr.pass(Duration::from_secs(10));
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.in_short(), ["me", "ran", "asked -> Answered at the computer", "claude"]);
+}
