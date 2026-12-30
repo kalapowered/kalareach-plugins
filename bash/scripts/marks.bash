@@ -9,6 +9,7 @@
 __kr_marks=1 __kr_installed= __kr_ran=0 __kr_waiting= __kr_saved= __kr_point=0 __kr_pwd=
 __kr_number= __kr_line= __kr_history=
 __kr_c=('' '' ';more=1')
+__kr_in_path __kr_shims {root}/shims
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
 __kr_kept=()
 ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) && __kr_new=1
@@ -154,12 +155,11 @@ __kr_last() {
 
 # kr's own claude and codex come first, so that they are connected however they are started.
 __kr_path() {
-  local shims={root}/shims rest
-  [[ -d $shims && $PATH != "$shims":* ]] || return 0
-  rest=":$PATH:"
-  rest=${rest//:"$shims":/:}
+  local rest=":$PATH:"
+  [[ -d $__kr_shims && $PATH != "$__kr_shims":* ]] || return 0
+  rest=${rest//:"$__kr_shims":/:}
   rest=${rest#:}
-  PATH=$shims:${rest%:}
+  PATH=$__kr_shims:${rest%:}
 }
 
 # Puts the half-typed line aside until the next prompt, for a command that comes from the phone. kr
@@ -322,7 +322,7 @@ __kr_install() {
   __kr_bind
   __kr_path
   # Where installed programs are found from: this shell's PATH, without our own folder.
-  local file={root}/path found=${PATH#{root}/shims:} old= inner=
+  local file={root}/path found=${PATH#"$__kr_shims":} old= inner=
   [[ ${KR_SHELL-} == "$KR_SESSION:$$" ]] || inner=inner
   [[ -r $file ]] && IFS= read -r old <"$file"
   # Git Bash's PATH is written in a way of its own, which Windows can't read.

@@ -21,6 +21,13 @@ impl Here {
         Some(Here { home: folders.remove("home")?, root: folders.remove("root")?, env })
     }
 
+    /// For Git Bash, whose home folder is what `HOME` says, and which writes paths with slashes.
+    pub fn in_git_bash(mut self) -> Here {
+        let home = self.env.remove("HOME").unwrap_or(self.home);
+        let slashes = |path: String| path.replace('\\', "/");
+        Here { home: slashes(home), root: slashes(self.root), env: self.env }
+    }
+
     /// A file of the person's.
     pub fn home(&self, name: &str) -> String {
         format!("{}/{name}", self.home.trim_end_matches('/'))

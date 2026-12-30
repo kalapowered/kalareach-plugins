@@ -4,7 +4,8 @@
 
 mod start;
 
-use kr_plugin::api::call::{Answer, Call};
+use kr_plugin::api::Os;
+use kr_plugin::api::call::{Answer, Call, Launch};
 use kr_shell::printed::{self, Case};
 use kr_shell::start::Here;
 use kr_shell::{posix, text, words};
@@ -17,36 +18,31 @@ kr_plugin::plugin!(
 
 fn call(call: Call) -> Answer {
     match call {
-        Call::Quote { word, .. } => text(quote(&word)),
-        Call::ToRun { program, .. } => text(quote(&program)),
-        Call::GoTo { folder, .. } => text(format!("cd {}", quote(&folder))),
         Call::Aliases { printed, history, .. } => aliases(&printed, &history),
         Call::StartFiles { shell, os, folders, env } => {
-            Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(&shell, os, &here))
+            Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(&shell, os, here))
         }
-        other => posix::answer(other),
+        Call::Launch { os: Os::Windows, login, .. } => Answer::Launch(git_bash(login)),
+        other => posix::answer(other, quote),
     }
+}
+
+/// Its windows are login shells, and their profile would go to the home folder. Left alone, the title
+/// of the window is the file of the shell.
+fn git_bash(login: bool) -> Launch {
+    let mut launch = Launch { titles: vec!["bash.exe".to_owned()], ..Launch::default() };
+    if login {
+        launch.args = vec!["--login".to_owned(), "-i".to_owned()];
+        launch.env.insert("CHERE_INVOKING".to_owned(), "1".to_owned());
+    }
+    launch
 }
 
 /// Where the locale says nothing, as over some connections, the line editor of bash takes a byte
 /// outside ASCII for a key held with Alt, and one of those ends the line. So such bytes go in as
 /// their numbers.
 fn quote(text: &str) -> String {
-    let plain = |byte: &u8| matches!(byte, b' '..=b'~');
-    if text.bytes().all(|byte| plain(&byte)) {
-        return posix::quote(text);
-    }
-    let mut word = String::new();
-    for run in text.as_bytes().chunk_by(|a, b| plain(a) == plain(b)) {
-        if plain(&run[0]) {
-            word.push_str(&posix::quote(&String::from_utf8_lossy(run)));
-        } else {
-            word.push_str("$'");
-            word.extend(run.iter().map(|byte| format!("\\x{byte:02x}")));
-            word.push('\'');
-        }
-    }
-    word
+    posix::quote_as_numbers(text, |c| matches!(c, ' '..='~'))
 }
 
 /// `alias gs='git status'`, and `'it'\''s'` for a quote.

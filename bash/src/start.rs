@@ -3,23 +3,65 @@
 //! bash reads `.bashrc` in a window, and a login shell reads another file instead.
 
 use kr_plugin::api::Os;
-use kr_plugin::api::call::Answer;
+use kr_plugin::api::call::{Answer, StartFile};
 use kr_shell::start::{self, Here};
 
 /// A login shell reads only the first of these that is there, so a new one must not hide another.
 const LOGIN: [&str; 3] = [".bash_profile", ".bash_login", ".profile"];
 
-pub fn files(shell: &str, os: Os, here: &Here) -> Answer {
+pub fn files(shell: &str, os: Os, here: Here) -> Answer {
     // A restricted one may not load a file of another folder.
-    if shell == "rbash" || os == Os::Windows {
+    if shell == "rbash" {
         return start::none();
     }
+    let here = if os == Os::Windows { here.in_git_bash() } else { here };
+    let login = || LOGIN.map(|name| here.home(name)).to_vec();
     let mut files = vec![start::file(vec![here.home(".bashrc")], here.loads("start.bash"))];
     // Terminal windows on a Mac start login shells. Plain sh reads `.profile` too, so they load what
     // suits both, which comes with the plugin of sh and leads back to `start.bash`.
     if os == Os::Mac {
-        let login = LOGIN.map(|name| here.home(name)).to_vec();
-        files.push(start::file(login, here.loads("start.sh")));
+        files.push(start::file(login(), here.loads("start.sh")));
+    }
+    // Git Bash opens login shells too. Most people's file for those loads `.bashrc`, as the one does that
+    // Git itself makes.
+    if os == Os::Windows {
+        files.push(StartFile {
+            made: Some("[ -f ~/.bashrc ] && . ~/.bashrc".to_owned()),
+            unless: vec![".bashrc".to_owned()],
+            ..start::file(login(), here.loads("start.bash"))
+        });
     }
     Answer::StartFiles { files, signs: vec![here.home(".bashrc"), here.home(".bash_profile")] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(root: &str, home: Option<&str>) -> Vec<StartFile> {
+        let folders = [("home", r"C:\Users\jo"), ("root", root)];
+        let folders = folders.map(|(name, folder)| (name.to_owned(), folder.to_owned())).into();
+        let env = home.map(|home| ("HOME".to_owned(), home.to_owned())).into_iter().collect();
+        match files("bash", Os::Windows, Here::new(folders, env).unwrap()) {
+            Answer::StartFiles { files, .. } => files,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn git_bash_has_a_file_for_windows_and_one_for_logins() {
+        let files = asked(r"C:\Users\jo\.kalareach", None);
+        assert_eq!(files[0].paths, ["C:/Users/jo/.bashrc"]);
+        let line = r#"[ -r "$HOME/.kalareach/shell/start.bash" ] && . "$HOME/.kalareach/shell/start.bash""#;
+        assert_eq!((&*files[0].line, &*files[1].line), (line, line));
+        assert_eq!(files[1].paths[0], "C:/Users/jo/.bash_profile");
+        assert_eq!(files[1].unless, [".bashrc"]);
+    }
+
+    #[test]
+    fn git_bash_has_its_files_where_home_says() {
+        let files = asked(r"C:\Users\jo\.kalareach", Some(r"D:\jo"));
+        assert_eq!(files[0].paths, ["D:/jo/.bashrc"]);
+        assert!(files[0].line.ends_with(". 'C:/Users/jo/.kalareach/shell/start.bash'"));
+    }
 }

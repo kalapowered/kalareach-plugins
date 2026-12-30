@@ -5,9 +5,20 @@
 # Not for a root shell that kept this person's home (sudo -E, and sudo on a Mac), which reads these
 # too. (Git Bash says nothing useful about who owns a folder.)
 if [ -x {kr} ] && [[ -O {root} || $OSTYPE == msys || $OSTYPE == cygwin ]]; then
+  # Sets the variable $1 to the folder $2 as PATH has it. Git Bash has `C:\Users\a` as `/c/Users/a`
+  # there, because PATH is split at colons.
+  __kr_in_path() {
+    local folder=$2 drive=
+    if [[ $folder == [A-Za-z]:* ]]; then
+      folder=${folder//\\//} drive=${folder%%:*}
+      folder=/${drive,,}${folder#?:}
+    fi
+    printf -v "$1" %s "$folder"
+  }
+  __kr_in_path __kr_bin {bin}
   case ":$PATH:" in
-    *:{bin}:*) ;;
-    *) PATH={bin}:$PATH ;;
+    *:"$__kr_bin":*) ;;
+    *) PATH=$__kr_bin:$PATH ;;
   esac
   # A shell that was given a command or a script runs that, in the terminal it was opened in.
   # bash 3.2 reads its start files before it takes up a script, so there only its arguments tell.
@@ -46,5 +57,6 @@ if [ -x {kr} ] && [[ -O {root} || $OSTYPE == msys || $OSTYPE == cygwin ]]; then
       . {root}/shell/join.bash
     fi
   fi
-  unset -f __kr_script
+  unset -f __kr_script __kr_in_path
+  unset __kr_bin
 fi

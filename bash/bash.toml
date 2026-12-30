@@ -3,11 +3,16 @@ version = 2
 interface = 1
 name = 'bash'
 
+[program]
+takes_value = ['-c', '-o', '-O']
+scripts = { endings = ['.sh'], code = ['-c', '-n'] }
+
 [start]
 offer = false
 
 [shell]
-kinds = [{ name = 'bash' }, { name = 'rbash' }]
+# Git Bash goes by it, and Windows doesn't.
+env = ['HOME']
 joins = true
 marks = 'commands'
 edits = true
@@ -24,3 +29,12 @@ scripts = [
 mac = "\u001b[57999u"
 linux = "\u001b[57999u"
 windows = "\u001b[0;0;27;1;0;1_\u001b[0;0;91;1;0;1_\u001b[0;0;53;1;0;1_\u001b[0;0;55;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;57;1;0;1_\u001b[0;0;117;1;0;1_"
+
+[[shell.kinds]]
+name = 'bash'
+at = ['{ProgramFiles}/Git/bin/bash.exe', '{LOCALAPPDATA}/Programs/Git/bin/bash.exe']
+# The `bash.exe` that Windows has on PATH starts Linux instead.
+beside = { program = 'git', path = '../bin/bash.exe' }
+
+[[shell.kinds]]
+name = 'rbash'
