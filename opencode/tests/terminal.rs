@@ -86,7 +86,8 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
     assert_eq!(server.borrow_mut().take(&format!("PUT {entry}")).len(), 1);
     assert!(matches!(last(&kr), Act::Let { head: 2, pass: true }));
     assert_eq!(told(&kr).pop().unwrap(), json!({ "kind": "screen", "session": "ses_1" }));
-    assert_eq!(kr.written.len(), 1);
+    let kept = |kr: &Kr| kr.files.keys().filter(|path| path.contains("/plugin-files/")).count();
+    assert_eq!(kept(&kr), 1);
     // The main process's own requests say nothing about the screen.
     asks(&mut kr, 3, "POST /api/session/ses_2/prompt", true);
     assert_eq!(told(&kr).pop().unwrap()["session"], "ses_1");
@@ -94,7 +95,7 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
     kr.side_ends(Side::Screen, 0);
     assert_eq!(told(&kr).pop().unwrap(), json!({ "kind": "left" }));
     assert_eq!(server.borrow_mut().take(&format!("DELETE {entry}")).len(), 1);
-    assert!(kr.written.is_empty());
+    assert_eq!(kept(&kr), 0);
     assert!(matches!(last(&kr), Act::Leave { code: 0, text: None }));
 }
 
