@@ -26,9 +26,10 @@
 //! - A module may end at any time: it did something wrong, `kr` was updated or started again. The
 //!   host starts it again with what it saved last. A person who waited hears "not now", or that
 //!   nobody knows if something was typed or sent already. A hook that waits stays, its ask stays on
-//!   the phones, and the next instance gets both again. Only once the host gives a module up does
-//!   such a hook print nothing, and the program asks at the computer. Nothing is ever typed again
-//!   because of all that. A new version of a module serves only instances that start after it came.
+//!   the phones, and the next instance gets both again. Only once the host gives a module up, or an
+//!   instance has had the hook for a minute and asked nobody, does such a hook print nothing, and
+//!   the program asks at the computer. Nothing is ever typed again because of all that. A new version
+//!   of a module serves only instances that start after it came.
 //!
 //! What a sandbox can't do: a module that types for its program, answers its hooks or stands in for
 //! it can also say yes there. So the host runs the modules of KalaReach's own signed list, and
