@@ -4,6 +4,8 @@
 //! quoted: a folder that somebody else named, a file from a web page. So it is tried with the real
 //! shell, a real folder, and names that run something as soon as one sign is read wrongly.
 
+#[cfg(unix)]
+use crate::api::Os;
 use crate::api::call::{Answer, Call};
 use crate::api::{pack, unpack};
 use crate::native;
@@ -91,6 +93,52 @@ pub fn check_quoting(plugin: &Plugin, shell: &str) -> bool {
     true
 }
 
+/// Has the real shell run the lines that the plugin has for its start files, also with our folder
+/// under a name that would do harm. Each has to load a script `start.…` of ours, and to do nothing
+/// and say nothing once that is gone. False: this computer doesn't have that shell.
+#[cfg(unix)]
+pub fn check_start(plugin: &Plugin, shell: &str) -> bool {
+    let shell = Shell { plugin, name: shell, reads: Reads::Posix };
+    if shell.reads(&std::env::temp_dir(), "exit 0").is_none() {
+        return false;
+    }
+    let base = Folder::new(&format!("start-{}", shell.name));
+    for root in [base.0.join(".kalareach"), base.0.join(NAME)] {
+        let scripts = root.join("shell");
+        for os in [Os::Mac, Os::Linux] {
+            fs::create_dir_all(&scripts).expect("a folder of this name");
+            for kind in ["zsh", "bash", "fish", "sh"] {
+                let file = scripts.join(format!("start.{kind}"));
+                fs::write(file, "printf loaded\n").expect("a script");
+            }
+            let text = |path: &Path| path.to_str().expect("text").to_owned();
+            let folders = [("home", text(&base.0)), ("root", text(&root))];
+            let folders = folders.map(|(name, folder)| (name.to_owned(), folder)).into();
+            let env = Default::default();
+            let call = Call::StartFiles { shell: shell.name.to_owned(), os, folders, env };
+            let answer = native::call(plugin, &pack(&call, &[]).expect("a question is JSON"));
+            let Answer::StartFiles { files, .. } = unpack(&answer).expect("an answer").0 else {
+                panic!("no start files for {} on {os:?}", shell.name);
+            };
+            assert!(!files.is_empty(), "no start files for {} on {os:?}", shell.name);
+            let loads = |there: bool| {
+                for line in files.iter().map(|file| &file.line) {
+                    assert!(!line.contains(['\r', '\n']), "{line:?} is more than a line");
+                    let ran = shell.reads(&base.0, line).expect("it ran a moment ago");
+                    let said = [ran.stdout, ran.stderr].concat();
+                    let said = String::from_utf8_lossy(&said);
+                    assert_eq!(said, if there { "loaded" } else { "" }, "{line}");
+                }
+            };
+            loads(true);
+            fs::remove_dir_all(&root).expect("the folder is there");
+            loads(false);
+        }
+    }
+    assert_eq!(fs::read_dir(&base.0).expect("the folder is there").count(), 0, "something ran");
+    true
+}
+
 impl Shell<'_> {
     fn ask(&self, call: Call) -> Option<String> {
         let answer = native::call(self.plugin, &pack(&call, &[]).expect("a question is JSON"));
@@ -127,7 +175,7 @@ impl Shell<'_> {
             #[cfg(not(windows))]
             (Reads::Cmd, _) => return None,
         };
-        command.current_dir(folder).output().ok()
+        command.current_dir(folder).env("HOME", folder).output().ok()
     }
 
     fn says(&self, folder: &Path, script: &str) -> String {

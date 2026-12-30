@@ -14,6 +14,8 @@ mod streams;
 
 pub use kr::{Kr, Typing, program, stand_in};
 pub use shells::check_quoting;
+#[cfg(unix)]
+pub use shells::check_start;
 
 use crate::time::{Duration, Instant};
 use crate::{clock, native, random, runtime, task};
