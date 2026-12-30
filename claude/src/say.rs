@@ -30,6 +30,8 @@ pub enum Said {
     Held,
     /// Somebody's unsent words stand in the prompt and couldn't be put aside: nothing was typed.
     Occupied,
+    /// Somebody types at the desk at this moment: nothing was typed.
+    Desk,
     /// Claude Code ended or stopped reading midway, and the rest was thrown away.
     Cut,
     /// The person pressed Stop while this was typed.
@@ -59,11 +61,8 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     if screen::command_prompt(&rows) {
         return Said::Occupied;
     }
-    // One key at the desk opens the list of conversations, whose prompt starts another one.
     let name = screen::named(&rows).map(str::to_owned);
-    let here = |rows: &[String]| {
-        screen::input(rows) && !screen::list(rows) && screen::named(rows) == name.as_deref()
-    };
+    let here = |rows: &[String]| is_here(rows, name.as_deref());
     let mut there = screen::prompt(&rows);
     let ours = screen.last.borrow().clone();
     // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and
@@ -124,7 +123,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         Typed::Read => {}
         // Stopped, or held or forgotten meanwhile.
         Typed::No { why: Not::Stopped | Not::Late } if files.is_empty() => return Said::Stopped,
-        Typed::No { why: Not::Screen } if files.is_empty() => return Said::Held,
+        Typed::No { why } if files.is_empty() => return untyped(why),
         Typed::Part { .. } => {
             // So that the box can be emptied of it, where nothing else stands there.
             sleep(Duration::from_millis(150)).await;
@@ -137,17 +136,27 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         }
         _ => return Said::Cut,
     }
-    enter(screen, &words, aside, now).await
+    enter(screen, &words, name.as_deref(), aside, now).await
+}
+
+/// Whether Claude Code's prompt takes what is typed, in the conversation that is called so there. One
+/// key at the desk opens the list of conversations, whose prompt starts another one.
+fn is_here(rows: &[String], name: Option<&str>) -> bool {
+    screen::input(rows) && !screen::list(rows) && screen::named(rows) == name
 }
 
 /// What becomes of a message whose first key wasn't typed.
 fn untyped(why: Not) -> Said {
-    if why == Not::Screen { Said::Held } else { Said::Cut }
+    match why {
+        Not::Screen => Said::Held,
+        Not::Desk => Said::Desk,
+        _ => Said::Cut,
+    }
 }
 
 /// Sends what stands in the prompt, once these words are seen there. `aside`: a line of somebody's was
 /// put aside for them.
-async fn enter(screen: &Turn, words: &str, aside: bool, now: bool) -> Said {
+async fn enter(screen: &Turn, words: &str, name: Option<&str>, aside: bool, now: bool) -> Said {
     // Enter has to reach Claude Code on its own. What it reads in one go with the words, it takes
     // for a paste, and there Enter only starts a new line. So first see that it has drawn them.
     let end = tail(words);
@@ -162,8 +171,8 @@ async fn enter(screen: &Turn, words: &str, aside: bool, now: bool) -> Said {
     // Neither the words nor the footer of the prompt: something else is in front, and Enter would
     // answer it.
     let rows = screen.rows();
-    if !(drawn && held(&rows)) && (screen::mode(&rows).is_none() || screen::panel(&rows).is_some())
-    {
+    // A dialog above the prompt leaves the words in it, and takes the key all the same.
+    if !is_here(&rows, name) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
         return Said::Kept;
     }
     let entered = screen::prompt(&rows).filter(|_| held(&rows));
@@ -173,14 +182,17 @@ async fn enter(screen: &Turn, words: &str, aside: bool, now: bool) -> Said {
     screen.last.borrow_mut().clone_from(if aside { &None } else { &entered });
     let before = screen.submitted();
     // Only while the prompt is what was just seen.
-    let as_seen = |rows: &[String]| match &entered {
-        Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
-        None => screen::mode(rows).is_some() && screen::panel(rows).is_none(),
+    let as_seen = |rows: &[String]| {
+        is_here(rows, name)
+            && match &entered {
+                Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
+                None => screen::mode(rows).is_some(),
+            }
     };
     match screen.press_on(b"\r", as_seen).await {
         Ok(()) => {}
         Err(Not::Stopped | Not::Late) => return Said::Stopped,
-        Err(Not::Screen) => return Said::Kept,
+        Err(Not::Screen | Not::Desk) => return Said::Kept,
         Err(_) => return Said::Cut,
     }
     // Taken once the prompt is no longer what it was at Enter: Claude Code may bring a paste back
@@ -208,15 +220,24 @@ async fn enter(screen: &Turn, words: &str, aside: bool, now: bool) -> Said {
 }
 
 /// Goes on with a message that was being typed when the plugin ended. Words are typed only once: if
-/// all of them stand in the prompt they are sent, and else they are taken out again.
-pub async fn finish(screen: &Turn, words: &str, idle: bool) -> Said {
+/// all of them stand in the prompt they are sent, and else they are taken out again. `ours`: nobody
+/// has typed since, and it is the same conversation. What stands there is somebody's otherwise.
+pub async fn finish(screen: &Turn, words: &str, idle: bool, ours: bool) -> Said {
     let rows = screen.rows();
     let there = screen::prompt(&rows);
     match stands(&there, words) {
+        Some(all) if !ours => {
+            if all {
+                Said::Kept
+            } else {
+                Said::Held
+            }
+        }
         Some(all) => {
             *screen.last.borrow_mut() = there;
             if all {
-                return enter(screen, words, stashed(&rows), false).await;
+                let name = screen::named(&rows);
+                return enter(screen, words, name, stashed(&rows), false).await;
             }
             if !take_out(screen, idle).await {
                 return Said::Kept;
@@ -262,6 +283,10 @@ pub fn did(said: Said) -> Did {
             "Something unsent stands in Claude Code's prompt, so nothing was typed.",
         ),
         Said::Held => no(Why::NotNow, "Claude Code asks in the terminal. Answer that first."),
+        Said::Desk => no(
+            Why::NotNow,
+            "Somebody types at the computer now, so nothing was typed. Send it again.",
+        ),
         Said::Cut => {
             no(Why::Gone, "Claude Code stopped reading. The rest of the message was dropped.")
         }

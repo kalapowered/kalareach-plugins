@@ -29,7 +29,7 @@ pub struct Entry {
 }
 
 /// A message from a phone that was typed and that Claude Code hasn't written down yet.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Typed {
     pub serial: u64,
     /// The row that it goes back to, for a message that a stop had held.
@@ -38,6 +38,11 @@ pub struct Typed {
     pub words: String,
     pub files: Vec<String>,
     pub at: u64,
+    /// The conversation that it was typed into, and how often somebody had typed at the desk by then.
+    #[serde(default)]
+    pub conversation: Option<String>,
+    #[serde(default)]
+    pub desk: u64,
     /// A command that Claude Code took. It may write that down under another name, or not at all.
     #[serde(default)]
     pub taken: bool,
@@ -1075,7 +1080,7 @@ mod tests {
             words: words.to_owned(),
             files: files.iter().map(|file| (*file).to_owned()).collect(),
             at,
-            taken: false,
+            ..Typed::default()
         };
         let mut reading = Reading::default();
         // One that was written before it was typed is not it.

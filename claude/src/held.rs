@@ -106,7 +106,8 @@ pub async fn type_told(
     let words = say::typed(text).trim().to_owned();
     // A command that was held, sent at rest.
     let command = held && how.idle && words.starts_with(['/', '!']);
-    let typed = Typed { serial, id, words, files: files.to_vec(), at: now(), taken: false };
+    let files_of = files.to_vec();
+    let typed = Typed { serial, id, words, files: files_of, at: now(), ..Typed::default() };
     let (heard, told) = oneshot::channel();
     tell(me, Msg::Typing(typed, heard));
     let _ = told.await;
@@ -122,7 +123,7 @@ pub async fn type_told(
         Said::Stopped => !say::take_out(screen, how.idle).await,
         _ => false,
     };
-    let again = later && said == Said::Held;
+    let again = later && matches!(said, Said::Held | Said::Desk);
     tell(me, Msg::Unsent { serial, in_box, again });
     said
 }
@@ -293,6 +294,7 @@ async fn stop_all(
     // What began by itself may only be stopped, by the key that stops.
     let person = by.presses();
     let (mut boxed, mut aside, mut up, mut first) = (None, false, person, person);
+    let mut pressed = by == By::Host;
     let stopped = loop {
         // The person has said something meanwhile, and that turn is theirs.
         if !by.presses() && !now.halted {
@@ -324,12 +326,20 @@ async fn stop_all(
         }
         // As a key it goes where the person sends it.
         let key = first && by == By::Key;
-        let after = match key || has_work(screen, me, by, first).await {
-            false => After::Rests,
-            true if !screen.press(ESC).await => break Stopped::Gone,
-            true => after_esc(screen, me, over, &now, was.as_deref()).await,
+        let after = if pressed {
+            // What came of it: only another turn, or none that has ended, takes another one.
+            match after_esc(screen, me, over, &now, was.as_deref()).await {
+                After::Rests => After::Rests,
+                After::Again | After::GoesOn => After::Again,
+            }
+        } else if !key && !has_work(screen, me, by, first).await {
+            After::Rests
+        } else if screen.press(ESC).await {
+            after_esc(screen, me, over, &now, was.as_deref()).await
+        } else {
+            break Stopped::Gone;
         };
-        (first, most) = (false, most - 1);
+        (first, pressed, most) = (false, false, most - 1);
         now = look(me).await;
         match after {
             After::Again if most > 0 => {}
@@ -381,6 +391,7 @@ impl Follow {
                 Some(wish) if by.presses() => screen.turn_for(wish).await,
                 _ => screen.turn(On::Stop).await,
             };
+            let turn = turn.map(Turn::at_once);
             let stopped = match turn {
                 None => Stopped::Gone,
                 // The person sees what it closes, maybe before we do.
@@ -491,19 +502,25 @@ async fn claimed(cx: &Cx, screen: &Turn, me: &Follower, row: Row, stops: u64) ->
 /// What the instance before this one was typing as it ended, and Claude Code hasn't written down.
 async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
     for typed in left {
-        let Typed { serial, id, words, .. } = typed;
+        let Typed { serial, id, words, conversation, desk, at, .. } = typed;
+        let ours = |now: &Now| {
+            let there = screen.desk();
+            let quiet = there.keys == desk && there.last.is_none_or(|last| last <= at);
+            quiet && conversation.is_some() && now.conversation == conversation
+        };
         let Some(item) = id else {
             // Its phone has heard that it should try again. The next message empties the box first.
             let there = screen::prompt(&screen.rows());
-            if say::stands(&there, &words).is_some() {
+            let ours = now_of(&me).await.is_some_and(|now| ours(&now));
+            if ours && say::stands(&there, &words).is_some() {
                 *screen.last.borrow_mut() = there;
             }
             tell(&me, Msg::Unsent { serial, in_box: false, again: false });
             continue;
         };
         let said = match (screen.turn(On::Message { item }).await, now_of(&me).await) {
-            (Some(screen), Some(Now { elsewhere: None, idle, .. })) => {
-                say::finish(&screen, &words, idle).await
+            (Some(screen), Some(now)) if now.elsewhere.is_none() => {
+                say::finish(&screen, &words, now.idle, ours(&now)).await
             }
             _ => Said::Held,
         };

@@ -181,6 +181,65 @@ fn a_held_message_whose_words_were_all_typed_is_sent_by_the_next_instance() {
     assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
 }
 
+/// Somebody may have added to it, or opened another conversation with a draft that reads the same.
+#[test]
+fn a_box_that_somebody_typed_in_since_is_left_to_them() {
+    for (there, then) in [("And then say apple.", None), ("And", Some(Stands::Held))] {
+        let (mut scene, item) = held();
+        scene.kr.send_held(&item);
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+        scene.in_the_prompt(there);
+        scene.kr.typed_at_the_desk();
+        scene.kr.restart();
+        assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+        assert_eq!(stands(&scene, &item), then);
+    }
+}
+
+/// Its words stay in the prompt below the dialog, which takes the Enter.
+#[test]
+fn enter_goes_to_no_dialog_that_opens_above_the_words() {
+    let (mut scene, item) = held();
+    let wish = scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+    scene.in_the_prompt("And then say apple.");
+    scene.kr.change(|screen| {
+        let prompt =
+            *screen.rows.iter().rev().find(|(_, row)| row.text.starts_with('❯')).unwrap().0;
+        let rule = "─".repeat(100);
+        let dialog = [rule.as_str(), " Select model", " ❯ 1. Haiku", " Esc to cancel"];
+        for (at, text) in (prompt - 5..).zip(dialog) {
+            screen.rows.entry(at).or_default().text = text.to_owned();
+        }
+    });
+    assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+    assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+}
+
+/// What a key at the desk does is seen only when Claude Code has drawn it.
+#[test]
+fn nothing_is_typed_while_a_key_at_the_desk_is_on_its_way() {
+    let (mut scene, item) = held();
+    scene.kr.typed_at_the_desk();
+    scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "");
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "And then say apple.");
+}
+
+/// Two of them at rest open the list of what to go back to.
+#[test]
+fn a_stop_that_kr_pressed_itself_is_not_pressed_again_at_once() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    scene.kr.say("Write 400 words about tides. No tools.");
+    scene.to("Stop");
+    scene.kr.stop_late();
+    scene.to("at rest");
+    assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    scene.kr.say("Say hello.");
+    scene.finish();
+}
+
 #[test]
 fn half_a_message_is_taken_out_again_by_the_next_instance() {
     let (mut scene, item) = held();

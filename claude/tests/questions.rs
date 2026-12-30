@@ -5,7 +5,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, AskWhat, QuestionReply, SessionState, What};
-use kr_plugin::api::{Desk, Over, Taken};
+use kr_plugin::api::{Desk, Over, Phones, Stands, Taken};
 use kr_plugin::time::{Duration, now};
 use serde_json::json;
 use support::Scene;
@@ -356,19 +356,28 @@ fn an_update_from_before_the_plugin_loses_nothing() {
     scene.kr.say(&run("touch one.txt && echo made"));
     scene.to("the dialog stands");
     let ask = scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.say("And then say apple.");
+    let later = scene.kr.waits[0].item.clone();
     let rows = scene.in_short();
     let (_, kept) = scene.kr.saved.take().unwrap();
     let mut kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
     let fields = kept.as_object_mut().unwrap();
     assert!(fields.remove("working").is_some() && fields.remove("behind").is_some());
-    fields.extend([("later".into(), json!([])), ("card".into(), json!(null))]);
+    let typed = json!({
+        "serial": 7, "id": later, "words": "And then say apple.", "files": [], "at": 1, "taken": false,
+    });
+    fields.extend([("later".into(), json!([typed])), ("card".into(), json!(null))]);
+    // `kr` takes what waits from before plugins for what is on its way.
+    scene.kr.waits[0].stands = Stands::Sent;
     scene.kr.saved = Some((0, kept.to_string().into_bytes()));
     scene.kr.restart();
     scene.kr.pass(Duration::from_secs(1));
     assert_eq!(scene.in_short(), rows);
+    // It still waits, and isn't held.
+    assert_eq!((scene.kr.waits.len(), scene.kr.waits[0].stands), (1, Stands::Waits));
+    scene.kr.waits.clear();
     assert!(scene.kr.answer_to_what_it_saw(&ask, Answer::Allow { always: None }));
-    scene.to("denied with words");
-    assert_eq!(scene.in_short(), ["me", "ran", "asked -> Allowed", "claude"]);
     // It knows where Claude Code runs without a new hook, and so has its lists.
     assert!(scene.kr.shows.commands.iter().flatten().any(|button| button.id == "model"));
 }

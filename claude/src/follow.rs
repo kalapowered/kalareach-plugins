@@ -269,6 +269,10 @@ pub struct Kept {
     stopping: bool,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
+    /// The messages that waited behind a question in a version from before plugins, which are still
+    /// to be typed. Remove it with `KEPT_BEFORE`.
+    #[serde(skip_serializing)]
+    later: Vec<Typed>,
 }
 
 /// The reply to a message that the transcript doesn't have yet: it waits, so that it stands below.
@@ -645,6 +649,8 @@ impl Follow {
             Msg::AskOver { ask, reply } => self.ask_over(ask, reply),
             Msg::AskAgain { old, asks } => self.ask_again(&old, *asks),
             Msg::Typing(typed, heard) => {
+                let (conversation, desk) = (self.conversation_now(), self.cx.desk().keys);
+                let typed = Typed { conversation, desk, ..typed };
                 // A message that was never written down is forgotten in time.
                 let old = now().saturating_sub(WRITES);
                 let waits = |typed: &Typed| typed.id.is_some() && !typed.taken;
@@ -1396,6 +1402,10 @@ impl Follow {
     /// Follows the transcript that the hooks name now.
     async fn open_transcript(&mut self, path: &str, source: Option<&str>) {
         if self.path.as_deref() == Some(path) {
+            // It couldn't be read before a hook had said where Claude Code keeps its files.
+            if self.lines.is_none() {
+                self.load(path.to_owned(), self.read).await;
+            }
             return;
         }
         if self.path.is_some() {
@@ -1773,6 +1783,7 @@ impl Follow {
             yes_no: self.yes_no_id.clone(),
             asked: self.asked_calls(),
             stopping: self.stopping,
+            later: Vec::new(),
         };
         let kept = serde_json::to_vec(&kept).expect("it is all JSON");
         if kept != self.kept {
@@ -1817,6 +1828,12 @@ impl Follow {
             // Only its questions count there, and the hooks that ask them come again.
             return;
         }
+        for id in kept.later.into_iter().filter_map(|typed| typed.id) {
+            // `kr` takes every message of that version for one that is on its way.
+            if let Some(message) = self.cx.waiting(&id).filter(|_| !self.cx.is_held(&id)) {
+                self.cx.queue(&id, message);
+            }
+        }
         if let Some(path) = kept.transcript {
             let waits = self.later_typed(&path);
             self.load(path, kept.read).await;
@@ -1857,7 +1874,10 @@ impl Follow {
             let words = say::typed(&one.message.said.text).trim().to_owned();
             let files = one.message.said.files.into_iter().map(|file| file.path).collect();
             let id = Some(one.item);
-            self.reading.typed.push(Typed { serial, id, words, files, at, taken: false });
+            // Nobody knows what was typed at the desk since, so what stands in the box isn't sure to
+            // be this.
+            let typed = Typed { serial, id, words, files, at, ..Typed::default() };
+            self.reading.typed.push(typed);
         }
         waits
     }
@@ -1926,7 +1946,8 @@ async fn line_at(path: &str, place: u64) -> Option<Vec<u8>> {
 /// Whether a tool is of a server that reaches the person on their phone by another way, whatever
 /// name it was added under. Our manifest has these refused.
 fn refused(tool: &str) -> bool {
-    tool.to_ascii_lowercase().contains("pushary")
+    let server = tool.strip_prefix("mcp__").and_then(|rest| rest.rsplit_once("__"));
+    server.is_some_and(|(server, _)| server.to_ascii_lowercase().contains("pushary"))
 }
 
 /// A turn's record of its files, empty, begun at `since` in the folder that the hook names.
