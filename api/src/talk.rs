@@ -23,7 +23,7 @@ pub enum What {
     Plan { text: String },
     Todo { entries: Vec<TodoEntry> },
     /// A question in the flow. When it is about one run of a tool, its id is that item's id with
-    /// "/ask" behind it, and the two are shown as one.
+    /// "/ask" behind it, and the two are shown as one. `ask` is the id of the [`Ask`].
     Asked { ask: String, title: String, #[serde(default)] detail: String, #[serde(default)] reply: Option<String> },
     /// A line from the program or its plugin.
     Note { text: String, #[serde(default)] bad: bool },
@@ -67,7 +67,9 @@ pub enum RunState {
     Stopped,
 }
 
-/// A file on this computer. Only the host makes one, see [`crate::Want::Reference`].
+/// A file on this computer. A module fills in the path, in full, and the host the rest when it takes
+/// the item. Where the module may not read, a card is still right: the person decides about it. With
+/// a name and no path it is one that the program has and no disk: a picture that was pasted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileRef {
     pub path: String,
@@ -97,6 +99,8 @@ pub enum TodoState {
 pub enum SessionState {
     Idle,
     Working { since: Millis },
+    /// It waits for something that no [`Ask`] and no [`crate::Card`] says.
+    NeedsYou { since: Millis },
     /// Its last line comes just before or after this, so that a push can say it.
     Finished { at: Millis, #[serde(default)] failed: bool },
 }
@@ -155,6 +159,11 @@ pub struct Ask {
     /// Never used again for another one, and the same after a restart. The host puts the plugin's
     /// name before it.
     pub id: String,
+    /// Which one asks, if that isn't the program of the session: "Claude Code in shop".
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
     pub what: AskWhat,
     /// The files that a yes changes or names. The host looks where they lead, reads what it has to
     /// and decides whether all of it must have been seen first, or whether there is no Allow at all.
@@ -186,6 +195,8 @@ pub enum AskWhat {
         partly: bool,
     },
     Question { questions: Vec<Question> },
+    /// Something that only the terminal can answer.
+    InTerminal { text: String },
 }
 
 /// What a yes covers, for the words of a push.
@@ -221,8 +232,10 @@ pub struct Question {
 pub struct Files {
     /// In full.
     pub paths: Vec<String>,
-    /// Every place that has the old words changes, not only one.
-    pub every_place: bool,
+    /// What the program will replace. The host finds the whole lines around it, makes the diff and
+    /// knows itself what it couldn't show. It looks again when the Yes comes: a file that is another
+    /// one by then is asked about anew.
+    pub edits: Vec<Edit>,
     /// Allow lets the program change more than this later on.
     pub more: bool,
     /// What goes as a whole: "file", "cell".
@@ -232,6 +245,16 @@ pub struct Files {
     pub unshown: bool,
     /// Other files that the card names: as it has them, and in full.
     pub names: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edit {
+    pub path: String,
+    pub old: String,
+    pub new: String,
+    /// Every place that has the old words changes, not only one.
+    pub every_place: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

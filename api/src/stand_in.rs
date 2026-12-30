@@ -8,8 +8,15 @@
 //! ends processes, keeps the terminal's modes, watches over us with a second process, passes
 //! signals on and gives the exit code. If the module is missing, fails, or hasn't said [`Act::Go`]
 //! within 10 seconds, the host becomes the plain program with the arguments as the person gave
-//! them, once. After that point a failure ends the screen, puts the terminal back and says how to
+//! them, once. The module can ask for the same with [`Act::Plain`] until its screen has come through
+//! for the first time. After that a failure ends the screen, puts the terminal back and says how to
 //! go on.
+//!
+//! It never comes to a module at all when the manifest already says that the words only print
+//! something, outside a session, without a terminal, or while KalaReach is off.
+//!
+//! Every [`crate::Want`] that isn't about phones, hooks or typing is open to this role too, before
+//! `Go` as well: files, [`crate::Want::Run`], HTTP to what it started itself, time.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -19,6 +26,10 @@ pub struct StandIn {
     /// What the person typed behind the command. One that isn't text makes the host run the plain
     /// program without asking.
     pub args: Vec<String>,
+    /// Those of them that name a folder, with its full path. All paths here have their links
+    /// followed.
+    #[serde(default)]
+    pub folders: BTreeMap<String, String>,
     pub folder: String,
     /// The session, if this terminal is one.
     pub session: Option<String>,
@@ -26,41 +37,58 @@ pub struct StandIn {
     pub terminal: bool,
     /// The variables that the manifest names.
     pub env: BTreeMap<String, String>,
-    /// The real program, and what to put before its arguments (npm's script on Windows).
+    /// The real program as PATH has it, and where the link leads: for words to the person. Only the
+    /// host starts it.
     pub program: String,
-    /// Its socket for [`Happened::Joined`], and one for its own screen.
-    pub sockets: BTreeMap<String, String>,
+    pub real: String,
+    /// The socket on which [`Act::Listen`] takes the screen, as an argument for it.
+    pub screen: String,
+    /// The address on which [`Act::Proxy`] listens, "http://127.0.0.1:4711", for as long as this
+    /// stand-in lives. Only if the manifest asks for it.
+    #[serde(default)]
+    pub proxy: Option<String>,
     pub group: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    /// Become the plain program. Only before [`Act::Go`].
+    /// Become the plain program. Until the screen has connected or sent a request once. The host ends
+    /// what was started and puts the terminal right first.
     Plain,
-    /// From now on this module answers for the program.
+    /// "I am working on it": ends the 10 seconds.
     Go,
     /// One line for the person. Before the screen runs, or after it.
     Say { text: String },
-    /// Starts its program in the background, with pipes, in a group of its own, tied to our life.
-    /// The end of our input tells it to go; 2 seconds later all of its group is ended.
+    /// Starts its program in the background, with pipes, in a group of its own, tied to our life. One
+    /// at a time: the last one is ended first. One that breaks takes its group with it. One that ends
+    /// because we closed its input may leave something running: a web server that the agent started.
     Serve { args: Vec<String>, set: BTreeMap<String, String>, unset: Vec<String>, frames: Frames },
-    /// Starts its program on the terminal. One at a time: the last one is ended first.
+    /// Closes its input, and 2 seconds later ends it with its group. `leave`: only the first of the
+    /// two, because it may still hold its database.
+    EndServer { leave: bool },
+    /// Starts its program on the terminal. One at a time: the last one is ended first, and that one
+    /// gives no [`Happened::Ended`].
     Draw { args: Vec<String>, set: BTreeMap<String, String>, unset: Vec<String> },
     /// Ends the screen, politely first.
     EndScreen,
     /// Takes connections of its screen on the socket `screen`, from this user only.
     Listen { frames: Frames },
-    /// Passes HTTP between the screen and the server on this computer. The module sees each head
-    /// and says yes; the bodies never come in here. The target is tied to the server's process.
-    Proxy { target: String, change: Vec<(String, String)> },
+    /// Passes HTTP between the screen and the server on this computer. The module sees each head, with
+    /// the headers that `show` names, and says yes; the bodies never come in here. `change`: headers
+    /// that every request gets. Again after another server came: the target is tied to the process
+    /// of the server, and when that ends every connection ends in the same step, because its port may
+    /// be anybody's then.
+    Proxy { target: String, change: Vec<(String, String)>, show: Vec<String> },
     /// Answers [`Happened::Head`].
     Let { head: u64, pass: bool },
     /// Sends the tail to a side.
     Send { to: Side },
     /// Passes a message on as it came, without having read it, with another id if there is one.
     Pass { message: u64, to: Side, id: Option<String> },
-    /// The tail, to the instance that follows this program in the main process.
+    /// The tail, one line of JSON, to the instance that follows this program in the main process. On
+    /// the socket `run/<plugin>/<group>` there is nothing around it. What was told before the end
+    /// still arrives, for at most 2 seconds.
     Tell,
     /// The end: the exit code, and a line for the person.
     Leave { code: i32, text: Option<String> },
@@ -83,6 +111,8 @@ pub enum Frames {
     Lines,
     /// One in each message of a WebSocket.
     WebSocket,
+    /// Lines that are only for the module. There is nothing to pass on.
+    Text,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -94,16 +124,20 @@ pub enum Happened {
     /// The screen has connected, with this process.
     Connected { pid: u32 },
     Disconnected,
-    Head { head: u64, method: String, path: String },
-    /// The server or the screen has ended. 130 for Ctrl+C.
+    /// The path has its query. One that waits for [`Act::Let`] holds up only its own connection.
+    Head { head: u64, method: String, path: String, #[serde(default)] headers: Vec<(String, String)> },
+    /// The server or the screen has ended by itself. 128 and the signal's number if one ended it, 130
+    /// for Ctrl+C.
     Ended { side: Side, code: i32 },
-    /// The main process follows us now, or again. Say everything it has to know.
+    /// The main process follows us now, or again. Say everything it has to know. It can come before
+    /// [`Act::Go`]: while a server starts, phones have a line about that and a Stop.
     Joined,
     /// The tail is a line of it.
     Told,
     Left,
     /// We are asked to go, with this code. `gone`: there is no terminal any more. The host waits
-    /// 3 seconds for [`Act::Leave`].
+    /// 3 seconds for [`Act::Leave`]. Ctrl+C only comes here while no screen runs: else it is the
+    /// screen's.
     Signal { code: i32, gone: bool },
     #[serde(other)]
     Unknown,

@@ -11,11 +11,13 @@
 //!
 //! What holds for every request:
 //! - It has exactly one answer, unless it was given up with [`Want::Cancel`].
-//! - The host does them in the order in which they were sent.
+//! - The host begins them in the order in which they were sent. One that has to wait for something
+//!   (typing, HTTP, a program, a stream, time) holds no other one up.
 //! - What goes on (a file that grows, a program's output, a socket) is a stream, and the module
 //!   takes from it, see [`Want::Next`]. Nothing that it didn't ask for piles up in it.
 //! - What one side doesn't know yet does no harm: a module gets `Unknown` for an event and drops
-//!   it, the host answers an unknown request with [`Error::NotAllowed`]. New fields have a default.
+//!   it. The host reads the number of a request before the rest and answers one that it can't read
+//!   with [`Error::NotAllowed`]. New fields have a default.
 //! - Nothing here is a promise that something is safe. Whether a person has to see a change before
 //!   they allow it, whether a key would buy something, whether a file is on another computer: the
 //!   host looks at that itself and no module can turn it off.
@@ -122,9 +124,21 @@ pub struct Program {
     /// The number that the last instance gave [`Want::Save`]. None: nothing was saved.
     #[serde(default)]
     pub saved: Option<u32>,
-    /// The ids that the conversation of this process has already, in order.
+    /// The ids that the conversation of this session has from this plugin already, in order. Not only
+    /// those of this process: the same conversation can be opened twice in one window.
     #[serde(default)]
     pub known: Vec<String>,
+    /// Every message of this plugin in this session that waits, was on its way or is held. Later
+    /// changes that the module didn't make come as [`Event::Waits`].
+    #[serde(default)]
+    pub waits: Vec<Waits>,
+    /// The process is another one's, git's or ssh's, and this program draws in it: the host knew it
+    /// by its first row.
+    #[serde(default)]
+    pub drawn: bool,
+    /// It runs on another computer, so no path on this one means anything to it.
+    #[serde(default)]
+    pub away: bool,
     /// What the one before it left for it, see [`AtPrompt`].
     #[serde(default)]
     pub parcel: Option<String>,
@@ -142,6 +156,12 @@ pub struct Process {
     pub path: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// The one it runs in. That of the session can be another: `cd shop && claude`.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// It has a terminal, and that isn't the one of this session: a pane of tmux.
+    #[serde(default)]
+    pub elsewhere: bool,
     /// A stand-in of ours answers for this process, see [`Want::Join`].
     #[serde(default)]
     pub stand_in: bool,
@@ -157,9 +177,12 @@ pub enum Event {
     /// Another program has the terminal, or this one is suspended. Its buttons are gone from the
     /// phones. The conversation goes on, and its asks still count.
     Behind,
-    /// The process has ended. The last event of an instance; what it asks for in it is still done.
+    /// The process has ended, or the session is over and it goes on elsewhere. The module has five
+    /// more seconds for what is left: the last lines of a file, the messages in them.
     Ended,
-    /// The screen changed. Only if its manifest says `screen = true`, and only in front. At most
+    /// Messages were deleted, held by a Stop or sent by the host. All that there are now.
+    Waits { waits: Vec<Waits> },
+    /// The screen changed. Only if its manifest says `[screen] events`, and only in front. At most
     /// one each 30 ms while a phone looks or it holds the keyboard, else one each 250 ms, and
     /// always one more once the screen is at rest.
     Screen(Screen),
@@ -168,9 +191,12 @@ pub enum Event {
     /// A person wants something. It has exactly one answer, [`Want::Did`], and there is a limit:
     /// 40 seconds, then the phone hears that nobody knows.
     Person { id: u64, wish: Wish },
-    /// A hook of its program. The bytes of the event are the tail, as they came.
+    /// A hook of its program. The bytes of the event are the tail, as they came. One from a process
+    /// that no instance follows comes first to the instance in front, and counts as taken, with all
+    /// later ones of that process, unless this one says [`Want::PassOn`] within a second.
     Hook(Hook),
-    /// The hook's process has printed the answer, or is gone without.
+    /// The hook's process has printed the answer, or is gone without. An ask that belongs to it stays
+    /// open for one more second, so that the module can say how it ended.
     HookOver { hook: String, printed: bool },
     /// The first answer to one of its asks. Later ones don't get here. It has 14 seconds to pass it
     /// on and to say how that went, [`Want::Answered`].
@@ -202,7 +228,9 @@ pub struct Screen {
     pub app_cursor: bool,
     pub paste: bool,
     pub mouse: bool,
-    pub reads: Reads,
+    /// None: nobody can say. So it is on Windows, and then [`Only::reads`] must stay out.
+    #[serde(default)]
+    pub reads: Option<Reads>,
     #[serde(default)]
     pub title: String,
 }
@@ -214,6 +242,12 @@ pub struct Row {
     /// It goes on in the next one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wraps: bool,
+    /// Somebody typed spaces at its end, and it goes on to this column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u16>,
+    /// The columns that are the second half of a wide letter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wide: Vec<u16>,
     /// From this column on it is drawn faint, as a hint in an empty box is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faint: Option<u16>,
@@ -262,14 +296,16 @@ pub enum Wish {
     /// One of its buttons: "model" of `claude/model`.
     Run { button: String, #[serde(default)] value: Option<String> },
     /// Stop. The host has noted the time and holds what waits; what was asked for before it is not
-    /// typed any more. If the manifest names a key and the module doesn't answer in 300 ms, the
-    /// host presses it.
+    /// typed any more. If the module says neither [`Want::Has`] nor [`Want::Did`] within 300 ms,
+    /// the host presses the key that the manifest names, or Ctrl+C.
     Stop,
-    /// Keys on what Conversation shows of a full screen. Only if the manifest says `keys = true`,
-    /// else the host types them.
+    /// Keys on what Conversation shows of a full screen. Only those that the manifest names in
+    /// `[screen] takes`; the host types all others itself.
     Keys { keys: Vec<String> },
-    /// The cursor was dragged to this row and column of what [`Show::screen`] shows.
-    MoveTo { row: u16, col: u16 },
+    /// The cursor was dragged to this row and column of the whole screen, on this picture.
+    MoveTo { picture: u64, row: u16, col: u16 },
+    /// A swipe, up to 200 rows. Down is more than zero.
+    Scroll { rows: i16 },
     /// Files to open in it.
     Open { files: Vec<FileRef> },
     /// The whole output of one of its items.
@@ -291,6 +327,8 @@ pub struct Hook {
     /// The variables that the manifest names, where they are set.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// When its process started.
+    pub since: Millis,
     /// It stays until [`Want::Print`], and prints that. The others are gone already.
     pub waits: bool,
 }
@@ -318,14 +356,17 @@ pub enum Want {
     Show(Show),
     /// The answer to a person's wish. The words are for people.
     Did { person: u64, how: Did },
+    /// "I am on it, and it takes longer": for a Stop, the host presses nothing.
+    Has { person: u64 },
 
     // ---- Messages that wait. The host owns them: they outlive the module and the main process.
     /// Shows it as waiting. Before the program gets it, so that a crash between loses nothing. Also
     /// puts one back that surely didn't get through.
-    Wait { item: String, message: Message },
+    Wait { item: String, message: Message, #[serde(default)] at: Option<Millis> },
     /// From now on the program may have it: whatever hands it over (the Enter, a request) comes
     /// right behind this one. An instance that starts later sees [`Stands::Sent`] and looks for it
-    /// in the conversation, and never sends it a second time by itself.
+    /// in the conversation, and never sends it a second time by itself. A Stop doesn't hold it: a
+    /// program can have a queue of its own, and only the module knows when it got it back.
     Sending { item: String },
     /// The program has it: the row stops waiting. [`Reply::Yes`] once, for whoever is first.
     Took { item: String },
@@ -333,8 +374,6 @@ pub enum Want {
     Hold { item: String },
     /// Surely not taken and not wanted.
     Forget { item: String },
-    /// [`Reply::Waiting`]: what waits or is held for this conversation.
-    Waiting { conversation: String },
 
     // ---- Questions to the person
     /// Shows it on every phone. The same id again changes it, and rings nobody twice.
@@ -357,12 +396,14 @@ pub enum Want {
     // ---- Hooks
     /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends.
     Print { hook: String },
+    /// The hook isn't about this process. Another instance gets it, a new one if need be.
+    PassOn { hook: String },
 
     // ---- After a restart
     /// How this conversation is opened again once the computer was restarted. None: nothing to open.
     Reopens { with: Option<Reopens> },
-    /// For when the program has left and the shell is back.
-    AtPrompt(AtPrompt),
+    /// For when the program has left and the shell is back. None takes it back.
+    AtPrompt { with: Option<AtPrompt> },
     /// Keeps the tail for the next instance for this process, with all that was put before it. At
     /// most 1 MiB. Send it whenever something changed that reading again wouldn't bring back.
     Save { format: u32 },
@@ -386,10 +427,8 @@ pub enum Want {
     List { path: String },
     /// Into its own folder, `~/.kalareach/plugin-files/<id>/`, whole or not at all.
     Write { name: String },
-    /// [`Reply::Ref`]: the file as a card or a message shows it.
-    Reference { path: String },
-    /// [`Reply::Lines`]: the whole lines that this edit touches.
-    WholeLines { path: String, old: String, new: String, #[serde(default)] every_place: bool },
+    /// Out of its own folder.
+    Remove { name: String },
     /// What a turn made. The host looks at each file and puts at most five cards.
     Made(Made),
 
@@ -397,23 +436,28 @@ pub enum Want {
     /// Starts its own program once more, for what only that knows: [`Reply::Stream`] of its output.
     /// The tail goes to its input. It ends with the instance, and all below it.
     Run(Run),
-    /// [`Reply::Process`]: None once it has ended.
+    /// [`Reply::Process`]: None once it has ended. Also for one whose hook came here, and for a
+    /// stand-in of this plugin in another session.
     Process { pid: u32 },
-    /// Web addresses on this computer in this text, and ports that the program listens on: the host
-    /// watches them and keeps their cards.
+    /// Web addresses on this computer in this text. Ports that the program and all below it start to
+    /// listen on while it works, and for 20 seconds after, the host finds by itself. It watches them
+    /// all and keeps their cards.
     Links { #[serde(default)] text: String },
     /// To an address on this computer that its own program gave it. [`Reply::Http`].
     Http(Http),
     /// The same with an answer that goes on for hours: [`Reply::Stream`].
     HttpStream(Http),
-    /// The stand-in of this process: [`Reply::Stream`], lines both ways. Its end means that the
-    /// stand-in or its connection has gone; joining again is right as long as the process lives.
+    /// The stand-in of this process: [`Reply::Stream`], lines both ways. It waits up to 10 seconds for
+    /// one that has just started. The stream's end means that the stand-in or its connection has gone;
+    /// joining again is right as long as the process lives. [`Error::Gone`]: the process is the plain
+    /// program now.
     Join,
 
     // ---- Streams
     /// What comes next, at most this many bytes, as soon as there is something: [`Reply::Piece`].
-    /// `lines`: only whole lines.
-    Next { of: u64, most: u32, #[serde(default)] lines: bool },
+    /// `lines`: only whole lines, and one that is longer than `most` comes whole. `now`: it looks at
+    /// once and answers also when there is nothing.
+    Next { of: u64, most: u32, #[serde(default)] lines: bool, #[serde(default)] now: bool },
     /// The tail goes in.
     Tell { to: u64 },
     Close { of: u64 },
@@ -462,11 +506,19 @@ pub enum Shown {
     /// The host's own way to show any screen. A module that can't follow its program says this.
     Plain,
     Rows {
+        /// Of this picture, and never put on the next one.
+        picture: u64,
         first: u16,
         last: u16,
         /// Columns at the left that aren't text, such as numbers of lines.
         #[serde(default)]
         margin: u16,
+        /// There is a cursor that a finger can drag.
+        #[serde(default)]
+        cursor: bool,
+        /// A row that is full goes on in the next one.
+        #[serde(default)]
+        wraps: bool,
         #[serde(default)]
         title: String,
         #[serde(default)]
@@ -478,6 +530,8 @@ pub enum Shown {
 #[serde(tag = "did", rename_all = "snake_case")]
 pub enum Did {
     Done,
+    /// Do what you would do without me: by the manifest, with keys, the wheel, the arrow keys.
+    Plain,
     Text { text: String },
     No { why: Why, text: String },
     /// It may have happened. Never said when it surely didn't.
@@ -532,8 +586,9 @@ pub enum Taken {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Card {
     pub picture: u64,
-    pub first: u16,
-    pub last: u16,
+    /// Those that belong to it, without pictures, empty ones and advertising.
+    pub rows: Vec<u16>,
+    /// Its question in a line.
     pub text: String,
     /// "up", "down", "enter", "esc", "1", "y". The host leaves out what may not be offered.
     pub keys: Vec<String>,
@@ -542,16 +597,22 @@ pub struct Card {
     pub only_back: bool,
 }
 
-/// Types only if all of it is so in the step in which it is typed. That its own process reads the
-/// terminal and is in front, and that nobody pressed Stop since, is always asked: words for a
-/// program never reach the shell behind it.
+/// Types only if all of it is so in the step in which the first byte is typed. That its own process
+/// reads the terminal and is in front, and that nobody pressed Stop since, is always asked, also
+/// between the pieces: words for a program never reach the shell behind it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Type {
     /// Words: the host takes out what isn't text, and pastes several lines as one if the program
-    /// takes that. Otherwise the tail is keys, byte by byte.
+    /// takes that. They go in pieces of 64 bytes. Otherwise the tail is keys and goes in one write,
+    /// because half of an arrow key is an Esc.
     pub words: bool,
+    /// Words, and never as a paste: a line break is typed as Ctrl+J.
+    pub by_hand: bool,
     pub only: Only,
+    /// Between two pieces: stops if a row has one of these words now and none had it at the first
+    /// byte. A dialog that opens while we type.
+    pub unless: Vec<String>,
     /// The person's wish that this is for. A Stop after it was read forbids it.
     pub person: Option<u64>,
     /// Gives up after so many milliseconds. What wasn't read by then is taken back.
@@ -578,8 +639,8 @@ pub struct Only {
 pub enum Typed {
     /// The program has read all of it.
     Read,
-    /// It has read some, and the rest was taken back.
-    Part,
+    /// It has read so many bytes, and the rest was taken back.
+    Part { read: u32 },
     /// Nothing was typed.
     No { why: Not },
     /// Nobody can say. It may have been read.
@@ -611,12 +672,16 @@ pub struct Reopens {
     pub words: String,
 }
 
-/// The program has left. As soon as the shell takes a line, and within 10 seconds, its start line
-/// is typed with this file, and the next instance gets the parcel.
+/// The program has left. As soon as the shell takes a line, and within 10 seconds, it is started
+/// again with this file, by the word that the person typed for it, and the next instance gets the
+/// parcel. Not if it was one of several commands in a line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AtPrompt {
     pub file: Option<String>,
     pub parcel: String,
+    /// The wish that this is for. The next instance answers it; if none comes, the host does.
+    #[serde(default)]
+    pub person: Option<u64>,
 }
 
 /// What a turn may have made. A file that nothing here names gets no card.
@@ -639,6 +704,9 @@ pub struct Named {
     pub at: Millis,
     /// The words of a command that named it, so that a script it runs is read too.
     pub command: String,
+    /// `command` is no command but the text that was written into this file. What it names counts
+    /// once a command runs it.
+    pub of: Option<String>,
 }
 
 /// Its own program, with other arguments. The manifest lists which ones (`[run]`).
@@ -648,6 +716,7 @@ pub struct Run {
     pub args: Vec<String>,
     pub folder: String,
     pub set: BTreeMap<String, String>,
+    /// `*` at the end stands for the rest of a name.
     pub unset: Vec<String>,
     pub within: u32,
 }
@@ -659,6 +728,9 @@ pub struct Http {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub within: u32,
+    /// A string in the JSON of the answer, or in a line of it, that is longer comes cut, as with
+    /// [`Want::Follow`].
+    pub cut: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -671,7 +743,6 @@ pub enum Reply {
     Stream { stream: u64, #[serde(default)] status: u16 },
     Piece(Piece),
     Written { items: Vec<(String, String)> },
-    Waiting { items: Vec<Waits> },
     Typed(Typed),
     Kept { value: Option<String> },
     /// The tail. `size` is that of the whole file.
@@ -679,12 +750,11 @@ pub enum Reply {
     Place { at: u64 },
     File { file: Option<FileInfo> },
     Files { files: Vec<FileInfo> },
-    Ref { file: Option<FileRef> },
-    /// The lines before and after. None: nobody can say, and then a card says so.
-    Lines { lines: Option<(String, String)> },
     Process { process: Option<Process> },
     /// The tail is the body.
     Http { status: u16, #[serde(default)] headers: Vec<(String, String)> },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

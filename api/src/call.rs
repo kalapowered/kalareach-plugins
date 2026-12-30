@@ -6,6 +6,9 @@
 //!
 //! The main process asks them, and so does every short-lived `kr` that a shell or the installer
 //! starts: they need no main process.
+//!
+//! On Windows names have no letter case. A module gives them as they were written, and the host
+//! compares, also without `.exe`, `.cmd`, `.bat`, `.com` and `.ps1`.
 
 use crate::Os;
 use serde::{Deserialize, Serialize};
@@ -18,25 +21,29 @@ pub enum Call {
     /// This word as the shell reads it back unchanged: a path, a name. [`Answer::Text`]. The host
     /// takes no control character and no line end in it.
     Quote { shell: String, word: String },
-    /// The line that runs this program by its path or name, past any alias.
+    /// The line that runs this program by its path or name. It skips no alias: the host does that
+    /// with what the manifest names, and only when an alias says more than settings.
     ToRun { shell: String, program: String },
     /// The line that goes to this folder.
     GoTo { shell: String, folder: String },
-    /// How a session starts it. [`Answer::Launch`].
-    Launch { os: Os, path: String, login: bool, env: BTreeMap<String, String> },
+    /// How a session starts it. `env` has only the variables that the manifest names, because the
+    /// others can be keys. [`Answer::Launch`].
+    Launch { os: Os, session: String, path: String, login: bool, env: BTreeMap<String, String> },
     /// What it printed says that it took none of the line: the words for the person.
     /// [`Answer::Maybe`].
     Refused { shell: String, printed: String },
-    /// This text isn't a whole line yet: a quote is open, a loop. [`Answer::Yes`].
+    /// All that was typed since the prompt goes on by design: a loop, a block, a heredoc, `&&` or `\`
+    /// at its end. An open quote says no: it is nearly always a slip, and the next line would go into
+    /// it. [`Answer::Yes`].
     Open { shell: String, text: String },
-    /// The word that names the program which this line starts, past what only leads to it: `sudo`,
-    /// variables, `command`. [`Answer::Maybe`].
-    Starts { shell: String, line: String },
-    /// The person's aliases, from what the shell's own command prints (the tail) and the end of
-    /// its history (behind it, from byte `history` on). [`Answer::Aliases`].
+    /// The commands of a line, each as its words. [`Answer::Split`].
+    Split { shell: String, line: String },
+    /// The person's aliases, from what the shell's own command prints (the tail) and the last
+    /// megabyte of its history (behind it, from byte `history` on). [`Answer::Aliases`].
     Aliases { shell: String, history: u32 },
-    /// The start files to put our line into, and where. [`Answer::StartFiles`].
-    StartFiles { os: Os, env: BTreeMap<String, String>, there: Vec<String> },
+    /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
+    /// have moved it), `root`. [`Answer::StartFiles`].
+    StartFiles { shell: String, os: Os, folders: BTreeMap<String, String>, env: BTreeMap<String, String> },
     /// The line that reads a start file again: `source ~/.zshrc`.
     ReadAgain { shell: String, file: String },
 
@@ -45,8 +52,9 @@ pub enum Call {
     /// [`Answer::Yes`].
     Opens { words: Vec<String> },
     /// These words only set something, so that the words of [`crate::Reopens`] can follow them.
+    /// `wrapped`: they go to a program that starts this one and can have options of its own.
     /// [`Answer::Yes`].
-    OnlySets { words: Vec<String> },
+    OnlySets { words: Vec<String>, #[serde(default)] wrapped: bool },
     #[serde(other)]
     Unknown,
 }
@@ -58,6 +66,9 @@ pub enum Answer {
     Text { text: String },
     Maybe { text: Option<String> },
     Launch(Launch),
+    /// `sure`: false where only the shell can tell what a word becomes. Then nobody decides
+    /// anything from it.
+    Split { commands: Vec<Words>, sure: bool },
     Aliases { aliases: Vec<Alias> },
     StartFiles { files: Vec<StartFile> },
     /// Not a question for this plugin, or a new one.
@@ -73,8 +84,18 @@ pub struct Launch {
     pub name: Option<String>,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
-    /// Titles of a window that only name the shell.
+    /// The ends of titles that only name the shell, in any letter case: "pwsh.exe". The host shows its
+    /// own title for them.
     pub titles: Vec<String>,
+}
+
+/// One command of a line, without quotes, redirections and the text of a heredoc.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Words {
+    pub words: Vec<String>,
+    /// Which of them names the program, past what belongs to the shell: `FOO=1`, `command`. What
+    /// `sudo` or `env` lead to is their manifests' business.
+    pub program: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,12 +103,25 @@ pub struct Alias {
     pub name: String,
     pub means: String,
     pub used: u32,
+    /// The first words of the commands in it.
+    #[serde(default)]
+    pub starts: Vec<String>,
 }
 
+/// The host reads and writes these files itself, and notes where, so that taking the line out again
+/// needs no plugin. What a person has in them never comes to a module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartFile {
-    pub path: String,
+    /// The first that is there, because a shell can read only one of them. If none is, the first is
+    /// made.
+    pub paths: Vec<String>,
     pub line: String,
+    /// What else a file needs that we make: `[ -f ~/.bashrc ] && . ~/.bashrc`.
+    #[serde(default)]
+    pub made: Option<String>,
+    /// Not if the file says one of these, because it loads another one that has our line.
+    #[serde(default)]
+    pub unless: Vec<String>,
     /// The line goes after what has to be first: `#!`, `using`.
     #[serde(default)]
     pub after: Vec<String>,
