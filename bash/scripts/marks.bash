@@ -9,7 +9,13 @@
 __kr_marks=1 __kr_installed= __kr_ran=0 __kr_waiting= __kr_saved= __kr_point=0 __kr_pwd=
 __kr_number= __kr_line= __kr_history= __kr_stood= __kr_stood_at=0
 __kr_c=('' '' ';more=1')
-__kr_in_path __kr_shims {root}/shims
+__kr_shims={root}/shims
+# Git Bash has `C:\Users\a` as `/c/Users/a` in PATH, because that is split at colons.
+if [[ $__kr_shims == [A-Za-z]:* ]]; then
+  __kr_shims=${__kr_shims//\\//}
+  __kr_shims=/${__kr_shims,}
+  __kr_shims=${__kr_shims/:/}
+fi
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
 __kr_kept=()
 # The programs that some variables are hidden from, and these as `NAME=value`.

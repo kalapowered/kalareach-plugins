@@ -3,7 +3,7 @@
 use kr_plugin::api::Os;
 use kr_plugin::api::call::{Answer, Call};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// What each PowerShell on this computer says to a script. Nothing of it may be an error.
@@ -38,6 +38,25 @@ fn line(root: &str) -> String {
         Answer::StartFiles { mut files, .. } => files.remove(0).line,
         other => panic!("{other:?}"),
     }
+}
+
+/// The placeholders are words, so a script with others in their place reads alike.
+#[test]
+fn powershell_can_read_our_scripts() {
+    for script in ["join", "marks", "start", "window"] {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("scripts/{script}.ps1"));
+        let text = fs::read_to_string(file).unwrap();
+        let text = text.replace("{root}", "'a'").replace("{kr}", "'a'").replace("{bin}", "'a'");
+        let filled = folder("reads").join(format!("{script}.ps1"));
+        fs::write(&filled, text.replace("{hides}", "'a' 'B=c'")).unwrap();
+        let read = format!(
+            "$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, \
+             [ref]$e); $e",
+            filled.display()
+        );
+        assert!(said(&read).iter().all(String::is_empty), "{script}: {:?}", said(&read));
+    }
+    fs::remove_dir_all(folder("reads")).unwrap();
 }
 
 const FORBIDDEN: &str = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'";

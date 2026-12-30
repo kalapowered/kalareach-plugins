@@ -53,7 +53,7 @@ function global:__kr_set([string]$name, [string]$value) {
 # An agent doesn't get the settings of what would ask on the phone what KalaReach asks already.
 # Only for this command: at the next prompt the shell has what it had.
 function global:__kr_quiet([string]$line) {
-    $names = @($global:__kr.Hides | Where-Object { $_ -notlike '*=*' } | ForEach-Object { [regex]::Escape($_) })
+    $names = $global:__kr.Hides | Where-Object { $_ -notlike '*=*' } | ForEach-Object { [regex]::Escape($_) }
     # While KalaReach is off, they stay.
     if (-not $names -or [IO.File]::Exists("$($global:__kr.Root)\off")) { return }
     # An alias or a function of the person's may be what starts it.
@@ -68,7 +68,8 @@ function global:__kr_quiet([string]$line) {
         }
         $line = "$line $($said -join ' ')"
     }
-    if ($line -notmatch '(^|[\s;&|(\\/"''])($($names -join '|'))(\.exe|\.cmd|\.ps1)?($|[\s;&|)"''])') { return }
+    $names = '(^|[\s;&|(\\/"''])(' + ($names -join '|') + ')(\.exe|\.cmd|\.ps1)?($|[\s;&|)"''])'
+    if ($line -notmatch $names) { return }
     $kept = @{}
     foreach ($set in $global:__kr.Hides -like '*=*') {
         $name, $value = $set -split '=', 2
