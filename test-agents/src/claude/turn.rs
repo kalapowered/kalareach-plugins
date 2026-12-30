@@ -2,14 +2,16 @@
 
 //! What the agent does between a message and the end of its turn. Each turn has a thread.
 
-use super::app::{App, Mode, State, switch_mode};
-use super::dialog::{Dialog, Outcome};
+mod call;
+mod uses;
+
+use super::app::{App, State};
+use super::dialog::Outcome;
 use super::hooks::Answer;
 use super::page::{Draft, Line};
-use super::tools::{self, Call, Change};
+use super::tools::Change;
 use crate::now;
 use crate::recorded::with;
-use crate::run::{self, Running};
 use crate::script::{self, Step};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -21,8 +23,6 @@ use std::time::{Duration, Instant};
 pub const INTERRUPTED: &str = "Interrupted · What should Claude do instead?";
 /// How long the real one takes at least for a piece of an answer.
 const PIECE: Duration = Duration::from_millis(500);
-/// How long a command runs before its time is shown.
-const LONG: Duration = Duration::from_secs(3);
 
 /// A turn that goes on, as the page and the keys see it.
 pub struct Active {
@@ -67,14 +67,6 @@ enum End {
     /// This comes in place of the rest.
     Refused(Vec<Step>),
     Failed,
-}
-
-/// Who allowed something, by the words that the transcript has for it.
-#[derive(Clone, Copy, PartialEq)]
-enum By {
-    Nobody,
-    Hook,
-    Person,
 }
 
 struct Work {
@@ -309,6 +301,7 @@ impl Work {
             self.over();
         } else if matches!(end, Err(End::Stopped)) && !self.answers {
             self.app.with(|state| take_back(state, &messages));
+            self.interrupted("user", "stop");
         } else {
             let open =
                 |state: &mut State| state.turn.as_ref().is_some_and(|turn| turn.id == self.id);
@@ -491,242 +484,6 @@ impl Work {
         self.app.tell("Interrupt", &event);
     }
 
-    /// Shows a tool, asks about it, and writes it down.
-    fn begin_call(&mut self, call: &mut Call) -> Result<Allowed, End> {
-        // No model has a tool ready at once, and what is typed meanwhile has to find the prompt.
-        self.rest(PIECE)?;
-        self.answers = true;
-        let place = self.app.with(|state| {
-            let running = [Line::new("● ", &call.title), Line::new("  ⎿  ", "Waiting…")];
-            state.show(if call.title.is_empty() { Vec::new() } else { running.into() })
-        });
-        let mut allowed = Allowed {
-            place,
-            id: format!("toolu_{}", now::id()),
-            by: By::Nobody,
-            choice: 0,
-            words: String::new(),
-            input: call.input.clone(),
-            began: Instant::now(),
-        };
-        let event = self.app.with(|state| {
-            let values = [
-                ("tool_name", json!(call.tool)),
-                ("tool_input", call.input.clone()),
-                ("tool_use_id", json!(allowed.id)),
-            ];
-            state.event("PreToolUse", values)
-        });
-        let answers = self.tell("PreToolUse", &event);
-        for answer in &answers {
-            let output = &answer.says["hookSpecificOutput"];
-            if output["permissionDecision"] == "deny" {
-                let why = output["permissionDecisionReason"].as_str().unwrap_or_default();
-                self.app.with(|state| allowed.write(state, call));
-                self.denied(&allowed, why, "PreToolUse");
-                // This tool is not there, and the rest is still to be done.
-                return Err(End::Refused(self.steps.drain(..).collect()));
-            }
-        }
-        let asks = self.app.with(|state| match (state.mode, call.tool.as_str()) {
-            (_, "AskUserQuestion" | "ExitPlanMode") => true,
-            (Mode::Auto, _) | (Mode::AcceptEdits, "Edit" | "Write") => false,
-            _ => true,
-        });
-        if let Some(dialog) = call.asks.take().filter(|_| asks) {
-            self.ask(call, dialog, &mut allowed)?;
-        } else {
-            self.app.with(|state| allowed.write(state, call));
-        }
-        allowed.began = Instant::now();
-        self.app.with(|state| {
-            state.session.record("call-started", []);
-            if call.tool == "Bash" {
-                state.blocks[place][1] = Line::new("  ⎿  ", "Running…");
-            }
-        });
-        Ok(allowed)
-    }
-
-    /// Asks at the desk and through the hook at the same time. Whoever is first counts.
-    fn ask(&self, call: &Call, dialog: Dialog, allowed: &mut Allowed) -> Result<(), End> {
-        let answers = matches!(&*call.tool, "AskUserQuestion" | "ExitPlanMode");
-        let event = self.app.with(|state| {
-            state.dialogs.push_back(dialog);
-            let name = format!("PermissionRequest/{}", call.tool);
-            let mut event = state.event(&name, [("tool_input", call.input.clone())]);
-            if let Some(offers) = event.get_mut("permission_suggestions") {
-                *offers = call.offers.clone();
-            }
-            event
-        });
-        let hooks = self.app.hooks.start(&self.app.faults, "PermissionRequest", &call.tool, &event);
-        let stop_hooks = hooks.stopper();
-        let nudge = self.nudge.clone();
-        std::thread::spawn(move || {
-            for answer in hooks.answers.iter().take(hooks.count) {
-                let decision = answer.says["hookSpecificOutput"]["decision"].clone();
-                if decision.is_object() {
-                    // The turn may have gone on without it.
-                    let _ = nudge.send(Nudge::Hook(decision));
-                }
-            }
-        });
-        self.app.with(|state| allowed.write(state, call));
-        loop {
-            match self.inbox.recv().expect("it has a sender itself") {
-                // A yes without an answer is none to these, so the dialog stays.
-                Nudge::Hook(decision)
-                    if answers
-                        && decision["behavior"] == "allow"
-                        && !decision["updatedInput"].is_object() => {}
-                Nudge::Hook(decision) => {
-                    self.app.with(|state| drop(state.dialogs.pop_front()));
-                    return self.decided(call, &decision, allowed);
-                }
-                Nudge::Desk(Outcome::Chosen { at, words, .. }) if at < call.yes => {
-                    stop_hooks();
-                    allowed.by = By::Person;
-                    allowed.choice = at;
-                    allowed.words = words;
-                    return Ok(());
-                }
-                Nudge::Desk(Outcome::Chosen { words, .. }) if answers && !words.is_empty() => {
-                    stop_hooks();
-                    self.declined(allowed, "user");
-                    return Err(End::Refused(script::steps(&words, "")));
-                }
-                Nudge::Desk(_) | Nudge::Stop => {
-                    stop_hooks();
-                    self.app.with(|state| drop(state.session.record("declined-call", [])));
-                    self.declined(allowed, "user");
-                    return Err(End::Stopped);
-                }
-                Nudge::Over(..) => {}
-            }
-        }
-    }
-
-    /// What a hook said about a question.
-    fn decided(&self, call: &Call, decision: &Value, allowed: &mut Allowed) -> Result<(), End> {
-        if decision["behavior"] == "allow" {
-            allowed.by = By::Hook;
-            if let Some(input) = decision.get("updatedInput") {
-                allowed.input = input.clone();
-            }
-            let modes = decision["updatedPermissions"].as_array().into_iter().flatten();
-            let mode = modes
-                .filter(|one| one["type"] == "setMode")
-                .find_map(|one| Some(Mode::read(one["mode"].as_str()?)));
-            // A yes to a plan that says nothing else is one for all edits too.
-            let after = (call.tool == "ExitPlanMode").then_some(Mode::AcceptEdits);
-            if let Some(mode) = mode.or(after) {
-                self.app.with(|state| switch_mode(&self.app, state, mode));
-            }
-            return Ok(());
-        }
-        if decision["interrupt"] == true {
-            self.declined(allowed, "system");
-            return Err(End::Stopped);
-        }
-        let why = decision["message"].as_str().unwrap_or_default();
-        self.denied(allowed, why, "PermissionRequest");
-        // The words that came with the no say what to do instead.
-        let words = why.split_once("wrote: ").map_or("", |(_, words)| words);
-        let steps = script::steps(words, "");
-        let nothing = matches!(&steps[..], [Step::Say(said)] if said.starts_with("You said"));
-        let instead = Step::Say("I did not do it.".into());
-        Err(End::Refused(if nothing { vec![instead] } else { steps }))
-    }
-
-    /// A hook said no, and the turn goes on.
-    fn denied(&self, allowed: &Allowed, why: &str, hook: &str) {
-        self.app.with(|state| {
-            let block = &mut state.blocks[allowed.place];
-            block.truncate(1);
-            block.push(Line::new("  ⎿  ", &format!("Error: {why}")));
-            block.push(Line::new("  ⎿  ", &format!("Denied by {hook} hook")));
-            state.session.record(
-                "denied",
-                [
-                    ("message.content.0.tool_use_id", json!(allowed.id)),
-                    ("message.content.0.content", json!(why)),
-                    ("toolUseResult", json!(format!("Error: {why}"))),
-                    ("permissionDecision.reasonCode", json!(format!("hook:{hook}"))),
-                ],
-            );
-        });
-    }
-
-    /// Somebody said no and nothing else, which stops the turn too.
-    fn declined(&self, allowed: &Allowed, source: &str) {
-        self.stopped_at(allowed);
-        self.interrupted(source, "permission_denied");
-        self.app.with(|state| {
-            let id = [("message.content.0.tool_use_id", json!(allowed.id))];
-            state.session.record("rejected", id);
-            state.session.record("stopped-at-tool", []);
-        });
-    }
-
-    fn stopped_at(&self, allowed: &Allowed) {
-        self.app.with(|state| {
-            state.turn = None;
-            let block = &mut state.blocks[allowed.place];
-            block.truncate(1);
-            block.push(Line::new("  ⎿  ", INTERRUPTED));
-        });
-    }
-
-    /// Tells the hook what a tool gave back, writes it down and shows it.
-    fn result(&mut self, call: &Call, allowed: &Allowed, gives: Gives) {
-        let took = u64::try_from(allowed.began.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let failed = gives.value.is_string();
-        let hook = if failed { "PostToolUseFailure" } else { "PostToolUse" };
-        let event = self.app.with(|state| {
-            let input = if call.tool == "ExitPlanMode" { json!({}) } else { call.input.clone() };
-            let same = [
-                ("tool_input", input),
-                ("tool_use_id", json!(allowed.id)),
-                ("duration_ms", json!(took)),
-            ];
-            if failed {
-                let event = state.event(hook, same);
-                let more = [("tool_name", json!(call.tool)), ("error", json!(gives.text))];
-                return with(event, more);
-            }
-            let event = state.event(&format!("{hook}/{}", call.tool), same);
-            with(event, [("tool_response", gives.value.clone())])
-        });
-        self.tell(hook, &event);
-        self.app.with(|state| {
-            let block = &mut state.blocks[allowed.place];
-            block.truncate(1);
-            if !gives.title.is_empty() {
-                *block = vec![Line::new("● ", &gives.title)];
-            }
-            block.extend(gives.shown);
-            if allowed.by == By::Hook {
-                block.push(Line::new("  ⎿  ", "Allowed by PermissionRequest hook"));
-            }
-            let by = match allowed.by {
-                By::Nobody => "result/Bash",
-                By::Hook => "result/Bash/hook",
-                By::Person => "result/Bash/person",
-            };
-            let decision = state.session.shapes.record(by)["permissionDecision"].take();
-            let values = [
-                ("message.content.0.tool_use_id", json!(allowed.id)),
-                ("message.content.0.content", json!(gives.text)),
-                ("toolUseResult", gives.value),
-                ("permissionDecision", decision),
-            ];
-            let name = if failed { "result/Bash/failed" } else { &format!("result/{}", call.tool) };
-            state.session.record(name, values);
-        });
-        self.take_queue();
-    }
-
     /// What waits is taken in between two tools.
     fn take_queue(&mut self) {
         self.app.with(|state| {
@@ -751,185 +508,6 @@ impl Work {
                 self.steps.extend(script::steps(&words, &state.session.first));
             }
         });
-    }
-
-    fn command(&mut self, command: &str, asks: bool) -> Result<(), End> {
-        let folder = self.path("");
-        let mut call = tools::command(command, &folder, asks, &self.nudge);
-        let allowed = self.begin_call(&mut call)?;
-        if allowed.by == By::Person && allowed.choice == 2 {
-            self.app.with(|state| switch_mode(&self.app, state, Mode::Auto));
-        }
-        let nudge = self.nudge.clone();
-        let over = move |_: &Arc<Running>, output: &str, code| {
-            // The turn may be long gone.
-            let _ = nudge.send(Nudge::Over(output.trim_end().to_owned(), code));
-        };
-        let running = run::start(command, &folder, |_| {}, over);
-        let (output, code) = loop {
-            match self.wait(Duration::from_millis(500)) {
-                Ok(Some(Nudge::Over(output, code))) => break (output, code),
-                Ok(_) if allowed.began.elapsed() > LONG => self.app.with(|state| {
-                    let time = format!("Running… ({}s)", allowed.began.elapsed().as_secs());
-                    let block = &mut state.blocks[allowed.place];
-                    block.truncate(1);
-                    block.push(Line::new("  ⎿  ", &time));
-                    block.push(Line::new("     ", "(ctrl+b to run in background)"));
-                }),
-                Ok(_) => {}
-                Err(end) => {
-                    running.stop();
-                    self.stopped_at(&allowed);
-                    self.interrupted("user", "stop");
-                    self.app.with(|state| {
-                        let id = [("message.content.0.tool_use_id", json!(allowed.id))];
-                        state.session.record("stopped-call", id);
-                        state.session.record("stopped-at-tool", []);
-                    });
-                    return Err(end);
-                }
-            }
-        };
-        let mut rows: Vec<&str> = output.lines().take(3).collect();
-        let more = output.lines().count().saturating_sub(3);
-        let more = format!("… +{more} lines (ctrl+o to expand)");
-        if output.lines().count() > 3 {
-            rows.push(&more);
-        }
-        let error = format!("Error: Exit code {code}");
-        if code != 0 {
-            rows.insert(0, &error);
-        }
-        let shown = if rows.is_empty() { "(No output)".into() } else { rows.join("\n") };
-        let text = match (code, output.is_empty()) {
-            (0, true) => "(Bash completed with no output)".to_owned(),
-            (0, false) => output.clone(),
-            _ => format!("Exit code {code}\n{output}").trim_end().to_owned(),
-        };
-        let gives = Gives {
-            title: String::new(),
-            shown: vec![Line::new("  ⎿  ", &shown)],
-            value: if code == 0 {
-                json!({
-                    "stdout": output, "stderr": "", "interrupted": false, "isImage": false,
-                    "noOutputExpected": output.is_empty(),
-                })
-            } else {
-                json!(format!("Error: Exit code {code}\n{output}").trim_end())
-            },
-            text,
-        };
-        self.result(&call, &allowed, gives);
-        Ok(())
-    }
-
-    fn change(&mut self, change: &Change) -> Result<(), End> {
-        let mut call = change.call(true, &self.nudge);
-        let shown = change.shown("      ");
-        let allowed = self.begin_call(&mut call)?;
-        if allowed.by == By::Person && allowed.choice == 1 {
-            self.app.with(|state| switch_mode(&self.app, state, Mode::AcceptEdits));
-        }
-        let name = change.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let path = change.path.to_string_lossy();
-        let lines = change.new.lines().count();
-        let some = |count: usize| format!("{count} line{}", if count == 1 { "" } else { "s" });
-        let (about, text) = match &change.old {
-            Some(old) => (
-                format!("Added {}, removed {}", some(lines), some(old.lines().count())),
-                format!("The file {path} has been updated successfully."),
-            ),
-            None => (
-                format!("Wrote {} to {name}", some(lines)),
-                format!("File created successfully at: {path}"),
-            ),
-        };
-        let gives = match change.make() {
-            Ok(value) => {
-                let mut rows = vec![Line::new("  ⎿  ", &about)];
-                rows.extend(shown);
-                Gives { title: String::new(), shown: rows, text, value }
-            }
-            Err(why) => Gives {
-                title: String::new(),
-                shown: vec![Line::new("  ⎿  ", &format!("Error: {why}"))],
-                value: json!(format!("Error: {why}")),
-                text: why,
-            },
-        };
-        self.result(&call, &allowed, gives);
-        Ok(())
-    }
-
-    fn question(&mut self, text: &str, choices: &[String]) -> Result<(), End> {
-        let mut call = tools::question(text, choices, &self.nudge);
-        let allowed = self.begin_call(&mut call)?;
-        let answer = match allowed.by {
-            By::Person => allowed.words.clone(),
-            _ => allowed.input["answers"][text].as_str().unwrap_or_default().to_owned(),
-        };
-        let gives = Gives {
-            title: "Answered Claude's questions:".into(),
-            shown: vec![Line::new("  ⎿  ", &format!("· {text} → {answer}"))],
-            text: format!(
-                "Your questions have been answered: \"{text}\"=\"{answer}\". \
-                 You can now continue with these answers in mind."
-            ),
-            value: json!({ "questions": call.input["questions"], "answers": { text: answer } }),
-        };
-        self.result(&call, &allowed, gives);
-        self.chosen = Some(answer);
-        Ok(())
-    }
-
-    /// Writes the plan into its file, as the real one does, and then asks about it.
-    fn plan(&mut self, plan: &str) -> Result<(), End> {
-        let file = self.app.with(|state| {
-            state.session.config.join("plans").join(format!("{}.md", state.session.id))
-        });
-        let change = Change { path: file.clone(), old: None, new: format!("{plan}\n") };
-        let mut call = change.call(false, &self.nudge);
-        call.title = "Updated plan".into();
-        let allowed = self.begin_call(&mut call)?;
-        let value = change.make().unwrap_or_else(|why| panic!("{}: {why}", file.display()));
-        let shown = vec![Line::new("  ⎿  ", "/plan to preview")];
-        let text = format!("File created successfully at: {}", file.to_string_lossy());
-        self.result(&call, &allowed, Gives { title: String::new(), shown, text, value });
-
-        let mut call = tools::plan(plan, &file, &self.nudge);
-        let allowed = self.begin_call(&mut call)?;
-        if allowed.by == By::Person {
-            let mode = if allowed.choice == 0 { Mode::Auto } else { Mode::Default };
-            self.app.with(|state| switch_mode(&self.app, state, mode));
-        }
-        let mut shown =
-            vec![Line::new("  ⎿  ", &format!("Plan saved to: {}", file.to_string_lossy()))];
-        shown.extend(plan.lines().map(|line| Line::new("     ", line)));
-        let gives = Gives {
-            title: "Approved Claude's plan".into(),
-            shown,
-            text: format!(
-                "User has approved your plan. You can now start coding.\n\n## Approved Plan:\n{plan}"
-            ),
-            value: json!({ "plan": plan, "isAgent": false, "filePath": file.to_string_lossy() }),
-        };
-        self.result(&call, &allowed, gives);
-        Ok(())
-    }
-
-    /// A tool that this agent doesn't have. A hook may say something about it all the same.
-    fn other_tool(&mut self, name: &str) -> Result<(), End> {
-        let mut call = Call {
-            tool: name.to_owned(),
-            input: json!({}),
-            title: format!("{name}()"),
-            asks: None,
-            offers: Value::Null,
-            yes: 0,
-        };
-        let allowed = self.begin_call(&mut call)?;
-        self.denied(&allowed, &format!("No such tool available: {name}"), "PreToolUse");
-        Ok(())
     }
 
     /// The model can't be reached.
@@ -970,44 +548,6 @@ impl Work {
             begin_queued(&self.app, state);
         });
     }
-}
-
-/// A use of a tool that nothing stands in the way of.
-struct Allowed {
-    /// On the page.
-    place: usize,
-    id: String,
-    by: By,
-    /// What was picked at the desk.
-    choice: usize,
-    words: String,
-    input: Value,
-    began: Instant,
-}
-
-impl Allowed {
-    /// The use of the tool, as the model wrote it.
-    fn write(&self, state: &mut State, call: &Call) {
-        let message = message_id();
-        state.wrote("thinking", &message, [("message.stop_reason", json!("tool_use"))]);
-        let values = [
-            ("message.content.0.id", json!(self.id)),
-            ("message.content.0.name", json!(call.tool)),
-            ("message.content.0.input", call.input.clone()),
-        ];
-        state.wrote("call", &message, values);
-    }
-}
-
-/// What a tool gives back.
-struct Gives {
-    /// In place of the one before, if there is one.
-    title: String,
-    shown: Vec<Line>,
-    /// For the model.
-    text: String,
-    /// For the transcript and the hook.
-    value: Value,
 }
 
 fn message_id() -> String {
