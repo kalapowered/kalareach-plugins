@@ -13,5 +13,6 @@ env = ['PROMPT']
 launch = ['windows']
 marks = 'prompts'
 marks_not_on = ['mac', 'linux']
-answers_with_enter = true
+# `set /p` reads a line, and `choice`, whose question ends in "[Y,N]?", takes one key.
+answers_with_enter = { has = ['(y/n)'], not_at_end = [']?'] }
 sources = ['call']

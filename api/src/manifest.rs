@@ -260,8 +260,9 @@ pub struct Shell {
     pub wipe_keys: BTreeMap<String, String>,
     /// Its prompt never reads line by line.
     pub edits: bool,
-    /// What it asks with (y/n) is answered with Enter.
-    pub answers_with_enter: bool,
+    /// The questions of what runs in it that are read as a line, so that Enter follows the answer. The
+    /// host can't see that itself on Windows.
+    pub answers_with_enter: Questions,
     /// What before a word skips an alias.
     pub past_alias: String,
     /// Its own words that run the file behind them: `source`.
@@ -288,6 +289,24 @@ pub struct Shell {
     /// the ones that this `kr` has. Otherwise it waits for the `kr` that brings them. The one that
     /// loads the others comes last, because shells start while an update writes them.
     pub scripts: Vec<OwnFile>,
+}
+
+/// Questions by their words, in any case.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Questions {
+    /// One of these is in it: "(y/n)".
+    pub has: Vec<String>,
+    /// None of these is its end: "]?".
+    pub not_at_end: Vec<String>,
+}
+
+impl Questions {
+    pub fn include(&self, question: &str) -> bool {
+        let question = question.to_lowercase();
+        self.has.iter().any(|form| question.contains(&form.to_lowercase()))
+            && !self.not_at_end.iter().any(|end| question.ends_with(&end.to_lowercase()))
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
