@@ -19,6 +19,7 @@
 //! person of the test ([`testing`]).
 
 mod ask;
+pub mod buttons;
 mod clock;
 mod cx;
 pub mod fs;

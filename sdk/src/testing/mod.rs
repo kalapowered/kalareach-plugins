@@ -8,9 +8,11 @@
 //! is for a part of a plugin that needs none of that.
 
 mod kr;
+mod shells;
 mod streams;
 
 pub use kr::{Kr, Typing, program, stand_in};
+pub use shells::check_quoting;
 
 use crate::time::{Duration, Instant};
 use crate::{clock, native, random, runtime, task};
