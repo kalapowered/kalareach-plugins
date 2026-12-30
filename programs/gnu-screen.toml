@@ -4,7 +4,8 @@ name = 'screen'
 
 [program]
 commands = ['screen']
-panes = 'STY'
+panes = true
+inside = ['STY']
 
 [start]
 offer = false

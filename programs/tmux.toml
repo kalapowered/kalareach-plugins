@@ -5,7 +5,8 @@ order = 39
 
 [program]
 commands = ['tmux']
-panes = 'TMUX'
+panes = true
+inside = ['TMUX']
 
 [start]
 line = '{command} new-session -A -s main'

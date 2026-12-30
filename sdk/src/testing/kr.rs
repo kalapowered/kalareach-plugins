@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 const CIRCLE: usize = 100_000;
 /// So long a plugin has to say that it is on a Stop.
 const KEY: Duration = Duration::from_millis(300);
+/// So long the questions of the last instance stay without a word of the next one.
+const ASKS: Duration = Duration::from_secs(10);
 /// A message that is taken sooner never shows as one that waits.
 const SEEN: Duration = Duration::from_millis(300);
 
@@ -117,6 +119,13 @@ pub struct Kr {
     given_up: HashSet<u64>,
     /// When each message began to wait, counted like the last Stop.
     waited: HashMap<String, u64>,
+    /// Those of other processes.
+    others: HashSet<String>,
+    /// Questions of the last instance that this one hasn't asked again, until when they stay, and the
+    /// answers that they got meanwhile.
+    asked_before: HashSet<String>,
+    asks_end: Option<Instant>,
+    early: Vec<(String, Answer)>,
     /// From when on phones have a row for it.
     seen: HashMap<String, Instant>,
     /// The questions whose answer the plugin has, and has said nothing about.
@@ -246,6 +255,10 @@ impl Kr {
             draw_is: 0,
             wished: HashMap::new(),
             waited: HashMap::new(),
+            others: HashSet::new(),
+            asked_before: HashSet::new(),
+            asks_end: None,
+            early: Vec::new(),
             seen: HashMap::new(),
             answering: HashSet::new(),
             may_print: HashSet::new(),
@@ -330,7 +343,8 @@ impl Kr {
         self.settle();
     }
 
-    /// The plugin ends, as it does when `kr` is updated, and another instance goes on.
+    /// The plugin ends, as it does when `kr` is updated, and another instance goes on. Its questions
+    /// stay on the phones for ten seconds more, and longer if they are asked again by then.
     pub fn restart(&mut self) {
         self.native = None;
         let now = Instant::now();
@@ -349,6 +363,9 @@ impl Kr {
             self.given_up.insert(id);
         }
         self.answering.clear();
+        self.may_print.clear();
+        self.asked_before = self.asks.iter().map(|ask| ask.id.clone()).collect();
+        self.asks_end = (!self.asks.is_empty()).then(|| Instant::now() + ASKS);
         self.begin();
         for (hook, event) in self.hooks.clone() {
             self.event(Event::Hook(hook), &event);
@@ -407,6 +424,14 @@ impl Kr {
                 self.did.insert(id, Did::Unsure { text });
                 self.given_up.insert(id);
             }
+            if self.asks_end.take_if(|end| *end <= at).is_some() {
+                self.early.clear();
+                for ask in std::mem::take(&mut self.asked_before) {
+                    self.answering.remove(&ask);
+                    self.close_ask(&ask);
+                    self.unasked.push((ask, Over::Gone));
+                }
+            }
             let alarm = self.alarms.iter().copied().filter(|(by, _)| *by <= at).min();
             if let Some((_, id)) = alarm {
                 self.alarms.retain(|(_, of)| *of != id);
@@ -422,7 +447,7 @@ impl Kr {
     fn next_moment(&self) -> Option<Instant> {
         let alarms = self.alarms.iter().map(|(at, _)| *at);
         let wishes = self.wished.iter().filter(|(id, _)| self.waits_for(**id)).map(|(_, by)| *by);
-        alarms.chain(wishes).chain(self.key_by.map(|(_, by)| by)).min()
+        alarms.chain(wishes).chain(self.key_by.map(|(_, by)| by)).chain(self.asks_end).min()
     }
 
     /// Nobody has said yet what came of this wish.
@@ -551,6 +576,10 @@ impl Kr {
         if !self.asks.contains(seen) || !self.answering.insert(seen.id.clone()) {
             return false;
         }
+        if self.asked_before.contains(&seen.id) {
+            self.early.push((seen.id.clone(), answer));
+            return true;
+        }
         self.may_print.extend(seen.hook.clone());
         self.event(Event::Answer { ask: seen.id.clone(), answer }, &[]);
         true
@@ -578,9 +607,11 @@ impl Kr {
         rows.iter().map(row).collect()
     }
 
-    /// Another instance of the plugin has taken up this message.
+    /// Another instance of the plugin has taken up this message, and nobody else can do anything with
+    /// it from now on.
     pub fn taken_elsewhere(&mut self, item: &str) {
         self.waits.retain(|one| one.item != item);
+        self.others.insert(item.to_owned());
         self.event(Event::Waits { waits: self.waits.clone() }, &[]);
     }
 
@@ -847,6 +878,14 @@ impl Kr {
                 self.key_by.take_if(|(stop, _)| *stop == person);
                 self.reply(id, if pressed { Reply::No } else { Reply::Yes });
             }
+            Want::Wait { item, .. }
+            | Want::Took { item }
+            | Want::Hold { item }
+            | Want::Forget { item, .. }
+                if self.others.contains(&item) =>
+            {
+                self.fail(id, Error::NotAllowed, "it belongs to another process");
+            }
             Want::Wait { item, message, .. } => {
                 self.waits_from_now(&item);
                 self.seen.entry(item.clone()).or_insert(Instant::now() + SEEN);
@@ -882,6 +921,17 @@ impl Kr {
                 let over = over.chain(self.unasked.iter().map(|(of, _)| of));
                 let again = over.filter(|of| **of == ask.id).count();
                 assert_eq!(again, 0, "the question {} was over", ask.id);
+                self.asked_before.remove(&ask.id);
+                let early = self.early.iter().position(|(of, _)| *of == ask.id);
+                if let Some((of, answer)) = early.map(|at| self.early.remove(at)) {
+                    // An answer to other words counts for nothing.
+                    if self.asks.contains(&ask) {
+                        self.may_print.extend(ask.hook.clone());
+                        self.tell(Event::Answer { ask: of, answer });
+                    } else {
+                        self.answering.remove(&of);
+                    }
+                }
                 match self.asks.iter_mut().find(|open| open.id == ask.id) {
                     Some(open) => *open = ask,
                     None => self.asks.push(ask),

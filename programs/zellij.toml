@@ -4,7 +4,8 @@ name = 'zellij'
 
 [program]
 commands = ['zellij']
-panes = 'ZELLIJ'
+panes = true
+inside = ['ZELLIJ']
 
 [start]
 offer = false

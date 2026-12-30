@@ -54,16 +54,27 @@ pub enum Event {
 }
 
 /// Where a plugin hears what happens.
-pub struct Events(mpsc::UnboundedReceiver<Event>);
+pub struct Events {
+    heard: mpsc::UnboundedReceiver<Event>,
+    /// It has heard that nothing more comes.
+    over: bool,
+}
 
 impl Events {
-    /// None once `kr` has nothing more to say.
+    /// None once `kr` has nothing more to say, and only that one time: whoever asks again waits. So
+    /// a loop that doesn't look for the end can't go round without a rest.
     pub async fn next(&mut self) -> Option<Event> {
-        let event = self.0.recv().await?;
+        if self.over {
+            return std::future::pending().await;
+        }
+        let Some(event) = self.heard.recv().await else {
+            self.over = true;
+            return None;
+        };
         match event {
             Event::Screen => HERE.with(|here| here.drawn.set(false)),
             // What comes after this can only be answers.
-            Event::Ended => self.0.close(),
+            Event::Ended => self.heard.close(),
             _ => {}
         }
         Some(event)
@@ -211,7 +222,7 @@ pub(crate) fn begin(start: &Start) -> Events {
             here.program.replace(Some(Rc::new(program.clone())));
         }
     });
-    Events(heard)
+    Events { heard, over: false }
 }
 
 pub(crate) fn happened(event: Told, tail: &[u8]) {

@@ -4,11 +4,14 @@
 //! something else.
 
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, What};
-use kr_plugin::api::{Card, Desk, Did, Event as Told, Message, Not, On, Taken, Type, Typed, Wish};
+use kr_plugin::api::{
+    Card, Desk, Did, Event as Told, Message, Not, On, Over, Taken, Type, Typed, Wish,
+};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Event, Plugin, Started, begin, no_calls};
 use serde_json::json;
+use std::cell::Cell;
 
 macro_rules! kr {
     ($task:expr) => {{
@@ -287,4 +290,66 @@ fn a_key_of_a_card_can_stand_for_others() {
     kr.press("2");
     kr.press("1");
     assert_eq!(kr.all_typed(), "\x1b[B\r1");
+}
+
+#[test]
+fn a_question_that_the_next_instance_does_not_ask_goes_away() {
+    thread_local!(static LIVES: Cell<u64> = const { Cell::new(0) });
+    async fn task(mut started: Started) {
+        LIVES.set(LIVES.get() + 1);
+        // The second instance takes its time, and the third one never asks.
+        sleep(Duration::from_secs([0, 5, 60][LIVES.get() as usize - 1])).await;
+        let mut ticket = started.cx.ask(ask("one", None));
+        started.cx.line("asks");
+        if ticket.reply().await.is_some() {
+            started.cx.line("answered");
+        }
+        let _ticket = started.cx.ask(ask("two", None));
+        while started.events.next().await.is_some() {}
+    }
+    let mut kr = kr!(task);
+    kr.restart();
+    kr.pass(Duration::from_secs(1));
+    // It can only be told once somebody asks again.
+    kr.answer("one", YES);
+    assert_eq!(kr.shows.line.as_deref(), Some("asks"));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(kr.shows.line.as_deref(), Some("answered"));
+
+    kr.restart();
+    kr.pass(Duration::from_secs(9));
+    assert_eq!(kr.asks.len(), 1);
+    kr.pass(Duration::from_secs(2));
+    assert!(kr.asks.is_empty());
+    assert!(matches!(kr.unasked.last(), Some((id, Over::Gone)) if id == "two"));
+}
+
+#[test]
+fn a_message_of_another_process_is_not_ours() {
+    async fn task(mut started: Started) {
+        let said = Said { text: "hi".to_owned(), files: Vec::new() };
+        let message = Message { conversation: String::new(), said, send: String::new() };
+        started.cx.queue("one", message);
+        while let Some(event) = started.events.next().await {
+            if let Event::Waits = event {
+                let sent = started.cx.sending("one").await;
+                started.cx.line(format!("{} {sent}", started.cx.waiting("one").is_some()));
+            }
+        }
+    }
+    let mut kr = kr!(task);
+    kr.taken_elsewhere("one");
+    assert_eq!(kr.shows.line.as_deref(), Some("false false"));
+}
+
+#[test]
+fn a_loop_that_misses_the_end_does_not_spin() {
+    async fn task(mut started: Started) {
+        for turn in 0.. {
+            assert!(turn < 100, "it goes round without a rest");
+            let _ = started.events.next().await;
+        }
+    }
+    let mut kr = kr!(task);
+    kr.end();
 }
