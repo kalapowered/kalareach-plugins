@@ -413,10 +413,7 @@ impl Kr {
             super::pass_to(at);
             let due = |(_, by): &mut (u64, Instant)| *by <= at;
             if let Some((stop, _)) = self.key_by.take_if(due) {
-                self.pressed.push(stop);
-                self.given_up.insert(stop);
-                self.did.entry(stop).or_insert(Did::Done);
-                self.press_bytes(self.stop_key.clone(), On::Stop);
+                self.press_stop(stop);
             }
             let late = self.wished.iter().filter(|(id, by)| **by <= at && self.waits_for(**id));
             for id in late.map(|(id, _)| *id).collect::<Vec<_>>() {
@@ -491,12 +488,29 @@ impl Kr {
     /// Stop: what waits is held, and what was asked for before isn't typed any more. If the plugin
     /// doesn't say within 300 ms that it is on it, `kr` presses the key, see [`Kr::stops_with`].
     pub fn stop(&mut self) -> u64 {
+        self.key_by = Some((self.count + 1, Instant::now() + KEY));
+        self.stops()
+    }
+
+    /// A Stop that the plugin hears of only when `kr` has pressed the key already.
+    pub fn stop_late(&mut self) -> u64 {
+        self.press_stop(self.count + 1);
+        self.stops()
+    }
+
+    fn press_stop(&mut self, stop: u64) {
+        self.pressed.push(stop);
+        self.given_up.insert(stop);
+        self.did.entry(stop).or_insert(Did::Done);
+        self.press_bytes(self.stop_key.clone(), On::Stop);
+    }
+
+    fn stops(&mut self) -> u64 {
         let mut any = false;
         for one in self.waits.iter_mut().filter(|one| one.stands == Stands::Waits) {
             one.stands = Stands::Held;
             any = true;
         }
-        self.key_by = Some((self.count + 1, Instant::now() + KEY));
         self.stopped = self.count + 1;
         self.stopped_at = self.desk.keys;
         self.at_prompt = None;

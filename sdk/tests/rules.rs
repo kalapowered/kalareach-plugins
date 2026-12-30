@@ -135,6 +135,23 @@ fn a_stop_has_one_key() {
 }
 
 #[test]
+fn a_stop_can_come_too_late_for_a_plugin_that_waits_for_nothing() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            if let Event::Person { id, .. } = event {
+                started.cx.line(format!("{}", started.cx.on_it(id).await));
+            }
+        }
+    }
+    let mut kr = kr!(task).stops_with(b"\x1b");
+    let stop = kr.stop_late();
+    kr.pass(Duration::from_secs(2));
+    assert_eq!(kr.shows.line.as_deref(), Some("false"));
+    assert_eq!(kr.all_typed(), "\x1b");
+    assert!(matches!(kr.did(stop), Some(Did::Done)));
+}
+
+#[test]
 fn a_phone_waits_five_seconds_for_a_button() {
     async fn task(mut started: Started) {
         while let Some(event) = started.events.next().await {
