@@ -105,15 +105,42 @@ impl Prepare {
         let _ = timeout(MOST, work).await;
     }
 
-    /// Waits until nothing that is said in this conversation waits for us any more. False if nothing
-    /// did.
-    pub async fn settled(&self, session: &str) -> bool {
-        let Some(ready) = self.ready.borrow().get(session).cloned() else { return false };
+    /// Waits until nothing that is said in this conversation waits for us any more. Where something
+    /// did, it has `arrives` to get to the server, and what is said meanwhile stays behind.
+    pub async fn settled(&self, session: &str, arrives: Duration) {
+        let Some(ready) = self.ready.borrow().get(session).cloned() else { return };
         if ready.try_lock().is_ok() {
-            return false;
+            return;
         }
-        let _ = timeout(MOST, ready.lock()).await;
-        true
+        if let Ok(_ready) = timeout(MOST, ready.lock()).await {
+            sleep(arrives).await;
+        }
+    }
+
+    /// Takes back what one of us left behind that was killed.
+    pub async fn clean_up(&self) {
+        for file in fs::list(&fs::own("")).await.unwrap_or_default() {
+            let Some(name) = file.name.strip_suffix(".told") else { continue };
+            let group = name.split('-').next().and_then(|group| group.parse().ok());
+            let Some(group) = group else { continue };
+            // Only when it surely is gone.
+            if !matches!(process::look(group).await, Ok(None)) {
+                continue;
+            }
+            let Ok(told) = fs::read_to_string(&file.path, 1 << 20).await else { continue };
+            let mut all = true;
+            for session in told.lines() {
+                let ready = self.ready.borrow_mut().entry(session.to_owned()).or_default().clone();
+                // It may be on this screen again, and then it has our instruction from us.
+                let ready = ready.lock().await;
+                if ready.is_none() {
+                    all &= gone(&self.api.delete(On::Nobody, &entry(session)).await);
+                }
+            }
+            if all {
+                let _ = fs::remove(&file.name).await;
+            }
+        }
     }
 
     async fn tell(&self, session: &str) -> Option<()> {
@@ -184,27 +211,6 @@ fn gone(deleted: &Result<serde_json::Value, Refused>) -> bool {
     match deleted {
         Ok(_) => true,
         Err(refused) => refused.missing,
-    }
-}
-
-/// Takes back what one of us left behind that was killed.
-pub async fn clean_up(api: Api) {
-    for file in fs::list(&fs::own("")).await.unwrap_or_default() {
-        let Some(name) = file.name.strip_suffix(".told") else { continue };
-        let group = name.split('-').next().and_then(|group| group.parse().ok());
-        let Some(group) = group else { continue };
-        // Only when it surely is gone.
-        if !matches!(process::look(group).await, Ok(None)) {
-            continue;
-        }
-        let Ok(told) = fs::read_to_string(&file.path, 1 << 20).await else { continue };
-        let mut all = true;
-        for session in told.lines() {
-            all &= gone(&api.delete(On::Nobody, &entry(session)).await);
-        }
-        if all {
-            let _ = fs::remove(&file.name).await;
-        }
     }
 }
 

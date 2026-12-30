@@ -56,7 +56,8 @@ pub async fn run(started: Started, place: StandIn) {
         restarted: Vec::new(),
     };
     if run.until_awake().await {
-        spawn(prepare::clean_up(through));
+        let prepare = run.prepare.clone();
+        spawn(async move { prepare.clean_up().await });
         run.screen().await;
     }
 }
@@ -363,8 +364,7 @@ impl Run {
             // A stop doesn't overtake what was said before it: that would begin after the stop.
             match starts {
                 true => prepare.session(&session).await,
-                false if prepare.settled(&session).await => sleep(ARRIVES).await,
-                false => {}
+                false => prepare.settled(&session, ARRIVES).await,
             }
             // Words for one that ends would stay unanswered, and whoever sent them would think that
             // they are on their way.
