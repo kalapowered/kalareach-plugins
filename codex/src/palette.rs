@@ -20,7 +20,7 @@ pub struct Catalog {
 pub fn unfollowed() -> Vec<PaletteCommand> {
     numbered(vec![
         button("escape", "Escape", "Esc", ""),
-        button("stop", "Stop", "^C", ""),
+        button("stop", "Stop", "Esc", ""),
         button("quit", "Quit", "", "exit"),
     ])
 }

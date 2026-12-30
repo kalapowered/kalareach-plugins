@@ -94,7 +94,9 @@ pub fn adjust(params: &mut Value, read: &Value, short: bool) {
         .and_then(Value::as_str)
         .or_else(|| offered.as_ref()?.as_str());
     let saved = user["developer_instructions"].as_str();
-    let cut = short && own.is_none() && saved.is_some_and(|saved| saved.len() >= CUT);
+    let cut = short
+        && own.is_none()
+        && saved.is_some_and(|saved| Value::from(saved).to_string().len() >= CUT);
     let own = own.or(saved);
     // Ours takes the place of theirs, so it isn't given where theirs couldn't be read.
     if own.is_some() && !cut || own.is_none() && user.is_object() {

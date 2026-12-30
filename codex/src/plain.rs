@@ -159,7 +159,6 @@ impl Plain {
             }
             Wish::Run { button, .. } => match button.as_str() {
                 "escape" => self.press(person, b"\x1b").await,
-                "stop" => self.press(person, b"\x03").await,
                 "quit" => match self.now(&self.cx.screen()) {
                     Now::Rests => self.press(person, b"\x04").await,
                     _ => no(Why::NotNow, "Stop Codex first, or clear what is typed in its box."),
@@ -194,6 +193,10 @@ impl Plain {
             Ok(view) => view,
             Err(now) => return self.refuse(Why::NotNow, now.why_not().unwrap_or_default()),
         };
+        if words.contains(['\n', '\t']) && !view.bracketed_paste() {
+            // Its first line would go by itself.
+            return self.refuse(Why::Unsupported, "This Codex takes only one line at a time.");
+        }
         let desk = self.cx.desk().keys;
         let mut only = the_box(&view);
         only.desk = Some(desk);

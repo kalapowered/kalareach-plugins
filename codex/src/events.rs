@@ -272,7 +272,10 @@ impl Follow {
     fn links(&mut self, text: &str, whole: bool) {
         for address in items::links(text) {
             let cut = !whole && text.ends_with(address);
-            if !cut && self.links.len() < LINKS && self.links.insert(address.to_owned()) {
+            // The first one of a port is the one that it says for the person.
+            let host = address.split('/').nth(2).unwrap_or(address);
+            let port = host.rsplit(':').next().unwrap_or(host);
+            if !cut && self.links.len() < LINKS && self.links.insert(port.to_owned()) {
                 self.cx.links(address);
             }
         }

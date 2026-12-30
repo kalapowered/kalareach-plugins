@@ -64,6 +64,8 @@ env = ["CODEX_HOME"]
 
 [allow]
 types = true
+# A page of a long conversation comes as one line, and a line may take a quarter.
+memory = 128
 config = { CODEX_HOME = "~/.codex" }
 read = ["config.toml"]
 
