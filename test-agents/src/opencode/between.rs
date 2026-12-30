@@ -98,7 +98,8 @@ fn hand_on(mut client: TcpStream, server: SocketAddr, faults: &Arc<Faults>) -> R
         write!(to, "{}\r\n", request.head)?;
         return both_ways(client, from, to);
     }
-    let head_only = without(&request.head, &["connection"]);
+    // Compressed, an event has no end that this could find.
+    let head_only = without(&request.head, &["connection", "accept-encoding"]);
     write!(to, "{head_only}connection: close\r\n\r\n")?;
     to.write_all(&request.body)?;
     let mut back = BufReader::new(to);
