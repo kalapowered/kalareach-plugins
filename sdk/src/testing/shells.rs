@@ -248,7 +248,10 @@ impl Folder {
         let name = format!("kr-quoting-{shell}-{}-{count}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).expect("a folder for a test");
-        Folder(folder.canonicalize().expect("it is there"))
+        // On Windows that gives a path which begins with `\\?\`, and cmd can't go to one.
+        #[cfg(unix)]
+        let folder = folder.canonicalize().expect("it is there");
+        Folder(folder)
     }
 
     fn holds_only(&self, inside: &Path) {
