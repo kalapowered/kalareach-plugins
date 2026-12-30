@@ -243,6 +243,12 @@ pub struct Shell {
     pub answers_with_enter: bool,
     /// What before a word skips an alias.
     pub past_alias: String,
+    /// Its own words that run the file behind them: `source`.
+    pub sources: Vec<String>,
+    /// Files and folders without a dot in front that it reads at its start by itself: `profile.d`. A `*`
+    /// at the beginning stands for the start of a name. Whoever allows a change to one has to have
+    /// seen all of it.
+    pub reads: Vec<String>,
     /// The variables that its questions get, because the others can be keys: `PROMPT`, `ZDOTDIR`.
     pub env: Vec<String>,
     /// Variables that often aren't exported, and the arguments with which the shell prints one:

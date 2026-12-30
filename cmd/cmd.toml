@@ -13,3 +13,4 @@ env = ['PROMPT']
 marks = 'prompts'
 marks_not_on = ['mac', 'linux']
 answers_with_enter = true
+sources = ['call']

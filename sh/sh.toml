@@ -25,6 +25,8 @@ kinds = [
     { name = 'busybox' },
 ]
 answers_for_others = ['mac', 'linux']
+sources = ['.', 'source']
+reads = ['profile.d']
 scripts = [
     { path = 'shell/start.sh', from = 'scripts/start.sh', not_on = ['windows'] },
 ]

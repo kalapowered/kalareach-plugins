@@ -167,7 +167,7 @@ pub fn name_files(turn: &mut Made, tool: &str, input: &Value, metadata: &Value, 
         "shell" => {
             let command = text("command").unwrap_or_default().to_owned();
             let folder = text("workdir").map_or_else(|| folder.clone(), full);
-            turn.ran.push(Command { command, folder, at });
+            turn.ran.push(Command { command, shell: None, folder, at });
         }
         "write" => {
             let path = text("path").or_else(|| text("filePath")).unwrap_or_default();

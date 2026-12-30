@@ -110,7 +110,8 @@ impl Reader<'_> {
                 '#' if self.word.is_none() => while self.chars.next_if(|c| *c != '\n').is_some() {},
                 '\n' => {
                     self.end_command();
-                    self.skip_documents();
+                    let documents = std::mem::take(&mut self.documents);
+                    self.skip(documents);
                 }
                 '&' if self.chars.peek() == Some(&'>') => self.end_word(),
                 '<' | '>' => self.redirect(c),
@@ -135,8 +136,19 @@ impl Reader<'_> {
         let double = end == '"';
         let escapes = double || self.syntax.escape_in_single;
         self.word.get_or_insert_default();
+        // `"$(cat <<'END'` is how a text of several lines gets into one word. A quote in it ends
+        // nothing.
+        let (mut runs, mut documents) = (false, Vec::new());
         while let Some(c) = self.chars.next() {
-            if c == end {
+            if c == '\n' && !documents.is_empty() {
+                self.skip(std::mem::take(&mut documents));
+                continue;
+            }
+            runs |=
+                double && c == '(' && self.word.as_ref().is_some_and(|word| word.ends_with('$'));
+            if runs && self.syntax.documents && c == '<' && self.chars.next_if_eq(&'<').is_some() {
+                documents.extend(self.end_of_document());
+            } else if c == end {
                 return;
             } else if escapes && c == '\\' {
                 let means =
@@ -207,9 +219,19 @@ impl Reader<'_> {
         at
     }
 
+    /// The word that ends one, behind `<<`. None of `<<<`, nor of a number that is shifted.
+    fn end_of_document(&mut self) -> Option<String> {
+        while self.chars.next_if(|c| "- '\"\\".contains(*c)).is_some() {}
+        let mut end = String::new();
+        while let Some(c) = self.chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+            end.push(c);
+        }
+        Some(end).filter(|end| end.starts_with(|c: char| !c.is_ascii_digit()))
+    }
+
     /// Past the text of documents, which is no command.
-    fn skip_documents(&mut self) {
-        for end in std::mem::take(&mut self.documents) {
+    fn skip(&mut self, documents: Vec<String>) {
+        for end in documents {
             loop {
                 let mut line = String::new();
                 while let Some(c) = self.chars.next_if(|c| *c != '\n') {
@@ -270,8 +292,13 @@ mod tests {
             assert_eq!(split.commands[0].command().join("|"), words, "{line}");
             assert_eq!(split.sure, sure, "{line}");
         }
-        let split = split("cat <<'END' && a\nb; c\nEND\nd", &POSIX);
-        let programs: Vec<_> = split.commands.iter().filter_map(Words::name).collect();
-        assert_eq!(programs, ["cat", "a", "d"]);
+        let programs = |line: &str| {
+            let split = split(line, &POSIX);
+            split.commands.iter().filter_map(Words::name).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(programs("cat <<'END' && a\nb; c\nEND\nd"), "cat a d");
+        let message = "git commit -m \"$(cat <<'END'\n5\" wide\nmake\nEND\n)\" && date";
+        assert_eq!(programs(message), "git date");
+        assert_eq!(programs("echo \"$((1 << n))\"\nmake"), "echo make");
     }
 }

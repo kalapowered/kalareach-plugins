@@ -17,6 +17,7 @@ joins = true
 marks = 'commands'
 edits = true
 past_alias = 'command '
+sources = ['.', 'source']
 scripts = [
     { path = 'shell/join.bash', from = 'scripts/join.bash' },
     { path = 'shell/marks.bash', from = 'scripts/marks.bash' },

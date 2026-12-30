@@ -950,6 +950,8 @@ pub struct Made {
 #[serde(default)]
 pub struct Command {
     pub command: String,
+    /// The name of the shell that ran it: "bash". Without one it is read as most shells here would.
+    pub shell: Option<String>,
     pub folder: String,
     pub at: Millis,
 }
