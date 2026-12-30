@@ -94,7 +94,10 @@ async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
     // Two at once would be another key.
     sleep(BETWEEN).await;
     match press(cx, person, keys).await {
-        Did::No { .. } => first,
+        // One alone may have closed a dialog, and stops nothing.
+        Did::No { .. } => {
+            Did::Unsure { text: "OpenCode may go on. Look at the terminal.".to_owned() }
+        }
         second => second,
     }
 }

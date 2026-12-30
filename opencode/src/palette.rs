@@ -98,7 +98,7 @@ pub fn starting() -> Vec<PaletteCommand> {
 pub fn unfollowed() -> Vec<PaletteCommand> {
     numbered(vec![
         button("escape", "Escape", "Esc", ""),
-        button("stop", "Stop", "^C", ""),
+        button("stop", "Stop", "Esc", "stop"),
         button("quit", "Quit", "", "exit"),
     ])
 }
