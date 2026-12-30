@@ -64,5 +64,6 @@ ask = 'Text to find'
 id = 'line'
 name = 'Go to line'
 hint = ':'
-keys = '<esc>:{value}<enter>'
+# The 0 makes a number of it, and no command.
+keys = '<esc>:0{value}<enter>'
 ask = 'Line number'
