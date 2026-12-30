@@ -86,6 +86,7 @@ pub fn no_calls(_: call::Call) -> call::Answer {
 /// ```
 ///
 /// All but the manifest can be left out: a shell has no instance, and most programs have no files.
+/// Without `start` the module has no `kr_start` and no `kr_handle`, and less than half the size.
 /// `files` are those that the manifest names in `from`, by the same names, below the crate's folder.
 /// The manifest itself is found from the file that says this.
 #[macro_export]
@@ -128,24 +129,29 @@ macro_rules! plugin {
                 $crate::module::alloc(length)
             }
 
-            #[unsafe(no_mangle)]
-            unsafe extern "C" fn kr_start(at: *mut u8, length: usize) {
-                // SAFETY: `kr` hands back what `kr_alloc` gave it, full.
-                super::plugin().start(&unsafe { $crate::module::message(at, length) });
-            }
-
-            #[unsafe(no_mangle)]
-            unsafe extern "C" fn kr_handle(at: *mut u8, length: usize) {
-                // SAFETY: as above.
-                super::plugin().handle(&unsafe { $crate::module::message(at, length) });
-            }
+            $crate::plugin!(@exports $($start)?);
 
             #[unsafe(no_mangle)]
             unsafe extern "C" fn kr_call(at: *mut u8, length: usize) -> u64 {
-                // SAFETY: as above.
+                // SAFETY: `kr` hands back what `kr_alloc` gave it, full.
                 let message = unsafe { $crate::module::message(at, length) };
                 $crate::module::give(super::plugin().call(&message))
             }
+        }
+    };
+    // A module that only answers questions carries nothing of what an instance needs.
+    (@exports) => {};
+    (@exports $start:path) => {
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn kr_start(at: *mut u8, length: usize) {
+            // SAFETY: `kr` hands back what `kr_alloc` gave it, full.
+            super::plugin().start(&unsafe { $crate::module::message(at, length) });
+        }
+
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn kr_handle(at: *mut u8, length: usize) {
+            // SAFETY: as above.
+            super::plugin().handle(&unsafe { $crate::module::message(at, length) });
         }
     };
     (@start) => { |_| $crate::begin(async {}) };
