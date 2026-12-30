@@ -16,7 +16,7 @@ hint = 'r'
 keys = 'r'
 
 [[button]]
-id = 'stop'
+id = 'stop-container'
 name = 'Stop container'
 hint = 's'
 keys = 's'
