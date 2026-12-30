@@ -7,8 +7,8 @@ use kr_plugin::api::talk::{
     Answer, Ask, AskWhat, Choice, DetailIs, Question, QuestionReply, Said, What,
 };
 use kr_plugin::api::{
-    Card, Desk, Did, Event as Told, Message, Not, On, Only, Over, Row, Show, Taken, Type, Typed,
-    Wish,
+    AtPrompt, Card, Desk, Did, Event as Told, Message, Not, On, Only, Over, Row, Show, Taken, Type,
+    Typed, Wish,
 };
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, Instant, sleep};
@@ -481,8 +481,8 @@ fn words_end_where_a_dialog_opens() {
             let (on, unless) = (On::Person { person: id }, vec!["Really?".to_owned()]);
             let how = Type { on, words: true, only, unless, ..Type::default() };
             // No letter is cut in two.
-            let typed = started.cx.type_if("a\u{20ac}".repeat(50).as_bytes(), how).await;
-            assert_eq!(typed, Typed::Part { read: 64 });
+            let typed = started.cx.type_if("a\u{20ac}".repeat(100).as_bytes(), how).await;
+            assert_eq!(typed, Typed::Part { read: 256 });
             started.cx.line("told");
         }
     }
@@ -496,7 +496,7 @@ fn words_end_where_a_dialog_opens() {
     kr.draw("> ");
     kr.say("anything");
     assert_eq!(kr.shows.line.as_deref(), Some("told"));
-    assert_eq!(kr.all_typed(), "a\u{20ac}".repeat(16));
+    assert_eq!(kr.all_typed(), "a\u{20ac}".repeat(64));
 }
 
 #[test]

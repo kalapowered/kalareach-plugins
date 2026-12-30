@@ -606,10 +606,8 @@ impl Kr {
     }
 
     fn press_the_stop_key(&mut self) {
-        let key = self.manifest.screen.stop.as_deref().unwrap_or("ctrl+c");
-        if !key.is_empty() {
-            let bytes = crate::keys::bytes(key, self.screen.app_cursor);
-            let bytes = bytes.unwrap_or_else(|| panic!("`stop` of [screen]: {key} is no key"));
+        let bytes = self.stop_key();
+        if !bytes.is_empty() {
             self.press_bytes(bytes, On::Stop, &[]);
         }
     }
@@ -1647,7 +1645,7 @@ fn has(screen: &Screen, words: &str) -> bool {
 
 /// So much of the words goes in at once. It never ends in the middle of a letter.
 fn piece(left: &[u8]) -> &[u8] {
-    let most = left.len().min(64);
+    let most = left.len().min(256);
     let letter = |at: &usize| left.get(*at).is_none_or(|byte| byte & 0xc0 != 0x80);
     &left[..(1..=most).rev().find(letter).unwrap_or(most)]
 }

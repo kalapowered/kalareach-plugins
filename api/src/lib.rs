@@ -875,8 +875,8 @@ pub enum On {
 pub struct Type {
     pub on: On,
     /// Words: the host takes out what isn't text, but for one Enter (`\r`) at the end, and pastes
-    /// several lines as one if the program takes that. They go in pieces of 64 bytes. Otherwise the tail is keys and goes in one write,
-    /// because half of an arrow key is an Esc.
+    /// several lines as one if the program takes that. They go in pieces of 256 bytes. Otherwise the
+    /// tail is keys and goes in one write, because half of an arrow key is an Esc.
     pub words: bool,
     /// Words, and never as a paste: a line break is typed as Ctrl+J.
     pub by_hand: bool,
