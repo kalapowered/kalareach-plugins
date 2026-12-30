@@ -1,6 +1,6 @@
 # KalaReach plugins
 
-[KalaReach](https://github.com/kalapowered/kalareach) lets you use your computer's terminals from your phone. What it knows about a program is in a plugin, and all of ours are here: for agents such as Claude Code and Codex, for shells, and for editors, pagers and other programs. They come with KalaReach. Between versions it fetches a signed list of newer ones, so a new button doesn't have to wait for a new version.
+[KalaReach](https://github.com/kalapowered/kalareach) lets you use your computer's terminals from your phone. What it knows about a program is in a plugin, and all of ours are here: for agents such as Claude Code and Codex, for shells, and for editors, pagers and other programs. They come with KalaReach. Between versions it fetches a signed list of newer ones, so a new button doesn't have to wait for a new version. Type `kr plugins` to see which of them your computer uses.
 
 Most plugins are a short text file. A few have code as well, which follows its program while it runs.
 
