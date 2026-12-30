@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# KDE's file manager. It types `cd` and a folder into its terminal panel while the process that it
+# started is the one in front. In place of the shell `kr` always would be, whatever runs in the session.
+version = 2
+name = 'Dolphin'
+
+[program]
+parents = ['dolphin']

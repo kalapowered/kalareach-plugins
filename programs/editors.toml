@@ -14,3 +14,4 @@ inside = [
     # Visual Studio
     'VSAPPIDNAME',
 ]
+parents = ['kate', 'kdevelop']

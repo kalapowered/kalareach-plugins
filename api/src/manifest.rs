@@ -117,6 +117,9 @@ pub struct Program {
     /// have this value (`TERM_PROGRAM=vscode`, `TERMINAL_EMULATOR=JetBrains*`). New sessions leave
     /// such a window alone.
     pub inside: Vec<String>,
+    /// The same on Linux where such a shell has no variable to go by: what started it has one of these
+    /// names (`dolphin`).
+    pub parents: Vec<String>,
     /// It takes seconds to start: words for it wait until its module says it is ready.
     pub slow: bool,
     /// Its own checkouts inside a project: `.codex/worktrees`.
@@ -145,6 +148,7 @@ impl Default for Program {
             asks_password: false,
             panes: false,
             inside: Vec::new(),
+            parents: Vec::new(),
             slow: false,
             checkouts: Vec::new(),
         }
@@ -260,6 +264,8 @@ pub struct Shell {
     /// behind the last zero byte, because the start file can print too. Its questions get it like
     /// those of `env`.
     pub tells: BTreeMap<String, Vec<String>>,
+    /// Its start files are in the Documents folder of Windows, which somebody may have moved.
+    pub documents: bool,
     pub check: Option<Check>,
     /// They run in every new window, so they come only with `kr` itself, which was tried with them on
     /// clean computers. A newer version of the plugin in the signed list is taken when its scripts are
