@@ -15,7 +15,7 @@ use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::text::short;
 use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
-use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, select, spawn};
+use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, info, select, spawn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -718,6 +718,18 @@ async fn wait(
         end => end,
     };
     let (too_late, phone) = (matches!(end, End::TooLate), matches!(end, End::Taken(_)));
+    // The desk may still ask, and then a person has the question there alone.
+    let lost = match &end {
+        End::Phone(None) => Some("kr took it back"),
+        End::Over(None) => Some("its turn was over"),
+        End::HookGone if waited_out => Some("its hook waited as long as it may"),
+        End::HookGone => Some("its hook ended"),
+        _ => None,
+    };
+    if let Some(why) = lost {
+        let after = now().saturating_sub(asks.since);
+        info!("the question {id} is over after {after} ms without an answer: {why}");
+    }
     let reply = match end {
         End::Taken(words) => Some(words),
         End::Unsure(words) => Some(format!("{words}, but it may not have arrived")),
