@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "hostile"
+version = "0.1.0"
+dependencies = [
+ "kr-plugin-api",
+]
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18,9 +25,19 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "kr-plugin"
 version = "0.1.0"
 dependencies = [
+ "kr-plugin-api",
  "serde",
  "serde_json",
  "tokio",
+ "unicode-width",
+]
+
+[[package]]
+name = "kr-plugin-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -134,6 +151,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "zmij"

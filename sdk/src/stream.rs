@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What goes on: a file that grows, a program's output, an answer without an end, the line to a
+//! stand-in. Nothing comes that nobody asked for. Each can be read in its own pieces
+//! ([`Stream::piece`], [`Stream::line`]) or as `AsyncRead`, one way at a time.
+
+use crate::api::{Piece, Reply, Want};
+use crate::host::{self, Asked, Failed};
+use std::future::poll_fn;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+/// How much is asked for at once.
+const MOST: u32 = 64 * 1024;
+
+#[derive(Debug)]
+pub struct Stream {
+    id: u64,
+    /// Asked for, and not here yet. It stays when whoever waits for it gives up, so nothing is lost.
+    next: Option<Asked>,
+    /// Came, and not taken yet, from `taken` on.
+    here: Vec<u8>,
+    taken: usize,
+    over: bool,
+    exit: Option<i32>,
+    /// On its way to the other side.
+    told: Option<Asked>,
+}
+
+impl Stream {
+    pub(crate) async fn open(want: Want, tail: &[u8]) -> Result<Stream, Failed> {
+        Ok(Stream::with_status(want, tail).await?.1)
+    }
+
+    pub(crate) async fn with_status(want: Want, tail: &[u8]) -> Result<(u16, Stream), Failed> {
+        let (Reply::Stream { stream, status }, _) = host::ask(want, tail).await? else {
+            return Err(Failed::odd());
+        };
+        let (next, told, here) = (None, None, Vec::new());
+        let stream = Stream { id: stream, next, here, taken: 0, over: false, exit: None, told };
+        Ok((status, stream))
+    }
+
+    /// What comes next, as `kr` gives it. None once nothing more comes. Safe to give up: the next
+    /// call gets what this one would have.
+    pub async fn piece(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+        poll_fn(|cx| self.poll_piece(cx, false)).await
+    }
+
+    /// The same with whole lines only.
+    pub async fn lines(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+        poll_fn(|cx| self.poll_piece(cx, true)).await
+    }
+
+    /// The next line without its end. None once nothing more comes.
+    pub async fn line(&mut self) -> Result<Option<Vec<u8>>, Failed> {
+        while self.taken == self.here.len() {
+            let Some((_, bytes)) = self.lines().await? else { return Ok(None) };
+            (self.here, self.taken) = (bytes, 0);
+        }
+        let rest = &self.here[self.taken..];
+        let end = rest.iter().position(|byte| *byte == b'\n');
+        let line = &rest[..end.unwrap_or(rest.len())];
+        self.taken += end.map_or(rest.len(), |end| end + 1);
+        Ok(Some(line.strip_suffix(b"\r").unwrap_or(line).to_vec()))
+    }
+
+    /// Sends something to the other side. Done when that side has taken it.
+    pub async fn send(&mut self, bytes: &[u8]) -> Result<(), Failed> {
+        poll_fn(|cx| self.poll_told(cx)).await?;
+        self.told = Some(host::ask(Want::Tell { to: self.id }, bytes));
+        poll_fn(|cx| self.poll_told(cx)).await
+    }
+
+    /// The code of a program that has ended.
+    pub fn exit(&self) -> Option<i32> {
+        self.exit
+    }
+
+    fn poll_piece(
+        &mut self,
+        cx: &mut Context<'_>,
+        lines: bool,
+    ) -> Poll<Result<Option<(Piece, Vec<u8>)>, Failed>> {
+        if self.over {
+            return Poll::Ready(Ok(None));
+        }
+        let next = self
+            .next
+            .get_or_insert_with(|| host::ask(Want::Next { of: self.id, most: MOST, lines }, &[]));
+        let answer = ready!(Pin::new(next).poll(cx));
+        self.next = None;
+        let (piece, bytes) = match answer {
+            Ok((Reply::Piece(piece), bytes)) => (piece, bytes),
+            Ok(_) => return Poll::Ready(Err(Failed::odd())),
+            Err(failed) => {
+                self.over = true;
+                return Poll::Ready(Err(failed));
+            }
+        };
+        self.over = piece.over;
+        self.exit = piece.exit;
+        if piece.over && bytes.is_empty() && !piece.again {
+            return Poll::Ready(Ok(None));
+        }
+        Poll::Ready(Ok(Some((piece, bytes))))
+    }
+
+    fn poll_told(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Failed>> {
+        let Some(told) = &mut self.told else { return Poll::Ready(Ok(())) };
+        let answer = ready!(Pin::new(told).poll(cx));
+        self.told = None;
+        Poll::Ready(answer.map(|_| ()))
+    }
+}
+
+impl AsyncRead for Stream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        while this.taken == this.here.len() {
+            match ready!(this.poll_piece(cx, false)) {
+                Ok(Some((_, bytes))) => (this.here, this.taken) = (bytes, 0),
+                Ok(None) => return Poll::Ready(Ok(())),
+                Err(failed) => return Poll::Ready(Err(failed.into())),
+            }
+        }
+        let rest = &this.here[this.taken..];
+        let part = &rest[..rest.len().min(buffer.remaining())];
+        buffer.put_slice(part);
+        this.taken += part.len();
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Stream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        ready!(this.poll_told(cx))?;
+        let part = &bytes[..bytes.len().min(MOST as usize)];
+        this.told = Some(host::ask(Want::Tell { to: this.id }, part));
+        Poll::Ready(Ok(part.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_told(cx).map_err(io::Error::from)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_flush(cx)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // What was asked for goes first.
+        self.next = None;
+        // What was told is on its way and isn't given up with us: only nobody hears how it went.
+        if let Some(told) = self.told.take() {
+            told.let_be();
+        }
+        host::tell(Want::Close { of: self.id }, &[]);
+    }
+}

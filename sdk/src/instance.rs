@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What this instance knows of its session without asking: what it was started with, what it put
+//! itself, and what `kr` told it since. `kr` tells of every change, so these copies are as new as
+//! the last message.
+
+use crate::Done;
+use crate::api::stand_in::Happened;
+use crate::api::talk::Answer;
+use crate::api::{
+    self, Desk, Did, Event as Told, Host, Phones, Process, Program, Role, Start, Taken, Waits,
+    Want, Wish,
+};
+use crate::hook::{Hook, HookReply};
+use crate::host;
+use crate::screen::View;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot, watch};
+
+/// What happens to a plugin, in order. What it looks at by itself has changed already when it hears
+/// of it here.
+#[derive(Debug)]
+pub enum Event {
+    /// Its program has the terminal now.
+    Front,
+    /// Another one has it, or this one is suspended.
+    Behind,
+    /// The program has ended. Nothing comes after this.
+    Ended,
+    /// The screen changed. Several changes are one of these, if nobody looked in between.
+    Screen,
+    /// Somebody typed at the computer, or a window came or went.
+    Desk,
+    /// A phone came to look, or left.
+    Phones,
+    /// The messages that wait are others now, and not by what this plugin did.
+    Waiting,
+    /// A person wants something. `id` is for [`crate::api::Type::person`].
+    Person {
+        id: u64,
+        wish: Wish,
+        done: Done,
+    },
+    Hook(Hook),
+    /// Only for a stand-in, with the bytes that came with it.
+    StandIn(Happened, Vec<u8>),
+}
+
+/// Where a plugin hears what happens.
+pub struct Events(mpsc::UnboundedReceiver<Event>);
+
+impl Events {
+    /// None once the program has ended.
+    pub async fn next(&mut self) -> Option<Event> {
+        let event = self.0.recv().await?;
+        match event {
+            Event::Screen => HERE.with(|here| here.drawn.set(false)),
+            Event::Ended => self.0.close(),
+            _ => {}
+        }
+        Some(event)
+    }
+}
+
+/// How a message that a person sent changed here, until `kr` has said that it knows.
+enum Change {
+    Is(Waits),
+    Gone(String),
+}
+
+impl Change {
+    fn make(&self, waits: &mut Vec<Waits>) {
+        let id = match self {
+            Change::Is(new) => &new.item,
+            Change::Gone(id) => id,
+        };
+        let old = waits.iter().position(|old| old.item == *id);
+        match (self, old) {
+            (Change::Is(new), Some(at)) => waits[at] = new.clone(),
+            (Change::Is(new), None) => waits.push(new.clone()),
+            (Change::Gone(_), Some(at)) => drop(waits.remove(at)),
+            (Change::Gone(_), None) => {}
+        }
+    }
+}
+
+thread_local! {
+    pub(crate) static HERE: Here = Here::default();
+}
+
+#[derive(Default)]
+pub(crate) struct Here {
+    host: RefCell<Option<Rc<Host>>>,
+    program: RefCell<Option<Rc<Program>>>,
+    /// The ids of the items in the conversation.
+    pub known: RefCell<HashSet<String>>,
+    waits: RefCell<Vec<Waits>>,
+    changes: RefCell<Vec<(u64, Change)>>,
+    pub front: watch::Sender<Option<u64>>,
+    pub screen: watch::Sender<Arc<View>>,
+    pub desk: watch::Sender<Desk>,
+    pub phones: watch::Sender<Phones>,
+    /// The keyboard has one writer, also among our own tasks.
+    pub keyboard: Arc<tokio::sync::Mutex<()>>,
+    pub asks: RefCell<HashMap<String, oneshot::Sender<Answer>>>,
+    pub hooks: RefCell<HashMap<String, watch::Sender<Option<bool>>>>,
+    events: RefCell<Option<mpsc::UnboundedSender<Event>>>,
+    /// The plugin hasn't heard of the last change of the screen yet.
+    drawn: Cell<bool>,
+}
+
+impl Here {
+    /// The messages that wait, with what we changed ourselves.
+    pub fn waits<T>(&self, look: impl FnOnce(&[Waits]) -> T) -> T {
+        look(&self.waits.borrow())
+    }
+
+    /// Changes one of them, here and there.
+    pub fn change(&self, new: Waits, want: Want) {
+        self.make(Change::Is(new), want);
+    }
+
+    pub fn gone(&self, id: &str, want: Want) {
+        self.make(Change::Gone(id.to_owned()), want);
+    }
+
+    fn make(&self, change: Change, want: Want) {
+        change.make(&mut self.waits.borrow_mut());
+        let id = host::tell(want, &[]);
+        self.changes.borrow_mut().push((id, change));
+    }
+
+    pub fn host(&self) -> Rc<Host> {
+        self.host.borrow().clone().expect("a plugin runs after its start")
+    }
+
+    /// Only in an instance that follows a program.
+    pub fn program(&self) -> Rc<Program> {
+        self.program.borrow().clone().expect("a stand-in follows no program")
+    }
+
+    fn tell(&self, event: Event) {
+        if let Some(events) = &*self.events.borrow() {
+            // A plugin that looks at no events is fine. What it leaves is answered as it is dropped.
+            let _ = events.send(event);
+        }
+    }
+}
+
+/// `kr` has done the request with this number.
+pub(crate) fn settled(id: u64) {
+    HERE.with(|here| here.changes.borrow_mut().retain(|(of, _)| *of != id));
+}
+
+pub(crate) fn begin(start: &Start) -> Events {
+    let (events, heard) = mpsc::unbounded_channel();
+    HERE.with(|here| {
+        here.host.replace(Some(Rc::new(start.host.clone())));
+        here.events.replace(Some(events));
+        if let Role::Program(program) = &start.role {
+            here.known.replace(program.known.iter().cloned().collect());
+            here.waits.replace(program.waits.clone());
+            here.front.send_replace(program.front);
+            here.program.replace(Some(Rc::new(program.clone())));
+        }
+    });
+    Events(heard)
+}
+
+pub(crate) fn happened(event: Told, tail: &[u8]) {
+    HERE.with(|here| match event {
+        Told::Front { number } => {
+            here.front.send_replace(Some(number));
+            here.tell(Event::Front);
+        }
+        Told::Behind => {
+            here.front.send_replace(None);
+            here.tell(Event::Behind);
+        }
+        Told::Ended => here.tell(Event::Ended),
+        Told::Screen(screen) => {
+            here.screen.send_modify(|view| Arc::make_mut(view).draw(screen));
+            if !here.drawn.replace(true) {
+                here.tell(Event::Screen);
+            }
+        }
+        Told::Desk(desk) => {
+            here.desk.send_replace(desk);
+            here.tell(Event::Desk);
+        }
+        Told::Phones(phones) => {
+            here.phones.send_replace(phones);
+            here.tell(Event::Phones);
+        }
+        Told::Waiting { items } => {
+            {
+                let mut waits = here.waits.borrow_mut();
+                *waits = items;
+                // What we changed since is on its way there.
+                here.changes.borrow().iter().for_each(|(_, change)| change.make(&mut waits));
+            }
+            here.tell(Event::Waiting);
+        }
+        Told::Person { id, wish } => {
+            if let Wish::SendHeld { item, message } = &wish {
+                let (item, message) = (item.clone(), message.clone());
+                let waits = Waits { item, stands: api::Stands::Waits, message };
+                Change::Is(waits).make(&mut here.waits.borrow_mut());
+            }
+            let (done, did) = oneshot::channel();
+            crate::spawn(async move {
+                let how = did.await.unwrap_or_else(|_| nobody_knows());
+                host::tell(Want::Did { person: id, how }, &[]);
+            });
+            here.tell(Event::Person { id, wish, done });
+        }
+        Told::Hook(about) => {
+            let reply = HookReply::new(&about);
+            here.tell(Event::Hook(Hook { about, event: tail.to_vec(), reply }));
+        }
+        Told::HookOver { hook, printed } => {
+            if let Some(over) = here.hooks.borrow_mut().remove(&hook) {
+                over.send_replace(Some(printed));
+            }
+        }
+        Told::Answer { ask, answer } => {
+            let waits = here.asks.borrow_mut().remove(&ask);
+            if waits.is_none_or(|waits| waits.send(answer).is_err()) {
+                let text = "That question isn't open any more.".to_owned();
+                let how = Taken::Refused { text, over: true };
+                host::tell(Want::Answered { ask, how }, &[]);
+            }
+        }
+        Told::StandIn(happened) => here.tell(Event::StandIn(happened, tail.to_vec())),
+        Told::Reply { .. } | Told::Unknown => {}
+    });
+}
+
+/// What a person hears where the plugin dropped their wish without a word.
+fn nobody_knows() -> Did {
+    let text = "Nobody can tell whether that worked. Look before you try again.".to_owned();
+    Did::Unsure { text }
+}
+
+/// For the next plugin on the same thread.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn clear() {
+    HERE.with(|here| {
+        let old = (here.events.take(), here.asks.take(), here.hooks.take());
+        drop(old);
+        here.host.take();
+        here.program.take();
+        here.known.take();
+        here.waits.take();
+        here.changes.take();
+        here.front.send_replace(None);
+        here.screen.send_replace(Arc::default());
+        here.desk.send_replace(Desk::default());
+        here.phones.send_replace(Phones::default());
+        here.drawn.set(false);
+    });
+}
+
+/// The process that this instance follows.
+pub(crate) fn process() -> Process {
+    HERE.with(|here| here.program().process.clone())
+}

@@ -5,7 +5,7 @@
 //! the same each time.
 
 use crate::time::{Duration, Instant};
-use crate::{clock, runtime, task};
+use crate::{clock, native, random, runtime, task};
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
@@ -29,8 +29,9 @@ pub fn block_on<T: 'static>(test: impl Future<Output = T> + 'static) -> T {
 
 /// An empty runtime and a clock at its start.
 pub fn begin() {
-    runtime::clear();
-    clock::set(Duration::ZERO);
+    native::clear();
+    random::begin();
+    clock::set(Some(Duration::ZERO));
 }
 
 /// Lets this much time pass, with each timer at its own moment.
@@ -48,6 +49,6 @@ pub fn advance(duration: Duration) {
 fn pass_to(at: Instant) {
     let now = Instant::now();
     if at > now {
-        clock::set(clock::steady() + (at - now));
+        clock::set(Some(clock::steady() + (at - now)));
     }
 }

@@ -91,7 +91,10 @@ fn select_takes_the_branch_that_is_there_and_keeps_the_rest() {
             }
         }
         assert_eq!(seen, ["word", "state", "woken"]);
-        let (one, other) = join!(async { 1 }, async { yield_now().await; 2 });
+        let (one, other) = join!(async { 1 }, async {
+            yield_now().await;
+            2
+        });
         assert_eq!((one, other), (1, 2));
     });
 }

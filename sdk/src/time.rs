@@ -312,3 +312,8 @@ impl Interval {
         self.missed = missed;
     }
 }
+
+/// Milliseconds since 1970, as items and phones count.
+pub fn now() -> u64 {
+    clock::wall().as_millis() as u64
+}
