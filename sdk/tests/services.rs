@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a plugin gets from `kr` besides the session: streams, HTTP, its program once more, files, the
+//! stand-in. Each test is a plugin of its own that writes into its folder what came of it.
+
+use kr_plugin::api::stand_in::{Act, Frames};
+use kr_plugin::api::{Error, Http, Run, Want};
+use kr_plugin::http::Response;
+use kr_plugin::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use kr_plugin::task::AbortOnDropHandle;
+use kr_plugin::testing::{Kr, program};
+use kr_plugin::time::{Duration, sleep, timeout};
+use kr_plugin::{Plugin, Started, begin, fs, http, no_calls, process, spawn, stand_in};
+use std::future::Future;
+
+/// What the plugin has to say to the test.
+async fn says(words: impl AsRef<str>) {
+    fs::write("said", words.as_ref().as_bytes()).await.unwrap();
+}
+
+fn said(kr: &Kr) -> &str {
+    kr.written.get("said").map_or("", |words| std::str::from_utf8(words).unwrap())
+}
+
+fn kr(start: fn(Started)) -> Kr {
+    Kr::new(Plugin { start, call: no_calls }, program("small"))
+}
+
+macro_rules! plugin {
+    ($task:expr) => {
+        kr(|started| begin(run($task, started)))
+    };
+}
+
+async fn run<F: Future<Output = ()>>(task: fn(Started) -> F, started: Started) {
+    task(started).await;
+}
+
+const FAST: Duration = Duration::from_millis(100);
+
+#[test]
+fn the_line_to_a_stand_in_goes_both_ways() {
+    async fn task(_: Started) {
+        let mut line = process::join().await.unwrap();
+        line.send(b"hello\n").await.unwrap();
+        let (reads, mut writes) = kr_plugin::io::split(line);
+        let mut lines = BufReader::new(reads).lines();
+        let mut all = Vec::new();
+        while let Some(line) = lines.next_line().await.unwrap() {
+            writes.write_all(format!("got {line}\n").as_bytes()).await.unwrap();
+            writes.flush().await.unwrap();
+            all.push(line);
+        }
+        says(all.join("|")).await;
+    }
+    let mut kr = plugin!(task).start();
+    kr.stand_in_says("one\ntw");
+    kr.stand_in_says("o\nthree\n");
+    assert_eq!(said(&kr), "");
+    kr.stand_in_leaves();
+    assert_eq!(said(&kr), "one|two|three");
+    assert_eq!(kr.told.concat(), b"hello\ngot one\ngot two\ngot three\n");
+}
+
+#[test]
+fn giving_up_a_read_loses_nothing() {
+    async fn task(_: Started) {
+        let mut line = process::join().await.unwrap();
+        let mut all = Vec::new();
+        while all.len() < 3 {
+            if let Ok(Ok(Some(line))) = timeout(FAST, line.line()).await {
+                all.push(String::from_utf8(line).unwrap());
+            }
+        }
+        says(all.join("|")).await;
+        // All that is there, and then nothing, at once.
+        let (_, rest) = line.lines_now().await.unwrap().unwrap();
+        let (_, none) = line.lines_now().await.unwrap().unwrap();
+        says(format!("{:?} {none:?}", String::from_utf8(rest).unwrap())).await;
+    }
+    let mut kr = plugin!(task).start();
+    kr.pass(FAST / 2);
+    kr.stand_in_says("one\n");
+    kr.pass(5 * FAST);
+    kr.stand_in_says("two\r\n\nfour\nfi");
+    kr.pass(FAST);
+    assert_eq!(said(&kr), r#""" []"#);
+}
+
+#[test]
+fn a_server_answers_or_goes_on_or_is_not_there() {
+    async fn task(_: Started) {
+        let get = |url: &str| Http { method: "GET".into(), url: url.into(), ..Http::default() };
+        let answer = http::send(get("/one"), b"body").await.unwrap();
+        assert_eq!((answer.status, answer.good(), &answer.body[..]), (201, true, &b"body"[..]));
+        let failed = http::send(get("/none"), &[]).await.unwrap_err();
+        assert_eq!(failed.error, Error::NotSent);
+        let (status, mut events) = http::stream(get("/events"), &[]).await.unwrap();
+        assert_eq!(status, 200);
+        let mut all = String::new();
+        while let Some(line) = events.line().await.unwrap() {
+            all.push_str(&String::from_utf8(line).unwrap());
+            says(&all).await;
+        }
+    }
+    let mut kr = plugin!(task)
+        .on_http(|http, body| {
+            let (status, body) = match http.url.as_str() {
+                "/one" => (201, body.to_vec()),
+                "/events" => (200, b"data: 1\n".to_vec()),
+                _ => return None,
+            };
+            Some(Response { status, headers: Vec::new(), body })
+        })
+        .start();
+    assert_eq!(said(&kr), "data: 1");
+    kr.server_says("data: 2\ndata: 3\n");
+    assert_eq!(said(&kr), "data: 1data: 2data: 3");
+}
+
+#[test]
+fn its_program_runs_once_more() {
+    async fn task(_: Started) {
+        let run = Run { args: vec!["--version".into()], ..Run::default() };
+        let output = process::output(run, b"in").await.unwrap();
+        assert!(!output.good());
+        let words = String::from_utf8(output.bytes).unwrap();
+        says(format!("{words} {:?}", output.exit)).await;
+    }
+    let kr = plugin!(task)
+        .on_run(|run, input| {
+            assert_eq!(run.args, ["--version"]);
+            ([b"1.2 ", input].concat(), 3)
+        })
+        .start();
+    assert_eq!(said(&kr), "1.2 in Some(3)");
+}
+
+#[test]
+fn files_are_read_looked_at_and_listed() {
+    async fn task(_: Started) {
+        assert_eq!(fs::read_to_string("/work/a.txt", 100).await.unwrap(), "one\ntwo\nthree\n");
+        let failed = fs::read("/work/a.txt", 3).await.unwrap_err();
+        assert_eq!(failed.error, Error::TooLarge);
+        assert_eq!(fs::read("/work/none", 100).await.unwrap_err().error, Error::NotFound);
+        assert!(fs::exists("/work").await && !fs::exists("/work/none").await);
+        let names = fs::list("/work").await.unwrap().into_iter().map(|file| file.name);
+        assert_eq!(fs::line_before("/work/a.txt", 14, 2).await.unwrap(), 4);
+        let mut follow = fs::Follow::new("/work/a.txt").from(4).open().await.unwrap();
+        let lines = follow.next().await.unwrap().unwrap();
+        let places: Vec<_> = lines.lines().map(|(at, _)| at).collect();
+        assert_eq!(places, [4, 8]);
+        assert!(follow.now().await.unwrap().unwrap().is_empty());
+        says(names.collect::<Vec<_>>().join(" ")).await;
+        // The file is another one now.
+        let lines = follow.next().await.unwrap().unwrap();
+        assert!(lines.again);
+        fs::remove("said").await.unwrap();
+    }
+    let mut kr =
+        plugin!(task).file("/work/a.txt", "one\ntwo\nthree\n").file("/work/b/c", "").start();
+    assert_eq!(said(&kr), "a.txt b");
+    kr.files.insert("/work/a.txt".into(), b"new\n".to_vec());
+    kr.pass(FAST);
+    assert_eq!(kr.written.len(), 0);
+}
+
+#[test]
+fn what_nobody_waits_for_any_more_is_given_up() {
+    async fn task(started: Started) {
+        let reads = spawn(async {
+            let mut line = process::join().await.unwrap();
+            let mut bytes = [0; 8];
+            let _ = line.read(&mut bytes).await;
+        });
+        let reads = AbortOnDropHandle::new(reads);
+        sleep(FAST).await;
+        drop(reads);
+        sleep(FAST).await;
+        drop(started);
+    }
+    let mut kr = plugin!(task).start();
+    kr.pass(3 * FAST);
+    let last = kr.wants.last();
+    assert!(matches!(last, Some(Want::Close { .. })), "{last:?}");
+}
+
+#[test]
+fn a_stand_in_acts_in_order() {
+    async fn task(_: Started) {
+        stand_in::act(Act::Go, &[]).await.unwrap();
+        let (args, set, unset) = (vec!["serve".into()], [].into(), Vec::new());
+        stand_in::act(Act::Serve { args, set, unset, frames: Frames::Lines }, &[]).await.unwrap();
+        stand_in::tell(Act::Tell, b"{}\n");
+    }
+    let kr = plugin!(task).start();
+    assert!(
+        matches!(&kr.acts[..], [(Act::Go, _), (Act::Serve { .. }, _), (Act::Tell, line)] if line == b"{}\n")
+    );
+}

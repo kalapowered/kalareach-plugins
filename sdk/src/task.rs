@@ -164,6 +164,34 @@ impl<T> fmt::Debug for JoinHandle<T> {
     }
 }
 
+/// A task that is stopped when nobody keeps this any more, as in `tokio_util`.
+#[derive(Debug)]
+pub struct AbortOnDropHandle<T>(JoinHandle<T>);
+
+impl<T> AbortOnDropHandle<T> {
+    pub fn new(handle: JoinHandle<T>) -> AbortOnDropHandle<T> {
+        AbortOnDropHandle(handle)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+}
+
+impl<T> Future for AbortOnDropHandle<T> {
+    type Output = Result<T, JoinError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.0).poll(cx)
+    }
+}
+
+impl<T> Drop for AbortOnDropHandle<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Stops a task.
 #[derive(Clone)]
 pub struct AbortHandle(Rc<dyn Any>);
