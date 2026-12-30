@@ -418,11 +418,7 @@ fn older_elsewhere() -> What {
 }
 
 impl Follow {
-    pub fn new(
-        cx: Cx,
-        me: mpsc::WeakUnboundedSender<Msg>,
-        home: String,
-    ) -> Follow {
+    pub fn new(cx: Cx, me: mpsc::WeakUnboundedSender<Msg>, home: String) -> Follow {
         Follow {
             screen: Screen::new(cx.clone()),
             process: cx.process(),
@@ -753,7 +749,8 @@ impl Follow {
         }
         // What the transcript says up to now comes before what this hook says.
         self.follow().await;
-        let inside = matches!(name.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop");
+        let inside =
+            matches!(name.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop");
         if !self.turned && agent.is_none() && inside && self.reading.asked_at > 0 {
             // The turn began with the person's last message, before this instance did.
             self.turned = true;
@@ -1025,7 +1022,8 @@ impl Follow {
         let text = match tool {
             "Bash" | "PowerShell" => {
                 if let Some(command) = input["command"].as_str().map(str::to_owned) {
-                    made.ran.push(Command { command, folder, at: began });
+                    let shell = Some(tool.to_lowercase());
+                    made.ran.push(Command { command, shell, folder, at: began });
                 }
                 return;
             }
@@ -1309,7 +1307,11 @@ impl Follow {
             return;
         }
         if in_box {
-            self.gave_back(&id, "This wasn't sent. It may still be in the box at the computer.", true);
+            self.cx.forget(
+                &id,
+                "This wasn't sent. It may still be in the box at the computer.",
+                true,
+            );
         } else {
             self.cx.hold(&id);
         }
@@ -1319,14 +1321,8 @@ impl Follow {
     fn taken_at_desk(&mut self, id: &str) {
         let waits = self.conversation().map(|conversation| self.cx.queued(&conversation));
         if waits.is_some_and(|waits| waits.iter().any(|queued| queued == id)) {
-            self.gave_back(id, "Taken back at the computer.", false);
+            self.cx.forget(id, "Taken back at the computer.", false);
         }
-    }
-
-    /// Claude Code doesn't have this message, and it isn't held either: a word stands for it.
-    fn gave_back(&self, id: &str, text: &str, bad: bool) {
-        self.cx.forget(id);
-        self.cx.put(id, What::Note { text: text.to_owned(), bad });
     }
 
     /// Claude Code is gone: a held message that was sent and never written down is held again.
@@ -1353,7 +1349,7 @@ impl Follow {
             if lost {
                 let text = "The picture of this message was only at the computer, and is gone.";
                 if words.is_empty() {
-                    self.gave_back(&id, text, true);
+                    self.cx.forget(&id, text, true);
                 } else {
                     let what = What::Note { text: text.to_owned(), bad: true };
                     self.cx.put(format!("lost:{id}"), what);
@@ -1808,7 +1804,9 @@ impl Follow {
             return;
         }
         if let Some(path) = kept.transcript {
+            let waits = self.later_typed(&path);
             self.load(path, kept.read).await;
+            self.reading.typed.retain(|typed| !waits.contains(&typed.serial));
             // Its hooks may have run out while no kr was there to see it.
             if self.stopping && !self.reading.turn {
                 self.turn_over(SessionState::Finished { at: now(), failed: false });
@@ -1820,6 +1818,34 @@ impl Follow {
             self.asked_catalog = true;
             self.ask_catalog(self.folder.clone().unwrap_or_else(|| self.cx.folder()));
         }
+    }
+
+    /// Claude Code may have taken one that waited behind its question just before the last instance
+    /// ended, too late to be saved. Then it is in what is read now, and has to be known there, or it
+    /// would be sent once more. Gives the numbers of those that nobody has typed yet.
+    fn later_typed(&mut self, transcript: &str) -> Vec<u64> {
+        let mut waits = Vec::new();
+        for one in self.cx.all_waiting() {
+            let known = |typed: &Typed| typed.id.as_ref() == Some(&one.item);
+            let since = one.item.strip_prefix(LATER).and_then(|rest| rest.split('-').next());
+            let Some(at) = since.and_then(|since| since.parse().ok()) else { continue };
+            if one.stands == Stands::Held
+                || self.reading.typed.iter().any(known)
+                || path::here().stem(transcript) != Some(&*one.message.conversation)
+            {
+                continue;
+            }
+            let serial = held::serial();
+            match one.stands {
+                Stands::Sent => self.left.push(serial),
+                _ => waits.push(serial),
+            }
+            let words = say::typed(&one.message.said.text).trim().to_owned();
+            let files = one.message.said.files.into_iter().map(|file| file.path).collect();
+            let id = Some(one.item);
+            self.reading.typed.push(Typed { serial, id, words, files, at, taken: false });
+        }
+        waits
     }
 
     /// The whole output of a run, from the transcript.

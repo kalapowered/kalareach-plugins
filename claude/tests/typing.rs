@@ -299,9 +299,35 @@ fn messages_behind_a_question_are_typed_after_the_answer() {
     scene.kr.answer(&ask.id, Answer::Allow { always: None });
     scene.to("done");
     assert_eq!(waits(&scene), []);
-    println!("{:?}", scene.in_short());
     assert_eq!(scene.said()[1..], ["And then say apple.", "And then say pear."]);
     scene.finish();
+}
+
+#[test]
+fn a_message_behind_a_question_that_was_taken_before_the_restart_is_not_sent_again() {
+    let mut scene = Scene::open("behind_a_question");
+    scene.to("asks for a command");
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: touch \
+         one.txt . If it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("two messages come");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    for words in ["And then say apple.", "And then say pear."] {
+        scene.kr.say(words);
+    }
+    scene.kr.restart();
+    let at = "2026-01-01T00:01:00.500Z";
+    let said = json!({
+        "type": "user", "uuid": "b7c1", "timestamp": at,
+        "message": { "role": "user", "content": "And then say apple." },
+    });
+    let transcript = scene.transcript.clone();
+    scene.kr.append(&transcript, format!("{said}\n"));
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert_eq!(waits(&scene), [("And then say pear.".to_owned(), Stands::Waits)]);
+    let apples = scene.said().into_iter().filter(|said| said == "And then say apple.");
+    assert_eq!(apples.count(), 1);
 }
 
 #[test]
