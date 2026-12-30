@@ -168,6 +168,8 @@ impl Future for Asked {
         self.reply = None;
         Poll::Ready(match answered {
             Ok((Reply::Failed { error, words }, _)) => Err(Failed { error, words }),
+            // A word of a newer `kr`. Whoever waits for a yes must not take it for one.
+            Ok((Reply::Unknown, _)) => Err(Failed::odd()),
             Ok(answered) => Ok(answered),
             Err(_) => Err(Failed::new(Error::Gone, "the plugin ends")),
         })
