@@ -2,7 +2,7 @@
 
 //! What goes on: a file that grows, a program's output, an answer without an end, the line to a
 //! stand-in. Nothing comes that nobody asked for. Each can be read in its own pieces
-//! ([`Stream::piece`], [`Stream::line`]) or as `AsyncRead`, one way at a time.
+//! ([`Stream::piece`], [`Stream::line`]) or as `AsyncRead`.
 
 use crate::api::{On, Piece, Reply, Want};
 use crate::host::{self, Asked, Failed};
@@ -23,8 +23,9 @@ pub struct Stream {
     id: u64,
     /// Asked for, and not here yet. It stays when whoever waits for it gives up, so nothing is lost.
     next: Option<Asked>,
-    /// Came, and not taken yet, from `taken` on.
+    /// Came, and not taken yet, from `taken` on. The piece says where it stood.
     here: Vec<u8>,
+    piece: Piece,
     taken: usize,
     over: bool,
     exit: Option<i32>,
@@ -42,8 +43,8 @@ impl Stream {
             return Err(Failed::odd());
         };
         let (next, told, here) = (None, None, Vec::new());
-        let stream = Stream { id: stream, next, here, taken: 0, over: false, exit: None, told };
-        Ok((status, stream))
+        let (piece, taken, over, exit) = (Piece::default(), 0, false, None);
+        Ok((status, Stream { id: stream, next, here, piece, taken, over, exit, told }))
     }
 
     /// What comes next, as `kr` gives it. None once nothing more comes. Safe to give up: the next
@@ -60,6 +61,9 @@ impl Stream {
     /// The whole lines that are there at this moment, or the first of them if they are many. Empty
     /// when there are none.
     pub async fn lines_now(&mut self) -> Pieces {
+        if let Some(left) = self.left() {
+            return Ok(Some(left));
+        }
         if self.next.is_some() {
             let here = poll_fn(|cx| Poll::Ready(self.poll_piece(cx, true, true))).await;
             if let Poll::Ready(piece) = here {
@@ -82,8 +86,8 @@ impl Stream {
     /// The next line without its end. None once nothing more comes.
     pub async fn line(&mut self) -> Result<Option<Vec<u8>>, Failed> {
         while self.taken == self.here.len() {
-            let Some((_, bytes)) = self.lines().await? else { return Ok(None) };
-            (self.here, self.taken) = (bytes, 0);
+            let Some((piece, bytes)) = self.lines().await? else { return Ok(None) };
+            (self.piece, self.here, self.taken) = (piece, bytes, 0);
         }
         let rest = &self.here[self.taken..];
         let end = rest.iter().position(|byte| *byte == b'\n');
@@ -110,8 +114,29 @@ impl Stream {
         self.exit
     }
 
+    /// What another way of reading has left of the last piece.
+    fn left(&mut self) -> Option<(Piece, Vec<u8>)> {
+        let bytes = self.here.split_off(self.taken);
+        let gone = std::mem::take(&mut self.here);
+        self.taken = 0;
+        let mut piece = std::mem::take(&mut self.piece);
+        if bytes.is_empty() {
+            return None;
+        }
+        if !gone.is_empty() {
+            let lines = gone.iter().filter(|byte| **byte == b'\n').count();
+            piece.starts.drain(..lines.min(piece.starts.len()));
+            piece.at = piece.starts.first().copied().unwrap_or(piece.at + gone.len() as u64);
+            piece.again = false;
+        }
+        Some((piece, bytes))
+    }
+
     /// `now`: a piece without anything in it is an answer too.
     fn poll_piece(&mut self, cx: &mut Context<'_>, lines: bool, now: bool) -> Poll<Pieces> {
+        if let Some(left) = self.left() {
+            return Poll::Ready(Ok(Some(left)));
+        }
         loop {
             if self.next.is_none() {
                 if self.over {
@@ -155,7 +180,9 @@ impl AsyncRead for Stream {
         let this = self.get_mut();
         while this.taken == this.here.len() {
             match ready!(this.poll_piece(cx, false, false)) {
-                Ok(Some((_, bytes))) => (this.here, this.taken) = (bytes, 0),
+                Ok(Some((piece, bytes))) => {
+                    (this.piece, this.here, this.taken) = (piece, bytes, 0);
+                }
                 Ok(None) => return Poll::Ready(Ok(())),
                 Err(failed) => return Poll::Ready(Err(failed.into())),
             }

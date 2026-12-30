@@ -90,7 +90,7 @@ fn giving_up_a_read_loses_nothing() {
             }
         }
         says(all.join("|")).await;
-        // All that is there, and then nothing, at once.
+        // All that is there, also what came with the last line, and then nothing, at once.
         let (_, rest) = line.lines_now().await.unwrap().unwrap();
         let (_, none) = line.lines_now().await.unwrap().unwrap();
         says(format!("{:?} {none:?}", String::from_utf8(rest).unwrap())).await;
@@ -101,7 +101,7 @@ fn giving_up_a_read_loses_nothing() {
     kr.pass(5 * FAST);
     kr.stand_in_says("two\r\n\nfour\nfi");
     kr.pass(FAST);
-    assert_eq!(said(&kr), r#""" []"#);
+    assert_eq!(said(&kr), r#""four\n" []"#);
 }
 
 #[test]
