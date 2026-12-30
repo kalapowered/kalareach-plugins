@@ -127,6 +127,8 @@ function global:__kr_hook {
             $global:__kr.Ran = $false
             # A program's exit code, or 1 for what PowerShell itself calls a failure.
             $exit = if ($ok) { 0 } elseif ($code) { $code } else { 1 }
+            # What Windows says of a program that Ctrl+C ended. Everywhere else that is 130.
+            if ($exit -eq -1073741510) { $exit = 130 }
             $marks = __kr_mark "133;D;$exit;aid=$env:KR_SESSION"
         }
         __kr_path
