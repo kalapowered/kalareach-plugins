@@ -168,6 +168,19 @@ fn a_held_message_is_sent_and_is_on_its_way_from_the_first_letter() {
 }
 
 #[test]
+fn a_held_message_is_still_held_after_a_restart() {
+    let (mut scene, item) = held();
+    let rows = scene.in_short();
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(5));
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+    assert_eq!(scene.kr.waits.len(), 2);
+    assert_eq!(scene.in_short(), rows);
+    scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), "And then say apple.");
+}
+
+#[test]
 fn a_held_message_whose_words_were_all_typed_is_sent_by_the_next_instance() {
     let (mut scene, item) = held();
     scene.kr.send_held(&item);
