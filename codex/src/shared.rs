@@ -35,9 +35,8 @@ pub struct State {
     pub quits: bool,
     /// Something on Codex's screen waits for a key, and a phone has its card.
     pub asking: bool,
-    /// The screen was asked to leave a conversation for another one, when and which, and hasn't
-    /// yet.
-    pub switching: Option<(Instant, String)>,
+    /// The screen was asked to leave a conversation for another one, and hasn't yet.
+    pub switching: Option<Switching>,
     /// How many times a screen has opened a conversation.
     pub opened: u64,
     /// The person's skills, for their buttons.
@@ -59,10 +58,20 @@ pub struct State {
     pub setting_up: bool,
 }
 
+pub struct Switching {
+    pub since: Instant,
+    /// The conversation that it leaves.
+    pub left: String,
+    /// [`State::opened`] then.
+    pub opened: u64,
+}
+
 impl State {
-    /// Whether nothing should go to the conversation that is still here.
+    /// Whether nothing should go to the conversation that is still here. Longer than a switch takes
+    /// only if the new screen has opened that one again, and not while it asks something first.
     pub fn switching(&self) -> bool {
-        self.switching.as_ref().is_some_and(|(since, _)| since.elapsed() < SWITCH)
+        let still = |to: &Switching| to.since.elapsed() < SWITCH || self.opened == to.opened;
+        self.switching.as_ref().is_some_and(still)
     }
 }
 
@@ -162,7 +171,11 @@ impl Shared {
     /// Waits while the screen is on its way to another conversation. False when it didn't get
     /// there, and then what was meant for that one mustn't go to the one before.
     pub async fn settled(&self) -> bool {
+        let until = Instant::now() + SWITCH;
         while self.state().switching() {
+            if Instant::now() >= until {
+                return false;
+            }
             sleep(Duration::from_millis(100)).await;
         }
         self.state().switching.take().is_none()

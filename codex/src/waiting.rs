@@ -151,9 +151,8 @@ impl Waiting {
                 reply.unsure();
                 let got = answered.recv().await;
                 if let (Some(say), true) = (&say, got.as_ref().is_some_and(|got| !got.here)) {
-                    // Nobody waits for these words any more, so they begin nothing new.
-                    let told = self.steer(On::Nobody, say, false).await;
-                    self.unsaid(say, told.err());
+                    // Nobody waits for these words any more, and Codex may do something else by now.
+                    self.unsaid(say, Some(Refused::Stopped));
                 }
                 let words = got.map(|got| self.words(&got.result));
                 self.show(Some(words.unwrap_or_else(|| "No answer needed".into())));
@@ -207,7 +206,8 @@ impl Waiting {
                 let words = replies.iter().flat_map(|r| r.choices.iter().chain(&r.text));
                 let words = words.cloned().collect::<Vec<_>>().join(", ");
                 let text = asks::passing_reply(item, *number, title, &words);
-                match self.steer(on, &text, true).await {
+                let Some(thread) = self.shared.shown() else { return Refused::Gone.into() };
+                match self.steer(on, &thread, &text).await {
                     Ok(()) => Outcome::Taken(words),
                     Err(refused) => refused.into(),
                 }
@@ -252,9 +252,12 @@ impl Waiting {
     }
 
     async fn implement(&self, on: On, answered: &mut Elsewhere) -> Result<(), Outcome> {
+        let thread = self.shared.shown().ok_or(Refused::Gone)?;
         self.close_the_screens_question(on.clone(), answered).await?;
         self.leave_plan_mode(on.clone()).await?;
-        self.steer(on, IMPLEMENT, true).await?;
+        // Somebody at the desk may have been sooner once more.
+        still_asked(answered)?;
+        self.steer(on, &thread, IMPLEMENT).await?;
         Ok(())
     }
 
@@ -272,12 +275,7 @@ impl Waiting {
             let why = "Codex didn't open the conversation again. Look at the terminal.";
             return Err(Outcome::Lost(why.to_owned()));
         }
-        match answered.try_recv() {
-            Ok(got) if got.here => Err(Outcome::Desk(got.result)),
-            // Another conversation is on the screen now.
-            Err(mpsc::error::TryRecvError::Disconnected) => Err(Refused::Gone.into()),
-            _ => Ok(()),
-        }
+        still_asked(answered)
     }
 
     async fn leave_plan_mode(&self, on: On) -> Result<(), Refused> {
@@ -302,13 +300,16 @@ impl Waiting {
         };
         let shown = self.shared.shown();
         let told = async {
-            match asked.filter(|asked| shown.as_ref() != Some(asked)) {
+            match asked.or_else(|| shown.clone()) {
+                Some(thread) if Some(&thread) == shown.as_ref() => {
+                    self.steer(on, &thread, text).await
+                }
                 Some(other) => {
                     let input = json!([{ "type": "text", "text": text }]);
                     let params = json!({ "threadId": other, "input": input });
                     self.shared.call(on, "turn/start", params).await.map(drop)
                 }
-                None => self.steer(on, text, true).await,
+                None => Err(Refused::Gone),
             }
         };
         let told = timeout(TAKE, told).await.unwrap_or(Err(Refused::Unheard));
@@ -325,12 +326,13 @@ impl Waiting {
         self.shared.cx.put(format!("{}-unsaid", self.ask), What::Note { text, bad: true });
     }
 
-    /// Says something to Codex, into the turn that runs, or as a new one where it `may_begin` one.
-    async fn steer(&self, on: On, text: &str, may_begin: bool) -> Result<(), Refused> {
-        let (thread, turn) = {
+    /// Says something in this conversation, if it is still on the screen: into the turn that runs, or
+    /// as a new one.
+    async fn steer(&self, on: On, thread: &str, text: &str) -> Result<(), Refused> {
+        let turn = {
             let state = self.shared.state();
-            let thread = state.thread.as_ref().ok_or(Refused::Gone)?;
-            (thread.id.clone(), thread.turn.clone())
+            let shown = state.thread.as_ref().filter(|shown| shown.id == thread);
+            shown.ok_or(Refused::Gone)?.turn.clone()
         };
         let input = json!([{ "type": "text", "text": text }]);
         if let Some(turn) = turn {
@@ -338,17 +340,21 @@ impl Waiting {
             match self.shared.call(on.clone(), "turn/steer", params).await {
                 // The turn ended on the way, so the words start the next one.
                 Err(Refused::No(why))
-                    if may_begin
-                        && (why.contains("no active turn")
-                            || why.contains("expected active turn")) => {}
+                    if why.contains("no active turn") || why.contains("expected active turn") => {}
                 went => return went.map(drop),
             }
         }
-        if !may_begin {
-            return Err(Refused::Stopped);
-        }
         let params = json!({ "threadId": thread, "input": input });
         self.shared.call(on, "turn/start", params).await.map(drop)
+    }
+}
+
+/// Whether nobody else has answered yet, and the conversation is still on the screen.
+fn still_asked(answered: &mut Elsewhere) -> Result<(), Outcome> {
+    match answered.try_recv() {
+        Ok(got) if got.here => Err(Outcome::Desk(got.result)),
+        Err(mpsc::error::TryRecvError::Disconnected) => Err(Refused::Gone.into()),
+        _ => Ok(()),
     }
 }
 

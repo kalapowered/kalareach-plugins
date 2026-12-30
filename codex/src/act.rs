@@ -4,7 +4,7 @@
 
 use crate::link::Down;
 use crate::queue::{self, conversation};
-use crate::shared::{Refused, Shared};
+use crate::shared::{Refused, Shared, Switching};
 use crate::{palette, sandbox, words};
 use kr_plugin::api::talk::{FileRef, Said, Why};
 use kr_plugin::api::{Did, On, Wish};
@@ -35,6 +35,10 @@ pub struct Acts {
 
 struct Ways {
     shared: Rc<Shared>,
+    /// The last one that goes to another conversation, and the last that is done. What was asked
+    /// for between the two is for the conversation that comes.
+    moves: Cell<u64>,
+    did: Cell<u64>,
     /// Kept while one of them is done.
     busy: Mutex<()>,
     /// Which was the last when somebody pressed Stop.
@@ -44,6 +48,10 @@ struct Ways {
 struct Wished {
     number: u64,
     person: u64,
+    /// After that the phone has heard that nothing came of it.
+    by: Instant,
+    /// The conversation that the person saw, unless it is about to change.
+    seen: Option<String>,
     wish: Wish,
     done: Done,
 }
@@ -51,12 +59,18 @@ struct Wished {
 impl Acts {
     pub fn new(shared: Rc<Shared>) -> Acts {
         let (line, next) = mpsc::unbounded_channel();
-        let ways = Rc::new(Ways { shared, busy: Mutex::new(()), stopped: Cell::new(0) });
+        let ways = Rc::new(Ways {
+            shared,
+            moves: Cell::new(0),
+            did: Cell::new(0),
+            busy: Mutex::new(()),
+            stopped: Cell::new(0),
+        });
         spawn(ways.clone().run(next));
         Acts { ways, line, count: Cell::new(0) }
     }
 
-    pub fn take(&self, person: u64, wish: Wish, done: Done) {
+    pub fn take(&self, person: u64, by: Instant, wish: Wish, done: Done) {
         let ways = self.ways.clone();
         let button = match &wish {
             Wish::Stop => "stop",
@@ -84,8 +98,14 @@ impl Acts {
                 });
             }
             _ => {
-                self.count.set(self.count.get() + 1);
-                let _ = self.line.send(Wished { number: self.count.get(), person, wish, done });
+                let number = self.count.get() + 1;
+                self.count.set(number);
+                let stays = ways.moves.get() <= ways.did.get();
+                let seen = conversation(&ways.shared).ok().filter(|_| stays);
+                if matches!(button, "new" | "resume") {
+                    ways.moves.set(number);
+                }
+                let _ = self.line.send(Wished { number, person, by, seen, wish, done });
             }
         }
     }
@@ -93,13 +113,26 @@ impl Acts {
 
 impl Ways {
     async fn run(self: Rc<Self>, mut next: mpsc::UnboundedReceiver<Wished>) {
-        while let Some(Wished { number, person, wish, done }) = next.recv().await {
+        while let Some(Wished { number, person, by, seen, wish, done }) = next.recv().await {
             let _busy = self.busy.lock().await;
             let act = Act { shared: &self.shared, person };
-            done.send(match number <= self.stopped.get() {
-                true => act.overtaken(&wish),
-                false => act.act(&wish).await,
-            });
+            let words = matches!(wish, Wish::Say { .. } | Wish::SendHeld { .. });
+            let opened = !words || self.shared.settled().await;
+            let shown = self.shared.shown();
+            // Only now, as all of that takes a while.
+            let did = if number <= self.stopped.get() || Instant::now() >= by {
+                act.not_done(&wish, Refused::Stopped.did())
+            } else if !opened {
+                let why = "Codex didn't open the conversation. Look at the terminal.";
+                act.not_done(&wish, no(Why::NotNow, why))
+            } else if seen.is_some() && shown.is_some() && seen != shown {
+                let why = "Codex has another conversation on its screen now.";
+                act.not_done(&wish, no(Why::NotNow, why))
+            } else {
+                act.act(&wish).await
+            };
+            self.did.set(number);
+            done.send(did);
         }
     }
 
@@ -114,15 +147,18 @@ impl Ways {
             // Even if that was too late: what we send names the turn, and can't stop another.
             self.shared.cx.on_it(person).await;
         }
-        // What is on its way has begun its turn by then.
-        let _ = timeout(LANDS, self.busy.lock()).await;
-        let (thread, turn, sure) = {
+        let running = || {
             let state = self.shared.state();
-            let Some(thread) = &state.thread else { return Did::Done };
+            let thread = state.thread.as_ref()?;
             let turn = thread.turn.clone();
             let sure = turn.is_some();
-            (thread.id.clone(), turn.or_else(|| state.begun.clone()), sure)
+            Some((thread.id.clone(), turn.or_else(|| state.begun.clone()), sure))
         };
+        let Some(before) = running() else { return Did::Done };
+        // What is on its way has begun its turn by then.
+        let _ = timeout(LANDS, self.busy.lock()).await;
+        // If another conversation has come, what the person saw is in the one before.
+        let (thread, turn, sure) = running().filter(|now| now.0 == before.0).unwrap_or(before);
         let Some(turn) = turn else { return Did::Done };
         let params = json!({ "threadId": thread, "turnId": turn });
         match self.shared.call(On::Person { person }, "turn/interrupt", params).await {
@@ -148,23 +184,16 @@ impl Act<'_> {
         On::Person { person: self.person }
     }
 
-    /// The person pressed Stop before it was done.
-    fn overtaken(&self, wish: &Wish) -> Did {
+    /// Nothing was sent for it, so a held message is held again.
+    fn not_done(&self, wish: &Wish, did: Did) -> Did {
         if let Wish::SendHeld { item, .. } = wish {
             self.shared.cx.hold(item);
         }
-        Refused::Stopped.did()
+        did
     }
 
     async fn act(&self, wish: &Wish) -> Did {
         match wish {
-            Wish::Say { .. } | Wish::SendHeld { .. } if !self.shared.settled().await => {
-                if let Wish::SendHeld { item, .. } = wish {
-                    self.shared.cx.hold(item);
-                }
-                let why = "Codex didn't open the conversation. Look at the terminal.";
-                no(Why::NotNow, why)
-            }
             Wish::Say { text, files, now } => self.say(text, files, *now).await,
             Wish::SendHeld { item, .. } => queue::send(self.shared, item).await,
             Wish::Run { button, value } => self.run(button, value.as_deref()).await,
@@ -301,7 +330,9 @@ impl Act<'_> {
         {
             // What is said from now on is for the conversation that comes.
             let left = self.shared.shown();
-            self.shared.state().switching = left.map(|left| (Instant::now(), left));
+            let mut state = self.shared.state();
+            let opened = state.opened;
+            state.switching = left.map(|left| Switching { since: Instant::now(), left, opened });
         }
         match self.shared.tell(self.on(), Down::Restart { resume }).await {
             Ok(()) => Did::Done,

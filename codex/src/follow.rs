@@ -35,7 +35,8 @@ pub enum News {
         missing: Option<Missing>,
         card: Option<AskWhat>,
     },
-    Catalog(Catalog),
+    /// Of the folder that it was read for.
+    Catalog(String, Catalog),
 }
 
 pub struct Follow {
@@ -44,6 +45,8 @@ pub struct Follow {
     pub instance: String,
     /// The conversation that is shown.
     pub thread: Option<String>,
+    /// Something was said in it. Codex keeps no other.
+    said: bool,
     /// Another conversation was shown before, so the next one starts with a note.
     switched: bool,
     pub note: bool,
@@ -76,7 +79,7 @@ pub struct Follow {
     /// The server's messages that wait until the history is in.
     pub loading: Option<Vec<Value>>,
     catalog: Catalog,
-    /// The addresses on this computer that Codex or its commands named.
+    /// The ports of the addresses on this computer that Codex or its commands named.
     pub links: HashSet<String>,
     /// The asks that are open, by what they are for.
     pub asks: HashMap<String, mpsc::UnboundedSender<Answered>>,
@@ -109,7 +112,9 @@ async fn follow(cx: &Cx, events: &mut Events) -> bool {
     let plain = loop {
         kr_plugin::select! {
             event = events.next() => match event {
-                Some(Event::Person { id, wish, done, .. }) => acts.take(id, wish, done),
+                Some(Event::Person { id, by, wish, done }) => acts.take(id, by, wish, done),
+                // `kr` forgets how to open it again when another program takes its place.
+                Some(Event::Front) if follow.said => follow.goes_on(),
                 Some(Event::Ended) | None => break false,
                 Some(_) => {}
             },
@@ -154,6 +159,7 @@ impl Follow {
             shared,
             instance: String::new(),
             thread: None,
+            said: false,
             switched: false,
             note: false,
             reviewing: false,
@@ -239,6 +245,7 @@ impl Follow {
         let Some(thread) = thread else {
             self.let_go_of_the_history();
             self.switched |= self.thread.take().is_some();
+            self.said = false;
             self.shared.state().thread = None;
             self.cx.nothing_to_open();
             self.since = None;
@@ -248,7 +255,7 @@ impl Follow {
         };
         let new = self.thread.as_deref() != Some(&thread.id);
         if new {
-            // Until something was said in it. Codex keeps no other.
+            self.said = false;
             self.cx.nothing_to_open();
             self.let_go_of_the_history();
             self.switched |= self.thread.is_some();
@@ -270,13 +277,18 @@ impl Follow {
             }
         }
         let folder = thread.settings["cwd"].as_str().map(str::to_owned);
-        self.folder = folder.unwrap_or_else(|| self.cx.folder());
+        let folder = folder.unwrap_or_else(|| self.cx.folder());
+        // A project has skills of its own.
+        if std::mem::replace(&mut self.folder, folder) != self.folder {
+            self.catalog.skills.clear();
+            self.shared.state().skills.clear();
+        }
         self.since = thread.turn.as_ref().map(|_| self.since.unwrap_or_else(now));
         let id = thread.id.clone();
         self.thread = Some(id.clone());
         {
             let mut state = self.shared.state();
-            if state.switching.as_ref().is_some_and(|(_, left)| *left != thread.id) {
+            if state.switching.as_ref().is_some_and(|to| to.left != thread.id) {
                 state.switching = None;
             }
             state.thread = Some(thread);
@@ -293,7 +305,8 @@ impl Follow {
     }
 
     /// So that a phone can open the conversation again after a restart of the computer.
-    pub fn goes_on(&self) {
+    pub fn goes_on(&mut self) {
+        self.said = true;
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
         if let Some(thread) = self.thread.as_deref().filter(|id| id.bytes().all(plain)) {
             self.cx.goes_on("Codex", &["resume", thread]);
@@ -326,7 +339,8 @@ impl Follow {
     pub fn load_catalog(&mut self) {
         let (shared, news, folder) = (self.shared.clone(), self.news.clone(), self.folder.clone());
         self.tasks.spawn(async move {
-            let _ = news.send(News::Catalog(palette::catalog(&shared, &folder).await));
+            let catalog = palette::catalog(&shared, &folder).await;
+            let _ = news.send(News::Catalog(folder, catalog));
         });
     }
 
@@ -348,7 +362,8 @@ impl Follow {
                 }
                 self.publish();
             }
-            News::Catalog(catalog) => {
+            News::Catalog(folder, _) if folder != self.folder => {}
+            News::Catalog(_, catalog) => {
                 self.shared.state().skills.clone_from(&catalog.skills);
                 self.catalog = catalog;
                 self.publish();
