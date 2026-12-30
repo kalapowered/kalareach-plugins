@@ -57,7 +57,8 @@ pub enum Act {
     /// and puts the terminal right first.
     Plain,
     /// "I am working on it": ends the 10 seconds. Something else has to be asked for before or within
-    /// 30 more.
+    /// 30 more. And while no screen runs, the next [`Act::Serve`], [`Act::Draw`] or the end has to
+    /// follow within 3 minutes. Else this module has failed.
     Go,
     /// One line for the person, while no screen runs. One from before the first screen, "Starting
     /// Codex ...", goes away again when something else comes.
