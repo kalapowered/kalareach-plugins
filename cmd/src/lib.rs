@@ -5,7 +5,7 @@
 mod read;
 
 use kr_plugin::api::call::{Answer, Call, Launch};
-use kr_shell::text;
+use kr_shell::{start, text};
 use read::read;
 use std::collections::BTreeMap;
 
@@ -23,6 +23,8 @@ fn call(call: Call) -> Answer {
         Call::Refused { .. } => Answer::Maybe { text: None },
         Call::Open { text, .. } => Answer::Yes { yes: read(&text).1 },
         Call::Split { line, .. } => read(&line).0.into(),
+        // What it runs at its start stands in the registry, for every script too.
+        Call::StartFiles { .. } => start::none(),
         Call::Launch { session, env, .. } => Answer::Launch(Launch {
             env: BTreeMap::from([("PROMPT".to_owned(), prompt(&session, &env))]),
             ..Launch::default()
