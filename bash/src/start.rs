@@ -19,14 +19,14 @@ pub fn files(shell: &str, os: Os, here: Here) -> Answer {
     let bashrc = start::file(vec![here.home(".bashrc")], here.loads("start.bash"));
     let files = match os {
         // Git Bash opens login shells. Most people's file for those loads `.bashrc`, as the one does that
-        // Git itself makes. So `.bashrc` is what an open window reads again, and stands last.
+        // Git itself makes. So `.bashrc` gets its line first, whatever becomes of the other.
         Os::Windows => {
             let login = StartFile {
                 made: Some("[ -f ~/.bashrc ] && . ~/.bashrc".to_owned()),
                 unless: vec![".bashrc".to_owned()],
                 ..start::file(login(), here.loads("start.bash"))
             };
-            vec![login, bashrc]
+            vec![bashrc, login]
         }
         // Terminal windows on a Mac start login shells too. Plain sh reads `.profile` as well, so they
         // load what suits both, which comes with the plugin of sh and leads back to `start.bash`.
@@ -55,17 +55,17 @@ mod tests {
     #[test]
     fn git_bash_has_a_file_for_windows_and_one_for_logins() {
         let files = asked(r"C:\Users\jo\.kalareach", None);
-        assert_eq!(files[1].paths, ["C:/Users/jo/.bashrc"]);
+        assert_eq!(files[0].paths, ["C:/Users/jo/.bashrc"]);
         let line = r#"[ -r "$HOME/.kalareach/shell/start.bash" ] && . "$HOME/.kalareach/shell/start.bash""#;
         assert_eq!((&*files[0].line, &*files[1].line), (line, line));
-        assert_eq!(files[0].paths[0], "C:/Users/jo/.bash_profile");
-        assert_eq!(files[0].unless, [".bashrc"]);
+        assert_eq!(files[1].paths[0], "C:/Users/jo/.bash_profile");
+        assert_eq!(files[1].unless, [".bashrc"]);
     }
 
     #[test]
     fn git_bash_has_its_files_where_home_says() {
         let files = asked(r"C:\Users\jo\.kalareach", Some(r"D:\jo"));
-        assert_eq!(files[1].paths, ["D:/jo/.bashrc"]);
-        assert!(files[1].line.ends_with(". 'C:/Users/jo/.kalareach/shell/start.bash'"));
+        assert_eq!(files[0].paths, ["D:/jo/.bashrc"]);
+        assert!(files[0].line.ends_with(". 'C:/Users/jo/.kalareach/shell/start.bash'"));
     }
 }
