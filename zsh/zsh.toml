@@ -25,6 +25,7 @@ marks_not_on = ['windows']
 edits = true
 past_alias = 'command '
 sources = ['.', 'source']
+reads = ['zshenv', 'zprofile', 'zshrc', 'zlogin']
 scripts = [
     { path = 'shell/join.zsh', from = 'scripts/join.zsh', not_on = ['windows'] },
     { path = 'shell/marks.zsh', from = 'scripts/marks.zsh', not_on = ['windows'] },
