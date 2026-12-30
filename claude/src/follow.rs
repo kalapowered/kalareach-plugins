@@ -1515,7 +1515,7 @@ impl Follow {
         let mut place = start;
         let follow = fs::Follow::new(path).from(start).every(LOOK).cut(CUT);
         self.lines = follow.open().await.ok();
-        for batch in written_by_now(&mut self.lines).await {
+        while let Some(batch) = more(&mut self.lines).await {
             for (at, line) in batch.lines() {
                 let read = self.reading.line(at, &String::from_utf8_lossy(line));
                 // What left the queue before the saved place has its row already.
@@ -1549,7 +1549,7 @@ impl Follow {
 
     /// The new lines of the transcript, up to this moment.
     pub async fn follow(&mut self) {
-        for batch in written_by_now(&mut self.lines).await {
+        while let Some(batch) = more(&mut self.lines).await {
             self.take(&batch).await;
         }
     }
@@ -1909,12 +1909,9 @@ pub async fn written(lines: &mut Option<Lines>) -> Option<Batch> {
     }
 }
 
-/// Those that are there at this moment.
-async fn written_by_now(lines: &mut Option<Lines>) -> Vec<Batch> {
-    match lines {
-        Some(lines) => lines.now().await.unwrap_or_default(),
-        None => Vec::new(),
-    }
+/// The next of those that are there at this moment.
+async fn more(lines: &mut Option<Lines>) -> Option<Batch> {
+    lines.as_mut()?.more().await.ok().flatten()
 }
 
 /// Where the lines of a batch end. For one that came cut it is somewhere in it, and that is as good:

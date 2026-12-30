@@ -138,13 +138,17 @@ impl Lines {
         Ok(self.0.lines().await?.map(Batch::from))
     }
 
+    /// The next of those that are there at this moment. None: that was all. Read a long file so, one
+    /// batch after the other: an instance has little memory.
+    pub async fn more(&mut self) -> Result<Option<Batch>, Failed> {
+        let batch = self.0.lines_now().await?.map(Batch::from);
+        Ok(batch.filter(|batch| !batch.is_empty() || batch.again))
+    }
+
     /// All that are there at this moment, in as many batches as they came. Empty: there are none.
     pub async fn now(&mut self) -> Result<Vec<Batch>, Failed> {
         let mut all = Vec::new();
-        while let Some(batch) = self.0.lines_now().await?.map(Batch::from) {
-            if batch.is_empty() && !batch.again {
-                break;
-            }
+        while let Some(batch) = self.more().await? {
             all.push(batch);
         }
         Ok(all)
