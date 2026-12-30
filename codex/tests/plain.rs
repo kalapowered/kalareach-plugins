@@ -4,7 +4,7 @@
 //! into its box while it rests.
 
 use kr_plugin::api::talk::{What, Why};
-use kr_plugin::api::{Did, Row, Screen};
+use kr_plugin::api::{Did, Row, Screen, Shown};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 
@@ -74,6 +74,18 @@ fn types_words_and_then_enter() {
     done(&kr, wish);
     let typed = kr.all_typed();
     assert!(typed.ends_with("\x1b[200~read this\nand @README \x1b[201~\r"), "{typed:?}");
+}
+
+#[test]
+fn words_wait_for_a_codex_that_starts() {
+    let mut kr = Kr::new(kr_codex::plugin(), program("codex")).start();
+    kr.say("fix it");
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.all_typed(), "");
+    assert!(matches!(kr.shows.screen, Some(Shown::Rows { .. })), "its screen is there to look at");
+    kr.change(|screen| at_rest(screen, ""));
+    kr.pass(Duration::from_secs(1));
+    assert!(kr.all_typed().starts_with("fix it"));
 }
 
 #[test]

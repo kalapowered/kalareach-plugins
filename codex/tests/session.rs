@@ -21,7 +21,7 @@ impl Codex {
     fn new() -> Codex {
         let mut program = program("codex");
         program.process.stand_in = true;
-        let kr = Kr::new(kr_codex::plugin(), program).stops_with(b"\x1b").start();
+        let kr = Kr::new(kr_codex::plugin(), program).start();
         let mut codex = Codex { kr, read: 0 };
         codex.kr.phones(Phones { look: true, show_held: true });
         codex
@@ -434,17 +434,4 @@ fn the_files_of_a_conversation_that_is_opened_again_stand_below_their_turns() {
     codex.kr.until("the history is in", |kr| kr.items.len() > 2);
     let ids: Vec<_> = codex.kr.items.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["m1", "m2", "made-t2-0"], "only at the last turn that names it");
-}
-
-#[test]
-fn a_plain_codex_has_its_screen_and_takes_words_while_it_rests() {
-    let mut program = program("codex");
-    program.process.args = vec!["--remote".into(), "ws://x".into()];
-    let mut kr = Kr::new(kr_codex::plugin(), program).stops_with(b"\x1b").start();
-    assert!(matches!(&kr.items[0].1, What::Note { text, .. } if text.contains("--remote")));
-    let say = kr.say("hello");
-    kr.pass(Duration::from_secs(1));
-    assert!(matches!(kr.did(say), Some(Did::No { .. })), "{:?}", kr.did(say));
-    assert!(kr.typed.is_empty());
-    assert!(matches!(kr.shows.screen, Some(Shown::Rows { .. })));
 }
