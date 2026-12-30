@@ -160,3 +160,13 @@ fn a_slow_start_can_be_left() {
     assert!(matches!(last(&kr), Act::Leave { code: 130, .. }));
     assert!(draws(&kr).is_empty());
 }
+
+#[test]
+fn it_goes_when_kr_does() {
+    let leaves = |mut kr: Kr| {
+        kr.end();
+        assert!(matches!(last(&kr), Act::Leave { code: 0, .. }));
+    };
+    leaves(drawn(&server::new(), &[]).0);
+    leaves(typed(&server::new(), &[]));
+}

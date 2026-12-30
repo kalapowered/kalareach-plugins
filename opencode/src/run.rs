@@ -293,7 +293,12 @@ impl Run {
     }
 
     fn happened(&mut self, event: Option<Event>) -> Next {
-        let Some(Event::StandIn(happened, tail)) = event else { return Next::Go };
+        let (happened, tail) = match event {
+            Some(Event::StandIn(happened, tail)) => (happened, tail),
+            // The `kr` around us goes, and nothing comes after that.
+            Some(Event::Ended) | None => return Next::End { code: 0, told: true },
+            Some(_) => return Next::Go,
+        };
         match happened {
             Happened::Joined { .. } => self.joined(),
             Happened::Left => self.joined = false,
