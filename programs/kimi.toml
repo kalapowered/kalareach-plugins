@@ -6,3 +6,4 @@ order = 6
 [program]
 commands = ['kimi']
 agent = true
+leaves = [{ has = ['--print', '-h', '--help', '-V', '--version'] }]

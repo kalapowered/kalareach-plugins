@@ -8,7 +8,7 @@ stays = false
 leads = true
 takes_value = [
     '-u', '-g', '-U', '-p', '-C', '-h', '-r', '-t', '-T', '-D', '-R', '--user', '--group',
-    '--prompt', '--host', '--other-user', '--close-from', '--chdir', '--role', '--type',
+    '--prompt', '--host', '--other-user', '--close-from', '--chdir', '--role', '--type', '--chroot', '--command-timeout',
 ]
 shows = [{ has = ['-s', '-i', '--shell', '--login'] }]
 gives_terminal = 'here'

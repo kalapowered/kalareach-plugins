@@ -3,7 +3,7 @@ version = 2
 name = 'JavaScript runtimes'
 
 [program]
-commands = ['bun', 'deno', 'tsx']
+commands = ['bun', 'tsx']
 stays = false
 takes_value = ['-r', '-e', '-p', '-C', '--import', '--require', '--eval', '--print']
 scripts = { endings = ['.js', '.mjs', '.cjs', '.ts'], code = ['-c', '--check', '-e', '--eval', '-p', '--print', '--test'] }

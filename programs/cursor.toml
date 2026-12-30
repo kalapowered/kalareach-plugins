@@ -7,3 +7,4 @@ order = 9
 commands = ['cursor-agent']
 agent = true
 checkouts = ['.cursor/worktrees']
+leaves = [{ has = ['-p', '--print'] }, { has = ['-h', '--help', '-v', '--version'] }]

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'time'
+
+[program]
+commands = ['time']
+stays = false
+leads = true
+takes_value = ['-o', '-f', '--output', '--format']
+
+[start]
+offer = false

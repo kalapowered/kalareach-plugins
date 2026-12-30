@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'gnuplot'
+
+[program]
+commands = ['gnuplot']
+stays = false
+shows = [{ no = ['-e', '-h', '--help', '-V', '--version'], words = 0 }]
+waits = false
+takes_value = ['-e']
+# `-persist`
+whole_words = true
+scripts = { endings = ['.gp', '.plt'], code = ['-e'] }
+
+[start]
+offer = false

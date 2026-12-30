@@ -7,3 +7,4 @@ order = 4
 commands = ['amp']
 agent = true
 packages = ['@sourcegraph/amp']
+leaves = [{ has = ['-x', '--execute'] }, { has = ['-h', '--help', '-v', '--version'] }]

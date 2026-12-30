@@ -5,7 +5,7 @@ name = 'Interpreters'
 [program]
 commands = ['irb', 'ghci', 'R', 'iex', 'erl', 'gdb', 'lldb', 'bc']
 stays = false
-shows = true
+shows = [{ no = ['--batch', '-batch', '-noshell', '--version', '--help'] }]
 # Nothing says whether it runs a script or waits.
 waits = false
 

@@ -3,7 +3,7 @@ version = 2
 name = 'nice'
 
 [program]
-commands = ['nice', 'nohup', 'setsid', 'time']
+commands = ['nice', 'nohup', 'setsid']
 stays = false
 leads = true
 takes_value = ['-n', '--adjustment']

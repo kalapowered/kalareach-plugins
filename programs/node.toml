@@ -5,8 +5,8 @@ order = 41
 
 [program]
 commands = ['node', 'nodejs']
-leaves = [{ has = ['-e', '--eval', '-p', '--print'] }]
-takes_value = ['-r', '-e', '-p', '-C', '--import', '--require', '--eval', '--print']
+leaves = [{ has = ['-c', '--check', '-e', '--eval', '--eval=*', '-p', '--print', '--print=*', '--test', '-v', '--version', '-h', '--help'] }]
+takes_value = ['-r', '-e', '-p', '-C', '--import', '--require', '--eval', '--print', '--loader', '--env-file']
 scripts = { endings = ['.js', '.mjs', '.cjs', '.ts'], code = ['-c', '--check', '-e', '--eval', '-p', '--print', '--test'] }
 
 [screen]

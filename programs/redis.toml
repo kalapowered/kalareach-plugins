@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Redis'
+
+[program]
+commands = ['redis-cli', 'valkey-cli']
+stays = false
+takes_value = ['-a', '-h', '-i', '-n', '-p', '-r', '-s', '-t', '-u', '--user', '--pass']
+# `redis-cli PING` says one thing.
+shows = [{ no = ['--help', '--version', '--eval', '--pipe', '--scan', '--bigkeys', '--stat', '--latency'], words = 0 }]
+waits = false
+
+[start]
+offer = false

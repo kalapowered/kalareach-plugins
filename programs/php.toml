@@ -5,7 +5,7 @@ name = 'PHP'
 [program]
 commands = ['php']
 stays = false
-takes_value = ['-r', '-c', '-d', '-t']
+takes_value = ['-S', '-r', '-c', '-d', '-t']
 scripts = { endings = ['.php'], code = ['-r', '-l'] }
 
 [start]

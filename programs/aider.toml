@@ -6,3 +6,4 @@ order = 10
 [program]
 commands = ['aider']
 agent = true
+leaves = [{ has = ['-m', '--message', '--message=*', '-f', '--message-file', '--message-file=*', '-h', '--help', '--version'] }]

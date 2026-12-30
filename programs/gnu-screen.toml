@@ -6,6 +6,10 @@ name = 'screen'
 commands = ['screen']
 panes = true
 inside = ['STY']
+leaves = [{ has = ['-ls', '-list', '-wipe', '-X', '-dm', '-dmS'] }]
 
 [start]
 offer = false
+
+[screen]
+quit = '<ctrl+a>d'

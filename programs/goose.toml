@@ -6,3 +6,4 @@ order = 11
 [program]
 commands = ['goose']
 agent = true
+leaves = [{ first = ['run'], no = ['-s', '--interactive'] }, { has = ['-h', '--help', '-V', '--version'] }]

@@ -7,11 +7,12 @@ commands = ['ssh']
 stays = false
 gives_terminal = 'away'
 takes_value = [
-    '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-P',
+    '-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-P',
     '-Q', '-R', '-S', '-W', '-w',
 ]
-# `ssh host make` runs one command there. `ssh host` opens a shell.
-shows = [{ has = ['-t', '-tt'] }, { words = 1 }]
+# `ssh host make` runs one command there. `ssh host` opens a shell, and `ssh -N host` only a tunnel.
+own_words = 1
+shows = [{ has = ['-t', '-tt'] }, { no = ['-f', '-G', '-N', '-Q', '-V', '-W'], words = 1 }]
 
 [start]
 offer = false

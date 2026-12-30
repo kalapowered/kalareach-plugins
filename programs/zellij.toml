@@ -9,3 +9,6 @@ inside = ['ZELLIJ']
 
 [start]
 offer = false
+
+[screen]
+quit = '<ctrl+o>d'

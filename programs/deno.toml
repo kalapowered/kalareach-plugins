@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Deno'
+
+[program]
+commands = ['deno']
+stays = false
+takes_value = ['-c', '-L', '--config', '--import-map', '--lock', '--log-level', '--cert', '--location', '--seed', '--ext']
+scripts = { endings = ['.js', '.mjs', '.cjs', '.ts'], code = ['eval', 'repl', 'test', 'check'] }
+
+[start]
+offer = false

@@ -5,6 +5,11 @@ order = 42
 
 [program]
 commands = ['psql']
+takes_value = [
+    '-c', '-d', '-F', '-f', '-h', '-L', '-o', '-P', '-p', '-R', '-T', '-U', '-v', '--dbname', '--host',
+    '--port', '--username', '--set', '--variable', '--command', '--file', '--output', '--log-file', '--pset',
+]
+leaves = [{ has = ['-c', '--command', '--command=*', '-f', '--file', '--file=*', '-l', '--list', '-V', '--version', '--help'] }]
 
 [screen]
 quit = '\q<enter>'

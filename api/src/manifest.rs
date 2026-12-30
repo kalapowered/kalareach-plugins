@@ -100,6 +100,12 @@ pub struct Program {
     /// Options that take the next word as their value: `--user`, `-u`. A letter can also stand in one
     /// word with others, as in `-iu root`.
     pub takes_value: Vec<String>,
+    /// Its options are whole words behind one dash, as in `-NoProfile`, and no letters.
+    pub whole_words: bool,
+    /// What stands behind so many words is for another program: `ssh host tar -tf x`.
+    pub own_words: Option<u32>,
+    /// So many plain words stand in front of the command that it runs: `timeout 5m make`.
+    pub before: u32,
     /// Behind its options begins another command, which then decides: `sudo`, `env`, `npx`.
     pub leads: bool,
     /// It runs scripts, which are the programs then.
@@ -141,6 +147,9 @@ impl Default for Program {
             shows: None,
             waits: None,
             takes_value: Vec::new(),
+            whole_words: false,
+            own_words: None,
+            before: 0,
             leads: false,
             scripts: None,
             gives_terminal: None,
@@ -194,6 +203,8 @@ pub struct Scripts {
     pub endings: Vec<String>,
     /// Options behind which stands the program itself, and no script: `-c`.
     pub code: Vec<String>,
+    /// With one of these it reads what the person types once the script is over: `python3 -i x.py`.
+    pub goes_on: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -218,6 +229,8 @@ pub struct Rule {
     pub first: Vec<String>,
     /// There are no more words than this that are no options.
     pub words: Option<u32>,
+    /// There are more words than this that are no options.
+    pub words_over: Option<u32>,
     /// They end with a shell and its options, as in `exec -it web sh`. Right behind an option such
     /// a word is what the option is set to, but not behind one of these.
     pub shell_after: Option<Vec<String>>,
@@ -416,7 +429,7 @@ pub struct ScreenRules {
     pub no_tap: Vec<String>,
     /// The keys that leave it.
     pub quit: Option<String>,
-    /// Its own Stop, if that isn't Ctrl+C. Empty: no key at all.
+    /// The key that is its own Stop, `esc`, if that isn't Ctrl+C. Empty: no key at all.
     pub stop: Option<String>,
     /// Words on a screen that a key there would buy something. They come on top of the host's own.
     pub buys: Vec<String>,

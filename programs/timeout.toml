@@ -6,6 +6,8 @@ name = 'timeout'
 commands = ['timeout']
 stays = false
 leads = true
+# How long.
+before = 1
 takes_value = ['-k', '-s', '--kill-after', '--signal']
 
 [start]

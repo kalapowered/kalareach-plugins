@@ -3,10 +3,13 @@ version = 2
 name = 'Languages'
 
 [program]
-commands = ['gnuplot', 'ipython', 'lua', 'osascript', 'py', 'pypy', 'Rscript', 'ts-node']
+commands = ['ipython', 'lua', 'osascript', 'py', 'pypy', 'Rscript', 'ts-node']
 stays = false
+# Alone, each of them reads what is typed. Nothing says whether it runs a script or waits.
+shows = [{ no = ['-e', '-c', '-m', '-h', '--help', '-V', '-v', '--version'], words = 0 }]
+waits = false
 takes_value = ['-e', '-l', '-W', '-X']
-scripts = { endings = ['.gp', '.ipy', '.lua', '.scpt', '.py', '.R', '.ts'], code = ['-e', '-c'] }
+scripts = { endings = ['.ipy', '.lua', '.scpt', '.py', '.R', '.ts'], code = ['-e', '-c'] }
 
 [start]
 offer = false

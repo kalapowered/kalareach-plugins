@@ -7,3 +7,4 @@ order = 7
 commands = ['gemini']
 agent = true
 packages = ['@google/gemini-cli']
+leaves = [{ has = ['-p', '--prompt', '--prompt=*'] }, { has = ['-h', '--help', '-v', '--version'] }]

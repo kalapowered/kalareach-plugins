@@ -7,3 +7,4 @@ order = 5
 commands = ['qwen']
 agent = true
 packages = ['@qwen-code/qwen-code']
+leaves = [{ has = ['-p', '--prompt', '--prompt=*'] }, { has = ['-h', '--help', '-v', '--version'] }]

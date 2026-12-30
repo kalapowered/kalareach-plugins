@@ -5,6 +5,10 @@ order = 43
 
 [program]
 commands = ['sqlite3']
+takes_value = ['-cmd', '-init', '-separator', '-newline', '-nullvalue', '-mmap', '-maxsize', '-vfs']
+whole_words = true
+# `sqlite3 my.db 'select 1'`
+leaves = [{ words_over = 1 }, { has = ['-version', '-help'] }]
 
 [[button]]
 id = 'tables'

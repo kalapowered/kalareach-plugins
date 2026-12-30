@@ -3,9 +3,11 @@ version = 2
 name = 'Databases'
 
 [program]
-commands = ['mysql', 'mariadb', 'redis-cli', 'mongosh']
+commands = ['mysql', 'mariadb', 'mongosh']
 stays = false
-shows = [{ no = ['-e', '--execute', '--eval'] }]
+# A password stands right behind its `-p`, with any letters in it.
+takes_value = ['-D', '-e', '-h', '-P', '-p', '-S', '-u', '--host', '--port', '--user', '--database', '--socket']
+shows = [{ no = ['-e', '--execute', '--execute=*', '--eval', '--eval=*', '--version', '--help'] }]
 waits = false
 
 [start]
