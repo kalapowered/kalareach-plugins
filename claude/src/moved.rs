@@ -105,7 +105,7 @@ impl Follow {
         let found = if screen::list(&rows) {
             Some(Some(LIST))
         } else if screen::prompt(&rows).is_some() {
-            let ours = match screen::named(&rows).filter(|_| self.moved.viewer.is_some()) {
+            let ours = match screen::above(&rows).filter(|_| self.moved.viewer.is_some()) {
                 Some(shown) => self.is_called(shown.trim_end_matches('…')).await,
                 None => true,
             };
@@ -135,7 +135,11 @@ impl Follow {
             let name = self.about.as_ref().and_then(|about| about.name.clone());
             self.moved.name = name.unwrap_or_default();
         }
-        self.moved.name.starts_with(shown)
+        // Ultracode shows there only where no name does: with one, this is another conversation that
+        // somebody has called so.
+        let job = self.about.as_ref().and_then(|about| about.job_id.as_ref());
+        let unnamed = self.moved.name.is_empty() || Some(&self.moved.name) == job;
+        self.moved.name.starts_with(shown) || shown == screen::ULTRACODE && unnamed
     }
 
     /// Says in Conversation that the terminal shows something else, once it stays.

@@ -492,8 +492,13 @@ pub const ULTRACODE: &str = "ultracode";
 /// The name in the rule above the prompt, "──── my work ─", which Claude Code puts there once a
 /// conversation has moved into the background.
 pub fn named(rows: &[String]) -> Option<&str> {
+    above(rows).filter(|name| *name != ULTRACODE)
+}
+
+/// What stands in the rule above the prompt: a name, or that Ultracode is on where there is none.
+pub fn above(rows: &[String]) -> Option<&str> {
     let (top, _) = box_of(rows)?;
-    in_rule(&rows[top]).filter(|name| *name != ULTRACODE)
+    in_rule(&rows[top])
 }
 
 fn in_rule(row: &str) -> Option<&str> {

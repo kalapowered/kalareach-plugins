@@ -424,3 +424,23 @@ fn nothing_is_typed_into_the_list_of_conversations() {
         "{did:?}"
     );
 }
+
+/// The word for Ultracode stands in the same place, where a conversation has no name.
+#[test]
+fn nothing_is_typed_into_another_conversation_that_is_called_ultracode() {
+    let mut scene = Scene::open("background");
+    scene.to("ready");
+    scene.kr.say("Say apple.");
+    scene.to("opened again");
+    scene.kr.change(|screen| {
+        let named = screen.rows.values_mut().find(|row| row.text.ends_with(" Apple ─")).unwrap();
+        named.text = named.text.replace(" Apple ─", " ultracode ─");
+    });
+    let wish = scene.kr.say("This is for the conversation.");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    let did = scene.kr.did(wish);
+    assert!(
+        matches!(&did, Some(Did::No { text, .. }) if text.contains("another conversation")),
+        "{did:?}"
+    );
+}
