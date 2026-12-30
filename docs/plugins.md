@@ -48,7 +48,7 @@ At the top:
 |---|---|---|
 | `version` | The version of this format, `2`. Files that say `1` still work | needed |
 | `name` | The name on your phone | needed |
-| `icon` | The picture on its Start button | `start` |
+| `icon` | The [picture](#pictures) on its Start button | `start` |
 | `order` | Where that button stands, lower first | `100` |
 
 `[program]` is how `kr` recognises the program, and what it does with the terminal:
@@ -115,7 +115,9 @@ The named keys are `<enter>`, `<esc>`, `<tab>`, `<space>`, `<backspace>`, `<up>`
 
 `<pause>` waits a moment before the rest. tmux, for one, takes keys that arrive all at once for pasted text, so two of its commands in one button need it: `<ctrl+b>o<pause><ctrl+b>z`.
 
-The apps draw these pictures: `model`, `compact`, `clear`, `review`, `resume`, `new`, `save`, `exit`, `search`, `help`, `plan`, `run`, `folder`, `file`, `copy`, `paste`, `undo` and `start`. Any other name shows none.
+### Pictures
+
+`icon` is one of these names: `clear`, `command` (a terminal), `compact`, `copy`, `edit` (a pencil), `exit`, `file`, `folder`, `help`, `model`, `new`, `paste`, `plan`, `resume`, `review`, `run`, `save`, `search`, `start`, `stop`, `undo` and `web` (a globe). Where an app has no picture for a name, it shows its plain one or none.
 
 ## A plugin with code
 
@@ -343,6 +345,32 @@ Three things to know before you write your own:
 - `Did::Plain` hands something back to `kr`, which then does what it does for a program without code. It types words, but it doesn't put them into the conversation. It doesn't even type them for an agent, because Enter could allow something there, so an agent's plugin types them itself.
 - Every wish gets one answer. Say `Did::No` only if surely nothing happened, and `Did::Unsure` if nobody can tell.
 
+### What it can show
+
+`cx.put` puts an item into the conversation, and with the same id it changes that item. These are the kinds of `What`:
+
+| Kind | What it is |
+|---|---|
+| `Said`, `Wrote`, `Thought` | Your words, the program's, and what an agent thinks before it answers |
+| `Ran` | Something that the program did, in one row that opens if there is output |
+| `Edited`, `File` | A change to a file with its lines, or a file to open |
+| `Plan`, `Todo` | A plan, or a list of steps with what is done |
+| `Asked` | A question, and later its answer |
+| `Note` | A line from the program or its plugin |
+
+A `Ran` has a `title`, such as "Read notes.txt", and says how it went. Its `icon` is one of the [pictures](#pictures) that buttons have: `command` for a command line, `edit` for a change, `file` for reading one, and `search` or `web` for looking something up. If you leave it empty, the row has the app's plain picture.
+
+`cx.ask` puts a question on your phone. A `Question` has choices, or a field for your words. A `Permission` has Allow and Deny. Its `detail` is exactly what the program wants to do, because that is what you say yes to, and `detail_is` says how to read it:
+
+| `detail_is` | What `detail` holds |
+|---|---|
+| `Command` | A command line, as it will run |
+| `Paths` | Full paths, one on each line, and `old -> new` for a move. Words can follow after an empty line |
+| `Text` | Sentences: a plan, or all that a yes lets through |
+| `Other` | Anything else |
+
+Your phone then shows a command as a command and a plan as a text, and where there is room for only one line, `kr` can say "Edit a.rs and 1 more".
+
 ### Test it
 
 ```sh
@@ -373,8 +401,8 @@ If your plugin isn't there, `target/debug/kr plugins` says why. The lines that i
 
 `cargo doc -p kr-plugin --open` lists every call. These are good places to see them used:
 
-- `sdk/examples/todo` asks on your phone what its program asks in the terminal, and has a button that offers what is on a list at that moment.
-- `sdk/examples/small` is for a program with hooks. It keeps your words while the program is busy, has a key of its own for Stop, and lets you answer a hook from your phone.
+- `sdk/examples/todo` asks on your phone what its program asks in the terminal, shows what the program did in rows with a picture, and has a button that offers what is on a list at that moment.
+- `sdk/examples/small` is for a program with hooks. It keeps your words while the program is busy, has a key of its own for Stop, and lets you allow a command from your phone.
 - `claude` follows an agent by its hooks and its transcript, and `opencode` talks to an agent's own server.
 - `codex` runs in the place of an agent that is a server and a screen, and starts both.
 - `nano` reads all that it knows from the screen.
