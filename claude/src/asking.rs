@@ -679,14 +679,18 @@ async fn wait(
                             End::Taken(words)
                         }
                         // The hook has gone with it, and may have printed it. A no at the desk shows
-                        // at once, and with a yes there the call goes on just as well.
-                        None => {
-                            reply.unsure();
-                            match timeout(TELLS, heard.recv()).await {
-                                Ok(Some(News::Over(Some(how)))) => End::Over(Some(how)),
-                                _ => End::Unsure(words),
+                        // at once, and with a yes there the call goes on just as well. So the phone
+                        // hears a moment later what became of it, rather than that nobody knows.
+                        None => match timeout(TELLS, heard.recv()).await {
+                            Ok(Some(News::Over(Some(how)))) => {
+                                late = Some(reply);
+                                End::Over(Some(how))
                             }
-                        }
+                            _ => {
+                                reply.unsure();
+                                End::Unsure(words)
+                            }
+                        },
                         // Claude Code reads what a hook has printed once that has ended by itself. It
                         // ends one only when the desk was faster, so then nothing was taken.
                         Some(false) => {
