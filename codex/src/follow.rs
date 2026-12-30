@@ -82,8 +82,8 @@ pub struct Follow {
     /// The server's messages that wait until the history is in.
     pub loading: Option<Vec<Value>>,
     catalog: Catalog,
-    /// The ports of the addresses on this computer that Codex or its commands named.
-    pub links: HashSet<String>,
+    /// The first address of each port on this computer that Codex or its commands named.
+    pub links: HashMap<String, String>,
     /// The asks that are open, by what they are for.
     pub asks: HashMap<String, mpsc::UnboundedSender<Answered>>,
     /// Questions asked in passing that the turn before left open.
@@ -193,7 +193,7 @@ impl Follow {
             looked: None,
             loading: None,
             catalog: Catalog::default(),
-            links: HashSet::new(),
+            links: HashMap::new(),
             asks: HashMap::new(),
             left_open: Vec::new(),
             waiting: JoinSet::new(),

@@ -10,6 +10,7 @@ use kr_plugin::api::talk::{Ran, SessionState, TodoEntry, TodoState, What};
 use kr_plugin::spawn;
 use kr_plugin::time::{Duration, Instant, now, timeout};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// How often text that is being written reaches the phones.
 const FLUSH: Duration = Duration::from_millis(150);
@@ -268,16 +269,24 @@ impl Follow {
         }
     }
 
-    /// `whole`: nothing more comes behind it.
+    /// Said again at each mention: a server may need longer to start than `kr` looks for it, and
+    /// what finds it later knows only its port. `whole`: nothing more comes behind it.
     fn links(&mut self, text: &str, whole: bool) {
+        let mut said = HashSet::new();
         for address in items::links(text) {
             let cut = !whole && text.ends_with(address);
-            // The first one of a port is the one that it says for the person.
             let host = address.split('/').nth(2).unwrap_or(address);
             let port = host.rsplit(':').next().unwrap_or(host);
-            if !cut && self.links.len() < LINKS && self.links.insert(port.to_owned()) {
-                self.cx.links(address);
+            if cut
+                || said.contains(port)
+                || self.links.len() >= LINKS && !self.links.contains_key(port)
+            {
+                continue;
             }
+            said.insert(port);
+            // The first one of a port is the one that it says for the person.
+            let first = self.links.entry(port.to_owned()).or_insert_with(|| address.to_owned());
+            self.cx.links(&**first);
         }
     }
 

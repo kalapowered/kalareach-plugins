@@ -591,7 +591,7 @@ fn what_nobody_of_ours_can_answer_is_a_card_with_the_screen() {
 }
 
 #[test]
-fn a_dev_server_s_address_is_told_once_and_whole() {
+fn a_dev_server_s_first_address_is_told_whole_and_at_each_mention() {
     let mut codex = Codex::opened();
     codex.starts("t1");
     codex.item("item/started", "t1", runs("c1"));
@@ -603,7 +603,15 @@ fn a_dev_server_s_address_is_told_once_and_whole() {
     codex.kr.pass(Duration::from_millis(200));
     codex.server(output, json!({ "itemId": "c1", "delta": "http://localhost:5173/health\n" }));
     codex.kr.pass(Duration::from_millis(200));
-    assert_eq!(codex.kr.links, ["http://localhost:5173/"]);
+    let first = |links: &[String]| links.iter().all(|link| link == "http://localhost:5173/");
+    assert!(!codex.kr.links.is_empty() && first(&codex.kr.links), "{:?}", codex.kr.links);
+    // The server may be there only now, and `kr` gave up long ago.
+    codex.kr.pass(Duration::from_secs(60));
+    codex.kr.links.clear();
+    let says = json!({ "type": "agentMessage", "id": "m1", "text": "Open http://localhost:5173/app or \
+        http://localhost:5173/health." });
+    codex.item("item/completed", "t1", says);
+    assert_eq!(codex.kr.links, ["http://localhost:5173/"], "once for one text");
     codex.ends("t1", "completed");
     assert!(codex.kr.shows.commands.as_ref().unwrap().iter().any(|b| b.id == "stop-background"));
 }
