@@ -513,6 +513,7 @@ impl Follow {
         mut mail: mpsc::UnboundedReceiver<Msg>,
         mut events: Events,
     ) {
+        self.cx.takes_files(true);
         if self.cx.front().is_some() {
             self.happened(Event::Front).await;
         }
