@@ -19,6 +19,10 @@ tokio = { version = "1.55", default-features = false, features = ["io-util", "ma
 # How wide a letter is on the screen.
 unicode-width = { version = "0.2", default-features = false }
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# For the session of a test, which cuts long strings as `kr` does.
+sha2 = "0.10"
+
 [[example]]
 name = "small"
 path = "examples/small/lib.rs"

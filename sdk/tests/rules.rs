@@ -6,7 +6,7 @@
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said};
 use kr_plugin::api::{Desk, Did, Event as Told, Message, Not, On, Taken, Type, Typed, Wish};
 use kr_plugin::testing::{Kr, program};
-use kr_plugin::time::{Duration, sleep};
+use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Event, Plugin, Started, begin, no_calls};
 use serde_json::json;
 
@@ -74,7 +74,7 @@ fn a_yes_to_what_was_asked_before_is_none_to_what_is_asked_now() {
 fn typing_ends_with_what_it_is_for() {
     async fn task(mut started: Started) {
         while let Some(event) = started.events.next().await {
-            let Event::Person { id, wish, done } = event else { continue };
+            let Event::Person { id, wish, done, .. } = event else { continue };
             let cx = started.cx.clone();
             kr_plugin::spawn(async move {
                 let press = async |on: On| {
@@ -107,7 +107,46 @@ fn typing_ends_with_what_it_is_for() {
     kr.stop();
     kr.pass(Duration::from_secs(10));
     assert_eq!(kr.shows.line, Some(format!("{0} {0}", no(Not::Stopped))));
-    assert_eq!(kr.all_typed(), "x");
+    // It never said that it is on that Stop, so the host has pressed the key.
+    assert_eq!(kr.all_typed(), "x\x03");
+}
+
+#[test]
+fn a_stop_has_one_key() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Person { id, done, .. } = event else { continue };
+            // The first one in time, the second one too late.
+            sleep(Duration::from_millis(200 * id)).await;
+            started.cx.line(format!("{id}: {}", started.cx.on_it(id).await));
+            let _ = done.send(Did::Done);
+        }
+    }
+    let mut kr = kr!(task).stops_with(b"\x1b");
+    let mut stop = || {
+        kr.stop();
+        kr.pass(Duration::from_secs(2));
+        (kr.shows.line.clone().unwrap(), kr.all_typed())
+    };
+    assert_eq!(stop(), ("1: true".to_owned(), String::new()));
+    assert_eq!(stop(), ("2: false".to_owned(), "\x1b".to_owned()));
+}
+
+#[test]
+fn a_phone_waits_five_seconds_for_a_button() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Person { by, done, .. } = event else { continue };
+            started.cx.line(format!("{:?}", by.duration_since(Instant::now())));
+            sleep(Duration::from_secs(6)).await;
+            let _ = done.send(Did::Done);
+        }
+    }
+    let mut kr = kr!(task);
+    let button = kr.run("something", None);
+    kr.pass(Duration::from_secs(10));
+    assert_eq!(kr.shows.line.as_deref(), Some("5s"));
+    assert!(matches!(kr.did(button), Some(Did::Unsure { .. })));
 }
 
 #[test]

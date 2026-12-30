@@ -225,6 +225,7 @@ fn a_stand_in_passes_on_what_its_sides_say() {
     }
     let plugin = Plugin { start: |started| begin(task(started)), call: no_calls };
     let mut kr = Kr::in_place(plugin, testing::stand_in("small", &["serve"])).start();
+    kr.screen_connects();
     let hello = kr.message(Side::Screen, &serde_json::json!({ "id": 1, "method": "hello" }));
     let [(Act::Go, _), (Act::Serve { args, .. }, _), pass, tell] = &kr.acts[..] else {
         panic!("{:?}", kr.acts)
@@ -248,7 +249,8 @@ fn a_late_reply_never_reaches_the_next_screen() {
                         let to = Side::Screen;
                         let sent = stand_in::act(Act::Send { to, conn: Some(*conn) }, b"{}").await;
                         assert_eq!(sent.is_ok(), conn == screens.last().unwrap());
-                        says(format!("{:?}", sent.map_err(|failed| failed.error))).await;
+                        says(format!("{:?}", sent.map(|_| ()).map_err(|failed| failed.error)))
+                            .await;
                     }
                 }
                 _ => {}

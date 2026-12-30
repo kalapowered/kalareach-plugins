@@ -14,6 +14,7 @@ use crate::api::{
 use crate::hook::{Hook, HookReply};
 use crate::host::{self, Asked};
 use crate::screen::View;
+use crate::time::{Duration, Instant, now};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -42,6 +43,8 @@ pub enum Event {
     /// A person wants something. `id` is for [`crate::api::Type::person`].
     Person {
         id: u64,
+        /// So long the phone waits. After it nothing is typed or sent for this any more.
+        by: Instant,
         wish: Wish,
         done: Done,
     },
@@ -126,6 +129,8 @@ pub(crate) struct Here {
     pub asks: RefCell<HashMap<String, OpenAsk>>,
     pub hooks: RefCell<HashMap<String, watch::Sender<Over>>>,
     events: RefCell<Option<mpsc::UnboundedSender<Event>>>,
+    /// The last Stop that the plugin said it is on.
+    pub on_it: Cell<u64>,
     /// The plugin hasn't heard of the last change of the screen yet.
     drawn: Cell<bool>,
 }
@@ -138,16 +143,21 @@ impl Here {
 
     /// Changes one of them, here and there.
     pub fn change(&self, new: Waits, want: Want) -> Asked {
-        self.make(Change::Is(new), want)
+        self.make(Change::Is(new), want, &[])
+    }
+
+    /// The same for one whose words are typed: `kr` keeps by itself that it is on its way.
+    pub fn typed(&self, new: Waits, want: Want, words: &[u8]) -> Asked {
+        self.make(Change::Is(new), want, words)
     }
 
     pub fn gone(&self, id: &str, want: Want) -> Asked {
-        self.make(Change::Gone(id.to_owned()), want)
+        self.make(Change::Gone(id.to_owned()), want, &[])
     }
 
-    fn make(&self, change: Change, want: Want) -> Asked {
+    fn make(&self, change: Change, want: Want, tail: &[u8]) -> Asked {
         change.make(&mut self.waits.borrow_mut());
-        let asked = host::ask(want, &[]);
+        let asked = host::ask(want, tail);
         self.changes.borrow_mut().push((asked.id(), change));
         asked
     }
@@ -180,7 +190,8 @@ impl Here {
 
 /// `kr` has done the request with this number.
 pub(crate) fn settled(id: u64) {
-    HERE.with(|here| {
+    // Not there any more while a thread of a test ends.
+    let _ = HERE.try_with(|here| {
         here.changes.borrow_mut().retain(|(of, _)| *of != id);
         for ask in here.asks.borrow_mut().values_mut() {
             ask.changing.take_if(|changing| *changing == id);
@@ -237,18 +248,27 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
             }
             here.tell(Event::Waits);
         }
-        Told::Person { id, wish } => {
+        Told::Person { id, by, wish } => {
             if let Wish::SendHeld { item, message } = &wish {
                 let (item, message) = (item.clone(), message.clone());
                 let waits = Waits { item, stands: api::Stands::Waits, message };
                 Change::Is(waits).make(&mut here.waits.borrow_mut());
             }
             let (done, did) = oneshot::channel();
+            let stops = matches!(wish, Wish::Stop);
             crate::spawn(async move {
-                let how = did.await.unwrap_or_else(|_| nobody_knows());
+                let how = did.await.unwrap_or_else(|_| {
+                    match stops && HERE.with(|here| here.on_it.get() < id) {
+                        // Nobody was at this Stop, so the host does it.
+                        true => Did::Plain,
+                        false => nobody_knows(),
+                    }
+                });
                 host::tell(Want::Did { person: id, how }, &[]);
             });
-            here.tell(Event::Person { id, wish, done });
+            let left = by.saturating_sub(now());
+            let by = Instant::now() + Duration::from_millis(left);
+            here.tell(Event::Person { id, by, wish, done });
         }
         Told::Hook(about) => {
             let reply = HookReply::new(&about);
@@ -301,6 +321,7 @@ pub(crate) fn clear() {
         here.screen.send_replace(Arc::default());
         here.desk.send_replace(Desk::default());
         here.phones.send_replace(Phones::default());
+        here.on_it.set(0);
         here.drawn.set(false);
     });
 }

@@ -4,6 +4,7 @@
 //! no second way: `kr` itself while a program's code moves out of it, and the tests of `kr`. What
 //! people run is always the module.
 
+use crate::log::{LINES, Level};
 use crate::plugin::Plugin;
 use crate::{clock, host, instance, runtime};
 use std::marker::PhantomData;
@@ -19,6 +20,7 @@ impl Native {
     pub fn new(plugin: Plugin) -> Native {
         clear();
         clock::set(None);
+        LINES.set(Some(Vec::new()));
         Native { plugin, here: PhantomData }
     }
 
@@ -39,6 +41,11 @@ impl Native {
         self.plugin.handle(message);
         host::take_sent()
     }
+
+    /// The lines for the log since the last look.
+    pub fn logged(&mut self) -> Vec<(Level, String)> {
+        LINES.with_borrow_mut(|lines| lines.as_mut().map(std::mem::take)).unwrap_or_default()
+    }
 }
 
 impl Drop for Native {
@@ -58,4 +65,32 @@ pub(crate) fn clear() {
     runtime::clear();
     instance::clear();
     host::clear();
+    LINES.set(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Host, Os, Role, Start, pack};
+    use crate::{begin, no_calls};
+
+    #[test]
+    fn whoever_runs_it_gets_its_lines() {
+        let start = |_| begin(async { crate::warning!("no {}", "book") });
+        let host = Host {
+            os: Os::Linux,
+            version: String::new(),
+            root: String::new(),
+            program: String::new(),
+            home: String::new(),
+            uploads: String::new(),
+            off: false,
+        };
+        let role = Role::Program(crate::testing::program("small"));
+        let start_with = pack(&Start { host, role, can: Vec::new() }, &[]).unwrap();
+        let mut native = Native::new(Plugin { start, call: no_calls });
+        native.start(&start_with);
+        assert_eq!(native.logged(), [(Level::Warn, "no book".to_owned())]);
+        assert!(native.logged().is_empty());
+    }
 }

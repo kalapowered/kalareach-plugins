@@ -2,6 +2,7 @@
 
 //! The streams of a test: files that grow, and what a program says.
 
+use super::cut;
 use crate::api::{Piece, Reply};
 use std::collections::BTreeMap;
 
@@ -21,6 +22,8 @@ pub struct Stream {
     pub from: From,
     /// Nothing more comes, and the code of a program that has ended.
     pub over: Option<Option<i32>>,
+    /// Longer strings in lines of JSON come cut.
+    pub cut: Option<u32>,
     /// Whoever waits for something.
     pub next: Option<Next>,
 }
@@ -36,7 +39,7 @@ pub struct Next {
 
 impl Stream {
     pub fn said(bytes: Vec<u8>, over: Option<Option<i32>>) -> Stream {
-        Stream { from: From::Said { bytes, taken: 0 }, over, next: None }
+        Stream { from: From::Said { bytes, taken: 0 }, over, cut: None, next: None }
     }
 
     /// The answer to whoever waits, if there is something for them.
@@ -66,13 +69,23 @@ impl Stream {
         if end == 0 && !ends && !again && !now {
             return None;
         }
-        let part = rest[..end].to_vec();
+        let mut starts = Vec::new();
+        let mut part = rest[..end].to_vec();
+        if lines && self.cut.is_some() {
+            let mut place = at;
+            let all = part.split_inclusive(|byte| *byte == b'\n').map(|line| {
+                starts.push(place);
+                place += line.len() as u64;
+                cut::strings(line, self.cut)
+            });
+            part = all.collect::<Vec<_>>().concat();
+        }
         match &mut self.from {
             From::Said { taken, .. } => *taken += end,
             From::File { at, .. } => *at += end as u64,
         }
         self.next = None;
         let exit = self.over.flatten().filter(|_| ends);
-        Some((id, Reply::Piece(Piece { at, starts: Vec::new(), again, over: ends, exit }), part))
+        Some((id, Reply::Piece(Piece { at, starts, again, over: ends, exit }), part))
     }
 }

@@ -7,6 +7,7 @@
 //! [`Kr`] is the other side: `kr` with a session, a person and a program of the test. [`block_on`]
 //! is for a part of a plugin that needs none of that.
 
+mod cut;
 mod kr;
 mod shells;
 mod streams;

@@ -9,7 +9,7 @@ use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said, SessionState, What,
 use kr_plugin::api::{Did, Message, On, Only, Role, Type, Typed, Wish, call};
 use kr_plugin::fs::{Batch, Follow};
 use kr_plugin::sync::mpsc;
-use kr_plugin::time::{Duration, now, sleep, timeout};
+use kr_plugin::time::{Duration, now, timeout};
 use kr_plugin::{Cx, Done, Event, Hook, Started, no, path, select, spawn};
 use serde_json::Value;
 
@@ -34,7 +34,7 @@ async fn start(started: Started) {
                 None => return,
             },
             event = events.next() => match event {
-                Some(Event::Person { id, wish, done }) => person(&cx, id, wish, done),
+                Some(Event::Person { id, wish, done, .. }) => person(&cx, id, wish, done),
                 Some(Event::Hook(hook)) => drop(spawn(ask(cx.clone(), hook))),
                 Some(Event::Ended) | None => break,
                 Some(_) => {}
@@ -77,8 +77,11 @@ fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
         Wish::Stop => {
             let cx = cx.clone();
             spawn(async move {
-                let (on, only) = (On::Person { person: id }, cx.screen().only([0]));
-                cx.type_if(b"\x1b", Type { on, only, ..Type::default() }).await;
+                // If that is too late, the host has pressed Esc already.
+                if cx.on_it(id).await {
+                    let (on, only) = (On::Person { person: id }, cx.screen().only([0]));
+                    cx.type_if(b"\x1b", Type { on, only, ..Type::default() }).await;
+                }
                 let _ = done.send(Did::Done);
             });
         }
@@ -89,41 +92,45 @@ fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
 
 /// Types the words where the prompt is, and nowhere else.
 async fn say(cx: Cx, person: u64, text: String, done: Done) {
-    let row = format!("said-{person}");
+    let item = format!("said-{person}");
     let said = Said { text: text.clone(), files: Vec::new() };
     let message = Message { conversation: "one".to_owned(), said, send: String::new() };
-    cx.queue(&row, message);
-    let ready = async {
-        while cx.screen().row(0) != ">" {
-            sleep(Duration::from_millis(100)).await;
-        }
-    };
-    if timeout(Duration::from_secs(10), ready).await.is_err() {
-        cx.hold(&row);
+    cx.queue(&item, message);
+    if !shows(&cx, ">", 10).await {
+        cx.hold(&item);
         let _ = done.send(no(Why::NotNow, "Small is busy."));
         return;
     }
-    if !cx.sending(&row).await {
-        let _ = done.send(no(Why::NotNow, "That couldn't be sent."));
+    let on = On::Message { item: item.clone() };
+    let how = Type { on: on.clone(), words: true, only: row(">".to_owned()), ..Type::default() };
+    if let Typed::No { .. } = cx.type_if(text.as_bytes(), how).await {
+        cx.hold(&item);
+        let _ = done.send(no(Why::NotNow, "Small didn't take that."));
         return;
     }
-    let only = Only { rows: [(0, ">".to_owned())].into(), ..Only::default() };
-    let how = Type { on: On::Message { item: row.clone() }, words: true, only, ..Type::default() };
-    let did = match cx.type_if(format!("{text}\r").as_bytes(), how).await {
-        Typed::Read => {
-            cx.took(&row);
-            cx.state(SessionState::Working { since: now() });
-            Did::Done
-        }
-        Typed::No { .. } => {
-            cx.hold(&row);
-            no(Why::NotNow, "Small didn't take that.")
-        }
-        Typed::Part { .. } | Typed::Unknown => {
-            Did::Unsure { text: "Small may have read some of that.".to_owned() }
-        }
+    // An Enter has a look of its own: it sends these words and nothing else.
+    let line = format!("> {text}");
+    let there = shows(&cx, &line, 2).await;
+    let how = Type { on, only: row(line), ..Type::default() };
+    let did = if there && cx.type_if(b"\r", how).await == Typed::Read {
+        cx.took(&item);
+        cx.state(SessionState::Working { since: now() });
+        Did::Done
+    } else {
+        Did::Unsure { text: "Look at Small: that may still be in its box.".to_owned() }
     };
     let _ = done.send(did);
+}
+
+/// Waits until the first row reads like this.
+async fn shows(cx: &Cx, line: &str, seconds: u64) -> bool {
+    let mut screens = cx.screens();
+    let is = async { screens.wait_for(|screen| screen.row(0) == line).await.is_ok() };
+    timeout(Duration::from_secs(seconds), is).await.unwrap_or(false)
+}
+
+fn row(first: String) -> Only {
+    Only { rows: [(0, first)].into(), ..Only::default() }
 }
 
 /// "May I?"

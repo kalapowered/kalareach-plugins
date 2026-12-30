@@ -184,6 +184,7 @@ impl Drop for Asked {
                 let _ = HOST.try_with(|host| {
                     if host.open.borrow_mut().remove(&self.id).is_some() {
                         host.send(Want::Cancel { id: self.id }, &[]);
+                        instance::settled(self.id);
                     }
                 });
             }
@@ -208,7 +209,7 @@ pub(crate) fn deliver(message: &[u8]) {
             Some((event, _)) if event["to"].is_u64() => {
                 let words = "kr gave an answer that this plugin doesn't know".to_owned();
                 let to = event["to"].as_u64().unwrap_or_default();
-                answered(to, Reply::Failed { error: Error::Failed, words }, &[]);
+                answered(to, Reply::Failed { error: Error::Unknown, words }, &[]);
             }
             _ => crate::warning!("kr said something that this plugin doesn't know"),
         },

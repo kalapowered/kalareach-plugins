@@ -4,6 +4,7 @@
 //! real behind them. It keeps what a phone would show, answers each request as `kr` does, and fails
 //! the test when the plugin does what `kr` doesn't allow.
 
+use super::cut;
 use super::streams::{From, MOST, Next, Stream};
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
 use crate::api::talk::{Answer, Ask, AskWhat, What, Why};
@@ -20,8 +21,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// So many messages without a rest are a plugin that goes round in circles.
 const CIRCLE: usize = 100_000;
-/// A wish that is older is over: the phone has heard that nobody knows.
-const LONGEST: Duration = Duration::from_secs(40);
+/// So long a plugin has to say that it is on a Stop.
+const KEY: Duration = Duration::from_millis(300);
 
 /// Something that the plugin typed.
 #[derive(Clone, Debug)]
@@ -99,12 +100,19 @@ pub struct Kr {
     sent: BTreeMap<u16, Row>,
     desk: Desk,
     keyboard: bool,
-    /// When Stop was pressed last, and when each wish came, in messages.
+    /// The number of the last Stop. Later wishes have higher ones.
     stopped: u64,
     /// How often somebody had typed by that Stop.
     stopped_at: u64,
+    /// The last Stop and when `kr` presses the key for it, and those for which it has.
+    key_by: Option<(u64, Instant)>,
+    pressed: Vec<u64>,
+    stop_key: Vec<u8>,
+    /// Until when the phone waits.
     wished: HashMap<u64, Instant>,
-    /// The same for the messages that wait.
+    /// The wishes for which `kr` has answered by itself.
+    given_up: HashSet<u64>,
+    /// When each message began to wait, counted like the last Stop.
     waited: HashMap<String, u64>,
     /// The questions whose answer the plugin has, and has said nothing about.
     answering: HashSet<String>,
@@ -112,6 +120,11 @@ pub struct Kr {
     may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
     joined: Option<u64>,
+    /// The stand-in has said how to go on by hand, so it can't become the plain program any more.
+    later: bool,
+    /// The requests that started its server and its screen last.
+    serve_is: u64,
+    draw_is: u64,
     /// The connections of a stand-in.
     screen_is: Option<u64>,
     main_is: Option<u64>,
@@ -218,6 +231,13 @@ impl Kr {
             keyboard: false,
             stopped: 0,
             stopped_at: 0,
+            key_by: None,
+            pressed: Vec::new(),
+            stop_key: b"\x03".to_vec(),
+            given_up: HashSet::new(),
+            later: false,
+            serve_is: 0,
+            draw_is: 0,
             wished: HashMap::new(),
             waited: HashMap::new(),
             answering: HashSet::new(),
@@ -239,6 +259,12 @@ impl Kr {
     /// What the program does with what is typed: it draws on the screen.
     pub fn on_type(mut self, does: impl FnMut(&mut Screen, &[u8]) + 'static) -> Kr {
         self.on_type = Box::new(does);
+        self
+    }
+
+    /// The key that the manifest names for a Stop (`[session] stop`), if it isn't Ctrl+C. Empty: none.
+    pub fn stops_with(mut self, key: &[u8]) -> Kr {
+        self.stop_key = key.to_vec();
         self
     }
 
@@ -309,10 +335,11 @@ impl Kr {
         self.todo.clear();
         self.streams.clear();
         // `kr` answers what was open. The hooks join again, and their questions stay.
-        let open: Vec<_> = self.wished.keys().filter(|id| !self.did.contains_key(id)).collect();
-        for id in open.into_iter().copied().collect::<Vec<_>>() {
+        let open = self.wished.keys().filter(|id| self.waits_for(**id));
+        for id in open.copied().collect::<Vec<_>>() {
             let text = "KalaReach was updated in that moment. Try again.".to_owned();
             self.did.insert(id, Did::No { why: Why::NotNow, text });
+            self.given_up.insert(id);
         }
         self.answering.clear();
         self.begin();
@@ -358,14 +385,42 @@ impl Kr {
     pub fn pass(&mut self, duration: Duration) {
         let end = Instant::now() + duration;
         self.settle();
-        while let Some(&(at, id)) = self.alarms.iter().min().filter(|(at, _)| *at <= end) {
-            self.alarms.retain(|(_, of)| *of != id);
+        while let Some(at) = self.next_moment().filter(|at| *at <= end) {
             super::pass_to(at);
-            self.reply(id, Reply::Done);
+            let due = |(_, by): &mut (u64, Instant)| *by <= at;
+            if let Some((stop, _)) = self.key_by.take_if(due) {
+                self.pressed.push(stop);
+                self.given_up.insert(stop);
+                self.did.entry(stop).or_insert(Did::Done);
+                self.press_bytes(self.stop_key.clone(), On::Stop);
+            }
+            let late = self.wished.iter().filter(|(id, by)| **by <= at && self.waits_for(**id));
+            for id in late.map(|(id, _)| *id).collect::<Vec<_>>() {
+                let text = "Nobody can tell whether that worked.".to_owned();
+                self.did.insert(id, Did::Unsure { text });
+                self.given_up.insert(id);
+            }
+            let alarm = self.alarms.iter().copied().filter(|(by, _)| *by <= at).min();
+            if let Some((_, id)) = alarm {
+                self.alarms.retain(|(_, of)| *of != id);
+                self.reply(id, Reply::Done);
+            }
             self.settle();
         }
         super::pass_to(end);
         self.settle();
+    }
+
+    /// When something happens next that only waits for its time.
+    fn next_moment(&self) -> Option<Instant> {
+        let alarms = self.alarms.iter().map(|(at, _)| *at);
+        let wishes = self.wished.iter().filter(|(id, _)| self.waits_for(**id)).map(|(_, by)| *by);
+        alarms.chain(wishes).chain(self.key_by.map(|(_, by)| by)).min()
+    }
+
+    /// Nobody has said yet what came of this wish.
+    fn waits_for(&self, wish: u64) -> bool {
+        !self.did.contains_key(&wish)
     }
 
     /// Time goes on until this is so.
@@ -385,8 +440,11 @@ impl Kr {
     pub fn wish(&mut self, wish: Wish) -> u64 {
         self.count += 1;
         let id = self.count;
-        self.wished.insert(id, Instant::now());
-        self.event(Event::Person { id, wish }, &[]);
+        // So long the phone waits.
+        let time = Duration::from_secs(if matches!(wish, Wish::Run { .. }) { 5 } else { 40 });
+        self.wished.insert(id, Instant::now() + time);
+        let by = now() + time.as_millis() as u64;
+        self.event(Event::Person { id, by, wish }, &[]);
         id
     }
 
@@ -398,12 +456,15 @@ impl Kr {
         self.wish(Wish::Run { button: button.to_owned(), value: value.map(str::to_owned) })
     }
 
-    /// Stop: what waits is held, and what was asked for before isn't typed any more.
+    /// Stop: what waits is held, and what was asked for before isn't typed any more. If the plugin
+    /// doesn't say within 300 ms that it is on it, `kr` presses the key, see [`Kr::stops_with`].
     pub fn stop(&mut self) -> u64 {
         let mut any = false;
-        for one in &mut self.waits {
-            any |= std::mem::replace(&mut one.stands, Stands::Held) != Stands::Held;
+        for one in self.waits.iter_mut().filter(|one| one.stands == Stands::Waits) {
+            one.stands = Stands::Held;
+            any = true;
         }
+        self.key_by = Some((self.count + 1, Instant::now() + KEY));
         self.stopped = self.count + 1;
         self.stopped_at = self.desk.keys;
         self.at_prompt = None;
@@ -486,6 +547,22 @@ impl Kr {
         self.may_print.extend(seen.hook.clone());
         self.event(Event::Answer { ask: seen.id.clone(), answer }, &[]);
         true
+    }
+
+    /// The person presses a key of the card, and `kr` types it.
+    #[track_caller]
+    pub fn press(&mut self, key: &str) {
+        let card = self.card.as_ref().expect("there is no card");
+        assert!(card.keys.iter().any(|one| one == key), "{key} isn't on the card: {card:?}");
+        let bytes = crate::keys::bytes(key, self.screen.app_cursor).expect("a key");
+        self.press_bytes(bytes, On::Nobody);
+        self.settle();
+    }
+
+    /// Another instance of the plugin has taken up this message.
+    pub fn taken_elsewhere(&mut self, item: &str) {
+        self.waits.retain(|one| one.item != item);
+        self.event(Event::Waits { waits: self.waits.clone() }, &[]);
     }
 
     /// Somebody typed at the computer.
@@ -571,11 +648,17 @@ impl Kr {
     }
 
     /// A stand-in hears a message of its server or its screen. Gives its number.
+    #[track_caller]
     pub fn message(&mut self, from: Side, json: &serde_json::Value) -> u64 {
         self.count += 1;
         let tail = json.to_string();
+        let of = match from {
+            Side::Server => Some(self.serve_is).filter(|of| *of > 0),
+            side => self.connection(side),
+        };
         let happened = Happened::Message {
             from,
+            of: of.unwrap_or_else(|| panic!("there is no {from:?}: start it, or let it connect")),
             message: self.count,
             id: json.get("id").map(ToString::to_string),
             method: json["method"].as_str().map(str::to_owned),
@@ -600,6 +683,12 @@ impl Kr {
         self.main_is = Some(self.count);
         self.happened(Happened::Joined { conn: self.count }, &[]);
         self.count
+    }
+
+    /// The server or the screen ends by itself, with this code.
+    pub fn side_ends(&mut self, side: Side, code: i32) {
+        let of = if side == Side::Server { self.serve_is } else { self.draw_is };
+        self.happened(Happened::Ended { side, of, code }, &[]);
     }
 
     fn connection(&self, side: Side) -> Option<u64> {
@@ -719,22 +808,37 @@ impl Kr {
                 merge(&mut self.shows, show);
                 self.reply(id, Reply::Done);
             }
+            // The phone has heard something by then.
+            Want::Did { person, .. } if self.given_up.contains(&person) => {
+                self.reply(id, Reply::Done);
+            }
             Want::Did { person, how } => {
                 assert!(self.wished.contains_key(&person), "nobody wished {person}");
+                let stop = self.key_by.take_if(|(stop, _)| *stop == person);
+                if stop.is_some() && matches!(how, Did::Plain) {
+                    self.press_bytes(self.stop_key.clone(), On::Stop);
+                }
                 let twice = self.did.insert(person, how);
                 assert!(twice.is_none(), "the plugin answered wish {person} twice: {twice:?}");
                 self.reply(id, Reply::Done);
             }
             Want::Has { person } => {
                 self.has.push(person);
-                self.reply(id, Reply::Done);
+                let pressed = self.pressed.contains(&person);
+                self.key_by.take_if(|(stop, _)| *stop == person);
+                self.reply(id, if pressed { Reply::No } else { Reply::Yes });
             }
             Want::Wait { item, message, .. } => {
                 self.waits_from_now(&item);
                 self.stands(Waits { item, stands: Stands::Waits, message });
                 self.reply(id, Reply::Done);
             }
-            Want::Sending { item } => self.stands_so(id, &item, Stands::Sent),
+            Want::Sending { item } => {
+                let one = self.waits.iter_mut().find(|one| one.item == item);
+                let one = one.filter(|one| one.stands != Stands::Held);
+                let sent = one.map(|one| one.stands = Stands::Sent).is_some();
+                self.reply(id, if sent { Reply::Yes } else { Reply::No });
+            }
             Want::Hold { item } => self.stands_so(id, &item, Stands::Held),
             Want::Took { item } => {
                 let at = self.waits.iter().position(|one| one.item == item);
@@ -844,9 +948,9 @@ impl Kr {
                 }
                 None => self.fail(id, Error::NotFound, "no such file"),
             },
-            Want::Follow { path, from, .. } => {
+            Want::Follow { path, from, cut, .. } => {
                 let from = From::File { path, at: from };
-                self.open(id, 0, Stream { from, over: None, next: None });
+                self.open(id, 0, Stream { from, over: None, next: None, cut });
             }
             Want::LineBefore { path, at, lines } => match self.files.get(&path) {
                 Some(bytes) => {
@@ -908,13 +1012,15 @@ impl Kr {
             }
             Want::Http(http) => match (self.on_http)(&http, &tail) {
                 Some(Response { status, headers, body }) => {
+                    let body = cut::strings(&body, http.cut);
                     self.reply_with(id, Reply::Http { status, headers }, body);
                 }
                 None => self.fail(id, Error::NotSent, "nobody listens there"),
             },
             Want::HttpStream(http) => match (self.on_http)(&http, &tail) {
                 Some(Response { status, body, .. }) => {
-                    self.open(id, status, Stream::said(body, None));
+                    let stream = Stream { cut: http.cut, ..Stream::said(body, None) };
+                    self.open(id, status, stream);
                 }
                 None => self.fail(id, Error::NotSent, "nobody listens there"),
             },
@@ -964,6 +1070,16 @@ impl Kr {
                 self.fail(id, Error::Gone, "that connection has ended");
             }
             Want::StandIn(act) => {
+                match &act {
+                    Act::Later { .. } => self.later = true,
+                    Act::Serve { .. } => self.serve_is = id,
+                    Act::Draw { .. } => self.draw_is = id,
+                    Act::Plain => assert!(
+                        !self.later,
+                        "the plain program can't have the words any more: `Later` was said"
+                    ),
+                    _ => {}
+                }
                 self.acts.push((act, tail));
                 self.reply(id, Reply::Done);
             }
@@ -1013,7 +1129,7 @@ impl Kr {
             On::Person { person } => {
                 let wished = self.wished.get(person);
                 let wished = wished.unwrap_or_else(|| panic!("nobody wished {person}"));
-                (*person, wished.elapsed() < LONGEST && !self.did.contains_key(person))
+                (*person, Instant::now() < *wished && self.waits_for(*person))
             }
             On::Message { item } => {
                 let one = self.waits.iter().find(|one| one.item == *item);
@@ -1059,32 +1175,61 @@ impl Kr {
             how.on != On::Stop || !how.words && !words.contains(['\r', '\n']),
             "{words:?} isn't a key that stops something"
         );
-        if let On::Message { item } = &how.on {
-            let waits = |one: &Waits| one.item == *item && one.stands == Stands::Waits;
-            assert!(
-                !words.contains('\r') || !self.waits.iter().any(waits),
-                "Enter for {item} before `sending` was done: a crash now would send it twice"
-            );
-        }
         if let Some(why) = self.may_not(how) {
             return Typed::No { why };
         }
-        let typed = self.next_typed.pop_front().unwrap_or(Typed::Read);
-        if typed != Typed::Read {
-            return typed;
+        let mut row = None;
+        if let On::Message { item } = &how.on {
+            let on_its_way = |one: &Waits| one.item == *item && one.stands == Stands::Sent;
+            let on_its_way = self.waits.iter().any(on_its_way);
+            assert!(!how.words || !on_its_way, "the words of {item} would be typed a second time");
+            assert!(
+                how.words || !words.contains('\r') || on_its_way,
+                "Enter for {item} before its words, or before `sending` was done"
+            );
+            row = self.waits.iter().position(|one| one.item == *item).filter(|_| how.words);
         }
-        let lines = tail.iter().filter(|byte| **byte == b'\n').count();
-        let bytes = match how.words && lines > 0 && self.screen.paste {
-            true => [b"\x1b[200~".as_slice(), &tail, b"\x1b[201~"].concat(),
-            false => tail,
+        let typed = self.next_typed.pop_front().unwrap_or(Typed::Read);
+        if let Some(row) = row.filter(|_| !matches!(typed, Typed::No { .. })) {
+            self.waits[row].stands = Stands::Sent;
+        }
+        if typed == Typed::Read {
+            self.press_bytes(
+                if how.words { self.as_words(&tail, how.by_hand) } else { tail },
+                how.on.clone(),
+            );
+        }
+        typed
+    }
+
+    /// Only text goes in as words, with one Enter at its end. Several lines go in as one paste if the
+    /// program takes that.
+    fn as_words(&self, tail: &[u8], by_hand: bool) -> Vec<u8> {
+        let words = String::from_utf8_lossy(tail);
+        let (words, enter) = words.strip_suffix('\r').map_or((&*words, ""), |words| (words, "\r"));
+        let words = words.replace("\r\n", "\n").replace('\r', "\n");
+        let words = words.replace(|c: char| c.is_control() && c != '\n' && c != '\t', "");
+        let words = if by_hand {
+            words
+        } else if self.screen.paste && words.contains(['\n', '\t']) {
+            format!("\x1b[200~{words}\x1b[201~")
+        } else {
+            words.replace('\n', "\r")
         };
+        (words + enter).into_bytes()
+    }
+
+    /// The program reads this, and draws.
+    fn press_bytes(&mut self, bytes: Vec<u8>, on: On) {
+        if bytes.is_empty() || self.program.front.is_none() {
+            return;
+        }
         let before = format!("{:?}", self.screen);
         (self.on_type)(&mut self.screen, &bytes);
-        self.typed.push(Typing { bytes, on: how.on.clone() });
+        self.typed.push(Typing { bytes, on });
         if before != format!("{:?}", self.screen) {
             self.send_screen();
         }
-        typed
     }
 
     /// Why nothing may be typed now.

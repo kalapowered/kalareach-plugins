@@ -3,7 +3,7 @@
 //! A whole plugin against a `kr` of the test: `examples/small`.
 
 use kr_plugin::api::talk::{Answer, SessionState, What};
-use kr_plugin::api::{Did, Not, Over, Stands, Taken, Typed, call};
+use kr_plugin::api::{Did, Not, Over, Row, Stands, Taken, Typed, call};
 use kr_plugin::native;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -14,11 +14,15 @@ mod small;
 
 const BOOK: &str = "/home/me/.small/book.jsonl";
 
-/// With its prompt on the screen. It takes the prompt away when it reads a line.
+/// With its prompt on the screen. It shows what is typed there, and takes all of it away when it reads
+/// the line.
 fn small() -> Kr {
-    let kr = Kr::new(small::plugin(), program("small")).on_type(|screen, bytes| {
-        if bytes.ends_with(b"\r") {
-            screen.rows.clear();
+    let kr = Kr::new(small::plugin(), program("small")).on_type(|screen, bytes| match bytes {
+        b"\r" => screen.rows.clear(),
+        b"\x1b" => {}
+        words => {
+            let text = format!("> {}", String::from_utf8_lossy(words));
+            screen.rows.insert(0, Row { text, ..Row::default() });
         }
     });
     let mut kr = kr.start();
@@ -75,6 +79,22 @@ fn what_was_said_before_a_stop_is_not_typed_after_it() {
     assert!(matches!(kr.did(stop), Some(Did::Done)));
     assert!(matches!(kr.did(said), Some(Did::No { .. })));
     assert_eq!(kr.waits[0].stands, Stands::Held);
+}
+
+#[test]
+fn a_message_whose_words_were_typed_never_comes_a_second_time() {
+    let mut kr = small();
+    kr.next_typed(Typed::Unknown);
+    let said = kr.say("one");
+    let item = kr.waits[0].item.clone();
+    assert_eq!(kr.waits[0].stands, Stands::Sent);
+    // It ends between the words and the Enter, and the next one looks for them.
+    kr.restart();
+    kr.pass(Duration::from_secs(20));
+    assert_eq!((kr.waits[0].stands, kr.all_typed().as_str()), (Stands::Sent, ""));
+    assert!(matches!(kr.did(said), Some(Did::No { .. })));
+    kr.append(BOOK, line(&item, "me", "one"));
+    assert!(kr.waits.is_empty());
 }
 
 #[test]

@@ -5,8 +5,8 @@
 
 use crate::api::talk::{Ask, FileRef, PaletteCommand, SessionState, What, Why};
 use crate::api::{
-    self, AtPrompt, Card, Desk, Did, Made, Message, Phones, Process, Reopens, Reply, Show, Shown,
-    Stands, Type, Typed, Waits, Want,
+    AtPrompt, Card, Desk, Did, Error, Made, Message, Not, On, Phones, Process, Reopens, Reply,
+    Show, Shown, Stands, Type, Typed, Waits, Want,
 };
 use crate::ask::AskTicket;
 use crate::host::{self, Failed};
@@ -110,10 +110,12 @@ impl Cx {
         }
     }
 
-    /// "I am on it, and it takes longer." For a Stop: else `kr` presses its key after 300 ms. After
-    /// this it presses nothing.
-    pub fn on_it(&self, person: u64) {
-        host::tell(Want::Has { person }, &[]);
+    /// "I am on it", the first thing to say for a Stop. True: it is ours, and `kr` presses nothing.
+    /// False: that was too late, `kr` has pressed the key, and a second one could mean something
+    /// else. So press none. Without this word a Stop that you drop is pressed by `kr`.
+    pub async fn on_it(&self, person: u64) -> bool {
+        HERE.with(|here| here.on_it.set(here.on_it.get().max(person)));
+        host::yes(Want::Has { person }).await.unwrap_or(false)
     }
 
     // ---- The session on phones
@@ -193,9 +195,10 @@ impl Cx {
         });
     }
 
-    /// The program may have it from now on. Wait for this before the Enter or the request that hands
-    /// it over: true once that is kept, so that no later instance sends it a second time. False: it
-    /// doesn't wait any more, or nobody could keep that, and then it isn't handed over.
+    /// The program may have it from now on. Wait for this before the request that hands it over: true
+    /// once that is kept, so that no later instance sends it a second time. False: it doesn't wait
+    /// any more, or nobody could keep that, and then don't hand it over. Where its words are typed
+    /// ([`Cx::type_if`]), `kr` does this by itself.
     pub async fn sending(&self, id: &str) -> bool {
         let Some((before, message)) = self.stands_so(id) else { return false };
         let new = |stands| Waits { item: id.to_owned(), stands, message: message.clone() };
@@ -203,7 +206,7 @@ impl Cx {
         let asked = HERE.with(|here| here.change(sent, Want::Sending { item: id.to_owned() }));
         // A task of its own: whoever gives up here doesn't take it back.
         let kept = crate::spawn(async move {
-            let kept = asked.await.is_ok();
+            let kept = matches!(asked.await, Ok((Reply::Yes, _)));
             if !kept {
                 HERE.with(|here| here.back(old));
             }
@@ -324,16 +327,24 @@ impl Cx {
     /// Types these bytes for the program, if all that `how` asks for is so in that moment. It has to
     /// say what this is for (`on`) and what the screen shows (`only`, see [`View::only`]): without
     /// that nothing is ever typed.
+    ///
+    /// Words for a message ([`On::Message`]) are typed once. Before the first letter it is kept that
+    /// the message is on its way, and that is taken back only if nothing was typed.
     pub async fn type_if(&self, bytes: &[u8], how: Type) -> Typed {
-        match host::ask(Want::Type(how), bytes).await {
-            Ok((Reply::Typed(typed), _)) => typed,
-            // It surely didn't get to the keyboard.
-            Err(Failed { error: api::Error::NotAllowed | api::Error::NotSent, .. }) => {
-                Typed::No { why: api::Not::Never }
-            }
-            Err(Failed { error: api::Error::Gone, .. }) => Typed::No { why: api::Not::Gone },
-            _ => Typed::Unknown,
+        let item = match &how.on {
+            On::Message { item } if how.words => item.clone(),
+            _ => return typed(host::ask(Want::Type(how), bytes).await),
+        };
+        let Some((stands, message)) = self.stands_so(&item) else {
+            return Typed::No { why: Not::Late };
+        };
+        let new = |stands| Waits { item: item.clone(), stands, message: message.clone() };
+        let asked = HERE.with(|here| here.typed(new(Stands::Sent), Want::Type(how), bytes));
+        let typed = typed(asked.await);
+        if matches!(typed, Typed::No { .. }) {
+            HERE.with(|here| here.back(new(stands)));
         }
+        typed
     }
 
     // ---- What is kept
@@ -342,6 +353,12 @@ impl Cx {
     /// changed that reading again wouldn't bring back.
     pub fn save(&self, format: u32, state: &[u8]) {
         host::tell(Want::Save { format }, state);
+    }
+
+    /// The same before something that can't be taken back, such as the key that puts a draft aside:
+    /// true once it is kept.
+    pub async fn saved(&self, format: u32, state: &[u8]) -> bool {
+        host::done(Want::Save { format }, state).await.is_ok()
     }
 
     /// Keeps a small value for this plugin on this computer. None forgets it.
@@ -382,6 +399,18 @@ impl Drop for Keyboard {
         if self.ours {
             host::tell(Want::LetGo, &[]);
         }
+    }
+}
+
+fn typed(answer: Result<host::Answered, Failed>) -> Typed {
+    match answer {
+        Ok((Reply::Typed(typed), _)) => typed,
+        // It surely didn't get to the keyboard.
+        Err(Failed { error: Error::NotAllowed | Error::NotSent, .. }) => {
+            Typed::No { why: Not::Never }
+        }
+        Err(Failed { error: Error::Gone, .. }) => Typed::No { why: Not::Gone },
+        _ => Typed::Unknown,
     }
 }
 

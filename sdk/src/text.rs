@@ -2,6 +2,9 @@
 
 //! Small things done to text that more than one plugin needs.
 
+use crate::api::CUT;
+use std::borrow::Cow;
+
 /// The first line, at most this many characters, with "…" where something is left out.
 pub fn line(text: &str, most: usize) -> String {
     short(text.lines().next().unwrap_or_default(), most)
@@ -61,6 +64,34 @@ pub fn plain(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// A string that `kr` has cut because it was longer than was asked for: a picture in a transcript,
+/// the output of a command. Two of them are the same if `bytes` and `hash` are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut<'a> {
+    pub start: &'a str,
+    /// The length of the whole string.
+    pub bytes: u64,
+    pub hash: &'a str,
+    pub end: &'a str,
+}
+
+/// None: this string is whole.
+pub fn cut(text: &str) -> Option<Cut<'_>> {
+    let mut parts = text.split(CUT);
+    let (start, note, end) = (parts.next()?, parts.next()?, parts.next()?);
+    let (bytes, hash) = note.split_once(' ')?;
+    let cut = Cut { start, bytes: bytes.parse().ok()?, hash, end };
+    (parts.next().is_none() && hash.len() == 16).then_some(cut)
+}
+
+/// The text for a person: with "…" where something was cut out.
+pub fn shown(text: &str) -> Cow<'_, str> {
+    match cut(text) {
+        Some(cut) => Cow::Owned(format!("{}…{}", cut.start, cut.end)),
+        None => Cow::Borrowed(text),
+    }
 }
 
 /// "2026-12-29T10:50:33.488Z" as milliseconds since 1970.
@@ -200,6 +231,17 @@ mod tests {
         assert_eq!(end_of("one\ntwo\nthree\n", 100, 2), ("two\nthree", true));
         assert_eq!(end_of("one\ntwo", 100, 2), ("one\ntwo", false));
         assert_eq!(end_of("äb", 2, 9), ("b", true));
+    }
+
+    #[test]
+    fn a_string_that_was_cut_says_so() {
+        let text = "start\x00123456 0123456789abcdef\0end";
+        let (start, hash, end) = ("start", "0123456789abcdef", "end");
+        assert_eq!(cut(text), Some(Cut { start, bytes: 123_456, hash, end }));
+        assert_eq!(shown(text), "start…end");
+        for whole in ["whole", "a\0b", "a\0b\0c", "a\x0012 0123456789abcdef\0b\0c"] {
+            assert_eq!((cut(whole), shown(whole).as_ref()), (None, whole));
+        }
     }
 
     #[test]

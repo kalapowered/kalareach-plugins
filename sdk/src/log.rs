@@ -22,7 +22,17 @@ pub fn write(level: Level, line: &str) {
         unsafe { log(level as u32, line.as_ptr(), line.len()) };
     }
     #[cfg(not(target_family = "wasm"))]
-    eprintln!("{level:?}: {line}");
+    LINES.with_borrow_mut(|lines| match lines {
+        Some(lines) => lines.push((level, line.to_owned())),
+        None => eprintln!("{level:?}: {line}"),
+    });
+}
+
+#[cfg(not(target_family = "wasm"))]
+thread_local! {
+    /// What a plugin that is linked in has to say, for whoever runs it. In a test there is nobody.
+    pub(crate) static LINES: std::cell::RefCell<Option<Vec<(Level, String)>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[macro_export]
