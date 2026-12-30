@@ -524,7 +524,7 @@ pub enum Want {
     Type(Type),
 
     // ---- Hooks
-    /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends. Words
+    /// Prints the tail, which is JSON, as the hook's answer. Without a tail the hook prints nothing and ends. Words
     /// once, and only after [`Event::Answer`] for the [`Ask`] that names this hook: several can wait
     /// at the same time, and a yes is for one of them. What needs nobody stands in the manifest.
     Print {

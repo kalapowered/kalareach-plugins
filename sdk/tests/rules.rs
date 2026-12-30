@@ -264,7 +264,7 @@ fn a_question_goes_on_after_a_restart_with_the_same_hook() {
             let Event::Hook(hook) = event else { continue };
             let mut ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
             let answer = ticket.reply().await.unwrap();
-            answer.printed(hook.reply.print(b"yes").await, "It has gone on.");
+            answer.printed(hook.reply.send("yes").await, "It has gone on.");
         }
     }
     let mut kr = kr!(task);
@@ -273,7 +273,7 @@ fn a_question_goes_on_after_a_restart_with_the_same_hook() {
     kr.restart();
     assert!(matches!(kr.did(wish), Some(Did::No { .. })));
     kr.answer("one", YES);
-    assert_eq!(kr.print_of(&hook), Some(b"yes".as_slice()));
+    assert_eq!(kr.print_of(&hook), Some(br#""yes""#.as_slice()));
     assert!(matches!(&kr.answered[..], [(_, Taken::Taken)]));
 }
 

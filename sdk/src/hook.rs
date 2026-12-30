@@ -54,20 +54,22 @@ impl HookReply {
     /// Gives the hook what to print, as JSON. Only after a person has answered the question of this
     /// hook ([`crate::api::talk::Ask::hook`]). Whether it has printed that, so that the program has
     /// it: None where nobody can say.
-    pub async fn send(self, value: impl Serialize) -> Option<bool> {
-        match serde_json::to_vec(&value) {
-            Ok(words) => self.print(&words).await,
-            Err(_) => Some(false),
-        }
-    }
-
-    /// The same for something that isn't JSON.
-    pub async fn print(mut self, words: &[u8]) -> Option<bool> {
+    pub async fn send(mut self, value: impl Serialize) -> Option<bool> {
+        // Dropped as it is, it lets the hook go on without a word.
+        let Ok(words) = serde_json::to_vec(&value) else { return Some(false) };
         if !self.open {
             return Some(false);
         }
         self.open = false;
-        host::tell(Want::Print { hook: self.hook.clone() }, words);
+        let hook = self.hook.clone();
+        // A task of its own, so that it goes on when nobody waits for us any more.
+        crate::spawn(async move {
+            let printed = host::done(Want::Print { hook: hook.clone() }, &words).await;
+            // `kr` didn't take it, and the program still waits: it asks at the computer then.
+            if printed.is_err() {
+                host::tell(Want::Print { hook }, &[]);
+            }
+        });
         match *self.over.wait_for(|over| *over != Over::NotYet).await.ok()? {
             Over::Now(printed) => printed,
             Over::NotYet => None,
