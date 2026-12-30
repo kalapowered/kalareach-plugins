@@ -10,7 +10,7 @@ use crate::{Here, did};
 use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{AtPrompt, Did, Typed};
 use kr_plugin::time::{Duration, Instant, sleep_until};
-use kr_plugin::{Event, fs, no, select, text};
+use kr_plugin::{Event, Parcel, fs, no, select, text};
 use serde::{Deserialize, Serialize};
 
 /// How long pico and the shell have to get there.
@@ -27,13 +27,6 @@ const ONE_FILE: &str = "This nano can't open a second file.";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Held {
     file: String,
-    words: String,
-}
-
-/// For the pico that is started with the file.
-#[derive(Serialize, Deserialize)]
-struct Parcel {
-    person: u64,
     words: String,
 }
 
@@ -207,7 +200,7 @@ impl Here {
                     }
                     Some(Event::Person { done, .. }) => {
                         let why = "nano is opening the file. Try again in a moment.";
-                        let _ = done.send(no(Why::NotNow, why));
+                        done.send(no(Why::NotNow, why));
                     }
                     Some(_) => {}
                 },
@@ -219,23 +212,20 @@ impl Here {
     }
 
     /// The words that came with the file that this pico was started for.
-    pub async fn arrives(&self, parcel: &str) {
-        let Ok(Parcel { person, words }) = serde_json::from_str(parcel) else { return };
+    pub async fn arrives(&self, Parcel { text: words, id, done }: Parcel) {
         // A Mac's nano starts with an empty "New Buffer": the file is there once its name is.
         let there =
             |nano: Nano| (nano.prompt == Prompt::Text && !nano.title.is_empty()).then_some(());
         let did = match self.sees(LEAVES, there).await {
-            Some(()) => self.types(person, &words).await,
+            Some(()) => self.types(id, &words).await,
             None => no(Why::NotNow, "nano hasn't opened the file yet."),
         };
-        self.cx.did(person, did);
+        done.send(did);
     }
 }
 
 fn starts(person: u64, held: &Held) -> AtPrompt {
-    let parcel = Parcel { person, words: held.words.clone() };
-    let parcel = serde_json::to_string(&parcel).unwrap_or_default();
-    AtPrompt { file: Some(held.file.clone()), parcel, person }
+    AtPrompt { file: Some(held.file.clone()), parcel: held.words.clone(), person }
 }
 
 fn has_changes() -> Did {

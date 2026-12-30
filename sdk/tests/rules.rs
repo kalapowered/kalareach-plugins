@@ -7,7 +7,8 @@ use kr_plugin::api::talk::{
     Answer, Ask, AskWhat, Choice, DetailIs, Question, QuestionReply, Said, What,
 };
 use kr_plugin::api::{
-    Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed, Wish,
+    AtPrompt, Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed,
+    Wish,
 };
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, Instant, sleep};
@@ -285,6 +286,32 @@ fn a_phone_waits_five_seconds_for_a_button() {
     kr.pass(Duration::from_secs(10));
     assert_eq!(kr.shows.line.as_deref(), Some("5s"));
     assert!(matches!(kr.did(button), Some(Did::Unsure { .. })));
+}
+
+#[test]
+fn the_program_that_is_started_again_answers_for_the_last_one() {
+    async fn task(mut started: Started) {
+        if let Some(parcel) = started.parcel {
+            started.cx.line(parcel.text.clone());
+            if parcel.text == "answer" {
+                parcel.done.send(Did::Done);
+            }
+        }
+        while let Some(event) = started.events.next().await {
+            let Event::Person { id, wish: Wish::Run { button, .. }, .. } = event else { continue };
+            let with = AtPrompt { file: Some("b.txt".to_owned()), parcel: button, person: id };
+            assert!(started.cx.at_prompt(with).await);
+        }
+    }
+    for (parcel, answers) in [("answer", true), ("drop", false)] {
+        let mut kr = kr!(task);
+        let wish = kr.run(parcel, None);
+        assert!(kr.did(wish).is_none(), "the last one said something");
+        assert_eq!(kr.starts_again().as_deref(), Some("b.txt"));
+        assert_eq!(kr.shows.line.as_deref(), Some(parcel));
+        assert_eq!(matches!(kr.did(wish), Some(Did::Done)), answers);
+        assert_eq!(matches!(kr.did(wish), Some(Did::Unsure { .. })), !answers);
+    }
 }
 
 #[test]

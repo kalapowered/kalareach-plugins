@@ -262,18 +262,7 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
                 let waits = Waits { item, stands: api::Stands::Waits, message };
                 Change::Is(waits).make(&mut here.waits.borrow_mut());
             }
-            let (done, did) = oneshot::channel();
-            let stops = matches!(wish, Wish::Stop);
-            crate::spawn(async move {
-                let how = match did.await {
-                    Ok(how) => how,
-                    Err(_) if HERE.with(|here| here.handed_on.get() == Some(id)) => return,
-                    // Nobody was at this Stop, so the host does it.
-                    Err(_) if stops && HERE.with(|here| here.on_it.get() < id) => Did::Plain,
-                    Err(_) => nobody_knows(),
-                };
-                host::tell(Want::Did { person: id, how }, &[]);
-            });
+            let done = Done::to(id, matches!(wish, Wish::Stop));
             let left = by.saturating_sub(now());
             let by = Instant::now() + Duration::from_millis(left);
             here.tell(Event::Person { id, by, wish, done });
@@ -319,6 +308,10 @@ pub struct Done {
 }
 
 impl Done {
+    pub(crate) fn to(person: u64, stops: bool) -> Done {
+        Done { person, stops, told: false }
+    }
+
     /// The wish is over with this: from here on nothing is typed for it.
     pub fn send(mut self, how: Did) {
         self.told = true;
@@ -333,6 +326,9 @@ impl Drop for Done {
         }
         // Not there any more while a thread of a test ends.
         let _ = HERE.try_with(|here| {
+            if here.handed_on.get() == Some(self.person) {
+                return;
+            }
             // Nobody was at this Stop, so the host does it.
             let plain = self.stops && here.on_it.get() < self.person;
             let how = if plain { Did::Plain } else { nobody_knows() };
@@ -363,6 +359,7 @@ pub(crate) fn clear() {
         here.desk.send_replace(Desk::default());
         here.phones.send_replace(Phones::default());
         here.on_it.set(0);
+        here.handed_on.set(None);
         here.drawn.set(false);
     });
 }

@@ -11,8 +11,8 @@ use crate::api::stand_in::{Act, Happened, Side, StandIn};
 use crate::api::talk::{Answer, Ask, What, Why};
 use crate::api::{
     self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
-    Not, On, Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run,
-    Screen, Show, Stands, Start, Taken, Type, Typed, Waits, Want, Wish,
+    Not, On, Only, Os, Over, Parcel, Phones, Process, Program, Reopens, Reply, Request, Role, Row,
+    Run, Screen, Show, Stands, Start, Taken, Type, Typed, Waits, Want, Wish,
 };
 use crate::http::Response;
 use crate::native::Native;
@@ -790,14 +790,16 @@ impl Kr {
     }
 
     /// The program has left, the shell is back and starts it again with the file of
-    /// [`Kr::at_prompt`], which is returned. The screen is empty.
+    /// [`Kr::at_prompt`], which is returned. The screen is empty. What the new instance answers to the
+    /// wish that it was for is in [`Kr::did`].
     ///
     /// # Panics
     /// If the plugin asked for no such thing.
     #[track_caller]
     pub fn starts_again(&mut self) -> Option<String> {
         self.event(Event::Ended, &[]);
-        let AtPrompt { file, parcel, .. } = self.at_prompt.take().expect("nothing is to start");
+        let AtPrompt { file, parcel: text, person } =
+            self.at_prompt.take().expect("nothing is to start");
         let now = Instant::now();
         self.native = Some(Native::in_a_test(self.plugin));
         super::pass_to(now);
@@ -810,8 +812,9 @@ impl Kr {
         self.program.process.pid += 1;
         self.program.process.args.extend(file.clone());
         self.processes.insert(self.program.process.pid, self.program.process.clone());
-        self.program.parcel = Some(parcel);
+        self.program.parcel = Some(Parcel { text, person });
         self.begin();
+        self.program.parcel = None;
         file
     }
 

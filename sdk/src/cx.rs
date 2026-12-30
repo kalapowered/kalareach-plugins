@@ -183,9 +183,9 @@ impl Cx {
     }
 
     /// Starts the program again with a file, once it has left and the shell is back. False: `kr`
-    /// can't do that here, so don't make it leave. After it the next instance answers the wish, by
-    /// [`Cx::did`] and the number that the parcel has to have in it. Dropping its [`crate::Done`]
-    /// says nothing then.
+    /// can't do that here, so don't make it leave. After it the wish is the next instance's to
+    /// answer, which has it in [`crate::Started::parcel`]. Dropping its [`crate::Done`] here says
+    /// nothing then.
     pub async fn at_prompt(&self, with: AtPrompt) -> bool {
         let person = with.person;
         let can = host::done(Want::AtPrompt { with: Some(with) }, &[]).await.is_ok();
@@ -199,11 +199,6 @@ impl Cx {
     pub fn stays(&self) {
         HERE.with(|here| here.handed_on.set(None));
         host::tell(Want::AtPrompt { with: None }, &[]);
-    }
-
-    /// The answer to a wish that the instance before this one left for it, see [`Cx::at_prompt`].
-    pub fn did(&self, person: u64, how: Did) {
-        host::tell(Want::Did { person, how }, &[]);
     }
 
     // ---- Messages that wait. `kr` owns them, so they outlive this plugin.

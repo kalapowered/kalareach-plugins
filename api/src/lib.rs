@@ -197,7 +197,15 @@ pub struct Program {
     pub away: bool,
     /// What the one before it left for it, see [`AtPrompt`].
     #[serde(default)]
-    pub parcel: Option<String>,
+    pub parcel: Option<Parcel>,
+}
+
+/// What an instance left for the one of the program that is started again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parcel {
+    pub text: String,
+    /// The wish that it is for: this instance answers it.
+    pub person: u64,
 }
 
 /// A process and not only its number, because numbers are used again.
@@ -946,8 +954,7 @@ pub struct Reopens {
 pub struct AtPrompt {
     pub file: Option<String>,
     pub parcel: String,
-    /// The wish that this is for. The next instance answers it, so the parcel has to say its number;
-    /// if none comes, the host does.
+    /// The wish that this is for. The next instance answers it; if none comes, the host does.
     pub person: u64,
 }
 

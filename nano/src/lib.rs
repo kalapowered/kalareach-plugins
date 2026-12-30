@@ -35,15 +35,15 @@ struct Here {
 }
 
 async fn start(started: Started) {
-    let Started { cx, events, start, saved } = started;
-    let Role::Program(Program { parcel, drawn, .. }) = start.role else { return };
+    let Started { cx, events, start, saved, parcel } = started;
+    let Role::Program(Program { drawn, .. }) = start.role else { return };
     let reader = Rc::new(Reader::new(!drawn));
     let (held, waits) = watch::channel(files::kept(&saved));
     cx.takes_files(true);
     spawn(show(cx.clone(), Rc::clone(&reader), waits));
     let mut here = Here { cx, reader, events, held, over: false };
     if let Some(parcel) = parcel {
-        here.arrives(&parcel).await;
+        here.arrives(parcel).await;
     }
     while !here.over
         && let Some(event) = here.events.next().await
@@ -51,7 +51,7 @@ async fn start(started: Started) {
         if let Event::Person { id, wish, done, .. } = event {
             // None: the next nano has it.
             if let Some(did) = here.person(id, wish).await {
-                let _ = done.send(did);
+                done.send(did);
             }
         }
     }

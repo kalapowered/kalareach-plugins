@@ -56,7 +56,7 @@ pub use hook::{Hook, HookReply};
 pub use host::Failed;
 pub use instance::{Done, Event, Events};
 pub use kr_plugin_api as api;
-pub use plugin::{Plugin, Started, begin, no_calls};
+pub use plugin::{Parcel, Plugin, Started, begin, no_calls};
 pub use screen::View;
 pub use stream::Stream;
 pub use task::spawn;

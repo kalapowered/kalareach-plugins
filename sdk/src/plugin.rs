@@ -5,7 +5,7 @@
 use crate::api::{self, Role, Start, call};
 use crate::cx::Cx;
 use crate::instance::{self, Events};
-use crate::{host, spawn};
+use crate::{Done, host, spawn};
 use std::future::Future;
 
 /// What an instance begins with.
@@ -16,6 +16,18 @@ pub struct Started {
     pub start: Start,
     /// What the last instance for this process gave [`Cx::save`]. Empty: nothing.
     pub saved: Vec<u8>,
+    /// What the instance before the program was started again left for this one, see
+    /// [`Cx::at_prompt`].
+    pub parcel: Option<Parcel>,
+}
+
+/// A wish that goes on in another process of the program.
+#[derive(Debug)]
+pub struct Parcel {
+    pub text: String,
+    /// The number of the wish, as in [`crate::Event::Person`].
+    pub id: u64,
+    pub done: Done,
 }
 
 /// The two ways into a plugin. [`crate::plugin!`] makes it.
@@ -38,8 +50,16 @@ impl Plugin {
             Role::Program(program) => &program.session,
             Role::StandIn(stand_in) => stand_in.session.as_deref().unwrap_or_default(),
         });
+        let left = match &start.role {
+            Role::Program(program) => program.parcel.clone(),
+            Role::StandIn(_) => None,
+        };
+        let parcel = left.map(|api::Parcel { text, person: id }| {
+            let done = Done::to(id, false);
+            Parcel { text, id, done }
+        });
         let saved = saved.to_vec();
-        (self.start)(Started { cx, events, start, saved });
+        (self.start)(Started { cx, events, start, saved, parcel });
         host::go_on();
     }
 
