@@ -15,7 +15,7 @@ use std::rc::Rc;
 /// So many pages of its queue are read: one that never ends isn't one.
 const PAGES: usize = 50;
 
-const STARTING: &str = "Codex isn't ready yet. Look at the terminal.";
+const STARTING: &str = "Codex isn't ready yet. Look in Terminal.";
 
 /// The conversation that a person's words go to.
 pub fn conversation(shared: &Shared) -> Result<String, Did> {

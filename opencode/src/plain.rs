@@ -51,7 +51,7 @@ pub fn dialog(cx: &Cx) -> Option<Card> {
     Some(Card {
         picture: view.picture(),
         rows: rows.filter_map(|row| u16::try_from(row).ok()).collect(),
-        text: "Answer this one in the terminal.".to_owned(),
+        text: "Answer this one in Terminal.".to_owned(),
         keys: vec!["esc".to_owned()],
         only_back: true,
         says: Vec::new(),
@@ -95,9 +95,7 @@ async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
     sleep(BETWEEN).await;
     match press(cx, person, keys).await {
         // One alone may have closed a dialog, and stops nothing.
-        Did::No { .. } => {
-            Did::Unsure { text: "OpenCode may go on. Look at the terminal.".to_owned() }
-        }
+        Did::No { .. } => Did::Unsure { text: "OpenCode may go on. Look in Terminal.".to_owned() },
         second => second,
     }
 }
@@ -116,6 +114,6 @@ async fn press(cx: &Cx, person: u64, keys: &[u8]) -> Did {
 }
 
 fn only_in_the_terminal() -> Did {
-    let why = "Nothing was sent: KalaReach can't follow this OpenCode. Type it in the terminal.";
+    let why = "Nothing was sent. This OpenCode shows only in Terminal: type it there.";
     no(Why::Unsupported, why)
 }

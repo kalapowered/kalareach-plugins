@@ -147,7 +147,7 @@ impl Follow {
             None
         } else if self.card.up() || !screen::input(&self.screen.rows()) {
             // The card comes a moment after what it shows, and no key of a button may answer that.
-            Some("Claude Code asks in the terminal. Answer that first.")
+            Some("Claude Code asks something in Terminal. Answer that first.")
         } else if !self.asks.is_empty() {
             Some("Claude Code waits for your answer first.")
         } else if self.working.is_some() && !matches!(command, "mode" | "ultracode") {

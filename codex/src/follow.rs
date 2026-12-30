@@ -456,8 +456,8 @@ impl Follow {
         if !menus::updating(&view.text_rows()) {
             return false;
         }
-        let text = "Codex is updating itself. The terminal shows how it goes. Start Codex again \
-                    when it says it is done.";
+        let text = "Codex is updating itself, as Terminal shows. Start it again when it says it \
+            is done.";
         self.note(text.to_owned(), false);
         true
     }

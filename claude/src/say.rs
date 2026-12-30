@@ -388,13 +388,14 @@ pub fn did(said: Said) -> Did {
     match said {
         Said::Sent => Did::Done,
         Said::Kept => {
-            no(Why::NotNow, "Your message waits in Claude Code's prompt. Look at the terminal.")
+            no(Why::NotNow, "Your message is in Claude Code's box, but not sent. Look in Terminal.")
         }
         Said::Occupied => no(
             Why::NotNow,
-            "Something unsent stands in Claude Code's prompt, so nothing was typed.",
+            "Something is typed in Claude Code's box already. Send or clear it in Terminal, then \
+             send this again.",
         ),
-        Said::Held => no(Why::NotNow, "Claude Code asks in the terminal. Answer that first."),
+        Said::Held => no(Why::NotNow, "Claude Code asks something in Terminal. Answer that first."),
         Said::Desk => no(
             Why::NotNow,
             "Somebody types at the computer now, so nothing was typed. Send it again.",

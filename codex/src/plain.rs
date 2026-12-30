@@ -36,13 +36,12 @@ impl Now {
     /// Why words can't be typed into it.
     fn why_not(self) -> Option<&'static str> {
         match self {
-            Now::Asks => Some(
-                "Codex is starting or asks something on its screen. Look there, then send this \
-                 again.",
-            ),
+            Now::Asks => {
+                Some("Codex is starting or asks something. Look in Terminal, then send this again.")
+            }
             Now::Works => Some("Codex is working. Send this when it is done."),
             Now::Holds => Some(
-                "Something is typed in Codex's box on the computer. Send or clear it there, then \
+                "Something is typed in Codex's box already. Send or clear it in Terminal, then \
                  send this again.",
             ),
             Now::Updates => {
@@ -76,8 +75,8 @@ pub async fn run(cx: &Cx, events: &mut Events, program: &Program, says: &'static
     if let Some(option) = args::alone_for(&program.process.args) {
         // It says nothing of this itself, and a phone would take its silence for idleness.
         let text = format!(
-            "With {option}, Codex runs without KalaReach's view. When it asks something, its \
-             screen comes up here."
+            "With {option}, Codex shows only in Terminal. When it asks something, its screen \
+             comes up here."
         );
         cx.put(format!("codex-alone-{}", cx.process().pid), What::Note { text, bad: false });
     }
@@ -165,12 +164,20 @@ impl Plain {
                     Now::Rests => self.press(person, b"\x04").await,
                     _ => no(Why::NotNow, "Stop Codex first, or clear what is typed in its box."),
                 },
-                _ => no(Why::Unsupported, "This Codex runs without KalaReach's view."),
+                _ => no(
+                    Why::Unsupported,
+                    "Nothing was sent. This Codex shows only in Terminal: \
+                    type it there.",
+                ),
             },
             // A message from when it was followed.
             Wish::SendHeld { item, .. } => {
                 self.cx.hold(item);
-                no(Why::NotNow, "KalaReach can't follow this Codex. Type it in the terminal.")
+                no(
+                    Why::NotNow,
+                    "Nothing was sent. This Codex shows only in Terminal: type it \
+                    there.",
+                )
             }
             _ => Did::Plain,
         }
@@ -208,7 +215,7 @@ impl Plain {
             Typed::No { why } => return not_typed(why),
             Typed::Part { .. } | Typed::Unknown => {
                 self.state.borrow_mut().left = Some((words, desk));
-                let text = "Codex got only a part of your words, and no Enter. Look at its box.";
+                let text = "Codex got only a part of your words, and no Enter. Look in Terminal.";
                 return Did::Unsure { text: text.to_owned() };
             }
         }

@@ -31,9 +31,8 @@ fn version(said: &str) -> Option<&str> {
 
 /// `path`: where the program is, which says how it was installed.
 fn words(version: &str, path: &str) -> String {
-    let start = format!(
-        "KalaReach needs OpenCode 2. This is {version}, so its questions stay in the terminal."
-    );
+    let start =
+        format!("KalaReach needs OpenCode 2. This is {version}, so it shows only in Terminal.");
     // As opencode.ai says for each, and the old one first out of the way: both are `opencode`.
     // One a line: to cmd.exe a ";" is no end of a command, and npm would remove what follows it.
     let command = if path.contains("/.bun/") {

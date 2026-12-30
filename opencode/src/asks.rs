@@ -26,8 +26,7 @@ pub enum Send {
 }
 
 /// What a card says where it can't say all of what runs, under which there is no Allow.
-const UNSAID: &str =
-    "OpenCode didn't say all of what this runs, so it can only be allowed on your computer.";
+const UNSAID: &str = "OpenCode didn't say all of what this runs. Allow it in Terminal.";
 /// A longer label than this is not one that somebody reads before they press it.
 const LABEL: usize = 80;
 
@@ -235,7 +234,9 @@ pub fn form(form: &Value) -> (AskWhat, Wanted) {
     let mut questions = Vec::new();
     let mut keys = Vec::new();
     let terminal = || {
-        let text = "OpenCode is asking something that only the terminal can answer.".to_owned();
+        let text = "Answer in Terminal: OpenCode asks something that can't be shown \
+            here."
+            .to_owned();
         (AskWhat::InTerminal { text }, Wanted::Terminal)
     };
     for field in form["fields"].as_array().into_iter().flatten() {

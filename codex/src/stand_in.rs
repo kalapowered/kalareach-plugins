@@ -244,6 +244,13 @@ impl Show {
             return false;
         }
         let id = self.conversation.as_deref().unwrap_or_default();
-        leave(1, Some(format!("codex: stopped unexpectedly. Go on with: codex resume {id}"))).await
+        leave(
+            1,
+            Some(format!(
+                "Codex stopped unexpectedly. To go on with it, run: codex resume \
+            {id}"
+            )),
+        )
+        .await
     }
 }

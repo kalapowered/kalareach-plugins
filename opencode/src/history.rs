@@ -151,7 +151,7 @@ impl Follow {
         let held: Vec<bool> = listed.iter().map(|((id, _), _)| self.cx.has(id)).collect();
         let newest = newest_held(&listed, &held);
         if more && newest.is_none() {
-            let text = "Older messages are only in the terminal.".to_owned();
+            let text = "Older messages are only in Terminal.".to_owned();
             self.cx.put(format!("older:{session}"), What::Note { text, bad: false });
         }
         for (number, ((id, what), at)) in listed.into_iter().enumerate() {

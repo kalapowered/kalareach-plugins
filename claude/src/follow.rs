@@ -420,7 +420,7 @@ fn is_message(entry: &Entry) -> bool {
 
 /// Stands where rows are missing that the terminal still has.
 fn older_elsewhere() -> What {
-    What::Note { text: "Older messages are only in the terminal.".to_owned(), bad: false }
+    What::Note { text: "Older messages are only in Terminal.".to_owned(), bad: false }
 }
 
 impl Follow {
@@ -1116,7 +1116,7 @@ impl Follow {
         if let Some(why) = self.elsewhere().await {
             Some(why)
         } else if self.card.up() {
-            Some("Claude Code asks in the terminal. Answer that first.")
+            Some("Claude Code asks something in Terminal. Answer that first.")
         } else if !self.asks.is_empty()
             // The desk may have answered since the last look.
             || self.asks_yes_no() && screen::dialog(&self.screen.rows()).is_some()
@@ -1154,9 +1154,9 @@ impl Follow {
             }
         }
         let text = if ready {
-            "Conversation can't reach this Claude Code. Type in the terminal."
+            "Nothing was sent. This Claude Code shows only in Terminal: type it there."
         } else {
-            "Claude Code is asking something in the terminal. Answer it, then send this again."
+            "Claude Code asks something in Terminal. Answer that first."
         };
         let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
             .into_iter()

@@ -30,7 +30,7 @@ const KNOWN: [(&str, &str); 13] = [
         "Finish in the browser on the computer. To use this phone instead, press Esc, then Sign in \
          with a device code.",
     ),
-    (API_KEY, "Open the terminal to type your API key."),
+    (API_KEY, "Open Terminal to type your API key."),
     ("Sign in with", "Codex needs you to sign in. From a phone, choose Sign in with Device Code."),
     ("Sign in another way", "Codex needs you to sign in."),
     ("Hooks need review", "Codex asks you to look at new hooks."),
@@ -72,7 +72,7 @@ fn sign_in(rows: &[String]) -> Option<Vec<String>> {
     let third = if more {
         ["  3. Use an API key or another provider", "     You choose which on the next screen"]
     } else {
-        ["  3. Use an OpenAI API key", "     You type the key in the terminal"]
+        ["  3. Use an OpenAI API key", "     You type the key in Terminal"]
     };
     let ours = [
         "› 1. Sign in with a device code",

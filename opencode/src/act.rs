@@ -275,7 +275,7 @@ impl Act<'_> {
         let known = self.shared.state().commands.iter().any(|command| command["name"] == name);
         let own = matches!(name, "new" | "compact");
         if !known && !own {
-            return no(Why::Unsupported, "Use the buttons for that, or type it in the terminal.");
+            return no(Why::Unsupported, "Use the buttons for that, or type it in Terminal.");
         }
         let session = self.shared.state().current();
         if let Some(session) = session.filter(|_| now) {

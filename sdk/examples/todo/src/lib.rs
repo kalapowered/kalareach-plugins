@@ -129,7 +129,7 @@ impl Todo {
         match self.type_at("todo>", &format!("done {item}\r"), On::Person { person }).await {
             Typed::Read => Did::Done,
             Typed::No { .. } => no(Why::NotNow, "The list isn't at its prompt."),
-            _ => Did::Unsure { text: "Look at the terminal: that may have arrived.".to_owned() },
+            _ => Did::Unsure { text: "Look in Terminal: that may have arrived.".to_owned() },
         }
     }
 

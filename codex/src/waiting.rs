@@ -41,7 +41,7 @@ enum Outcome {
 
 impl Outcome {
     fn lost() -> Self {
-        Outcome::Lost("That doesn't answer it. Look at the terminal.".to_owned())
+        Outcome::Lost("That doesn't answer it. Look in Terminal.".to_owned())
     }
 }
 
@@ -277,7 +277,7 @@ impl Waiting {
         let (thread, opened) = (self.shared.shown(), self.shared.state().opened);
         self.shared.tell(on, Down::Restart { resume: Some(thread.ok_or(Refused::Gone)?) }).await?;
         if !self.shared.reopened(opened).await {
-            let why = "Codex didn't open the conversation again. Look at the terminal.";
+            let why = "Codex didn't open the conversation again. Look in Terminal.";
             return Err(Outcome::Lost(why.to_owned()));
         }
         still_asked(answered)

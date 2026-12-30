@@ -123,7 +123,7 @@ impl Ways {
             let did = if number <= self.stopped.get() || Instant::now() >= by {
                 act.not_done(&wish, Refused::Stopped.did())
             } else if !opened {
-                let why = "Codex didn't open the conversation. Look at the terminal.";
+                let why = "Codex didn't open the conversation. Look in Terminal.";
                 act.not_done(&wish, no(Why::NotNow, why))
             } else if seen.is_some() && shown.is_some() && seen != shown {
                 let why = "Codex has another conversation on its screen now.";
@@ -237,7 +237,7 @@ impl Act<'_> {
             "resume" => "Resume",
             "plan" => "Plan mode",
             _ => {
-                let text = "Use the buttons for that, or type it in the terminal.";
+                let text = "Use the buttons for that, or type it in Terminal.";
                 return no(Why::Unsupported, text);
             }
         };

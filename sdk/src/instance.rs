@@ -353,7 +353,7 @@ impl Drop for Done {
 
 /// What a person hears where the plugin dropped their wish without a word.
 fn nobody_knows() -> Did {
-    let text = "Nobody can tell whether that worked. Look before you try again.".to_owned();
+    let text = "That may not have worked. Look before you try again.".to_owned();
     Did::Unsure { text }
 }
 

@@ -61,7 +61,7 @@ pub fn ask(
             };
             if let Some(question) = asked.iter().find(approval) {
                 let wanted = question["question"].as_str().unwrap_or_default();
-                let text = format!("Answer in the terminal: {wanted}");
+                let text = format!("Answer in Terminal: {wanted}");
                 return Some((in_terminal(text), Kind::Terminal));
             }
             let questions: Vec<Question> = asked.iter().filter_map(question).collect();
@@ -75,7 +75,7 @@ pub fn ask(
 }
 
 /// For access of a kind that we don't know: a yes would give it, and the card wouldn't say so.
-const MORE_ACCESS: &str = "Answer in the terminal: Codex wants more access.";
+const MORE_ACCESS: &str = "Answer in Terminal: Codex wants more access.";
 
 fn in_terminal(text: impl Into<String>) -> AskWhat {
     AskWhat::InTerminal { text: text.into() }
@@ -119,7 +119,7 @@ fn files(params: &Value, why: Option<String>, item: Option<&Value>) -> (AskWhat,
         }
         // Nobody can say yes to what we can't show.
         None if paths.is_empty() => {
-            let text = "Answer in the terminal: Codex wants to change files.";
+            let text = "Answer in Terminal: Codex wants to change files.";
             return (in_terminal(text), Kind::Terminal);
         }
         None => ("Edit files", paths.join("\n")),
@@ -201,7 +201,7 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
             Some("writeStdin") => "send input to a running command",
             _ => "run a command",
         };
-        let text = format!("Answer in the terminal: Codex wants to {wants}.");
+        let text = format!("Answer in Terminal: Codex wants to {wants}.");
         return (in_terminal(text), Kind::Terminal);
     }
     let (title, mut detail) = match (network, params["kind"].as_str()) {
@@ -219,7 +219,7 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
         files.names.push((cwd.to_owned(), cwd.to_owned()));
     }
     if !offers("accept") {
-        let text = "Answer in the terminal: Codex doesn't take a plain yes to this.";
+        let text = "Answer in Terminal: Codex doesn't take a plain yes to this.";
         return (in_terminal(text), Kind::Terminal);
     }
     let extra = &params["additionalPermissions"];
@@ -351,7 +351,7 @@ fn elicitation(params: &Value) -> (AskWhat, Kind) {
     let meta = &params["_meta"];
     // A form with nothing to fill in is a yes or no.
     if params["mode"] == "url" || fields.is_some_and(|fields| !fields.is_empty()) {
-        let text = format!("Answer in the terminal: {message}");
+        let text = format!("Answer in Terminal: {message}");
         return (in_terminal(text), Kind::Terminal);
     }
     let remember: Vec<String> = match &meta["persist"] {

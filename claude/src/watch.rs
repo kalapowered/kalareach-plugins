@@ -93,7 +93,8 @@ impl Follow {
                 }
                 if self.connected.is_none() && !self.silent && self.quiet_since.elapsed() > SILENT {
                     self.silent = true;
-                    let text = "Conversation can't follow this Claude Code. It works in Terminal.";
+                    let text = "This Claude Code shows only in Terminal. Start it again to see \
+                        its conversation here.";
                     let note = What::Note { text: text.to_owned(), bad: true };
                     self.cx.put("claude:connected", note);
                 }

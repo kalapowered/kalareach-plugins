@@ -69,7 +69,7 @@ async fn hello(cx: &Cx, person: u64) -> Did {
     match cx.type_if(b"hello\r", Type { on, only, ..Type::default() }).await {
         Typed::Read => Did::Done,
         Typed::No { .. } => no(Why::NotNow, "The parrot is still busy."),
-        _ => Did::Unsure { text: "Look at the terminal: that may have arrived.".to_owned() },
+        _ => Did::Unsure { text: "Look in Terminal: that may have arrived.".to_owned() },
     }
 }
 

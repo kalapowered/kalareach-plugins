@@ -495,7 +495,7 @@ impl Kr {
             self.words_for_a_ready_one();
             let late = self.wished.iter().filter(|(id, by)| **by <= at && self.waits_for(**id));
             for id in late.map(|(id, _)| *id).collect::<Vec<_>>() {
-                let text = "Nobody can tell whether that worked.".to_owned();
+                let text = "That may not have worked.".to_owned();
                 self.did.insert(id, Did::Unsure { text });
                 self.given_up.insert(id);
             }

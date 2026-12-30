@@ -273,7 +273,8 @@ impl Follow {
     fn gave_up(&mut self, other: Option<&str>) {
         self.shared.state().starting = false;
         self.cx.line("");
-        let again = "OpenCode runs without KalaReach's view this time. Starting it again may help.";
+        let again = "This OpenCode shows only in Terminal. Start it again to see its conversation \
+            here.";
         self.note_start(other.unwrap_or(again));
     }
 
