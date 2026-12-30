@@ -82,7 +82,7 @@ fn question(text: String, asks: &YesNo) -> AskWhat {
 /// Whether the answer is yes, if it is one of the two.
 fn wanted(answer: &Answer) -> Option<bool> {
     match answer {
-        Answer::Allow { .. } => Some(true),
+        Answer::Allow { .. } => None,
         Answer::Deny { .. } => Some(false),
         Answer::Replies { replies } => match replies.first()?.choices.first()?.as_str() {
             "yes" => Some(true),
