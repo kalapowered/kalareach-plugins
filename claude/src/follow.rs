@@ -214,7 +214,7 @@ fn taken_after_waiting(before: &Entry, now: &Entry) -> bool {
 }
 
 /// The number of [`Kept`]'s shape.
-const KEPT: u32 = 1;
+pub const KEPT: u32 = 1;
 
 /// What the next instance for the same process needs.
 #[derive(Default, Serialize, Deserialize)]
@@ -256,6 +256,8 @@ pub struct Kept {
     asked: BTreeMap<String, String>,
     /// Its Stop hooks were running.
     stopping: bool,
+    /// It ran in a terminal of its own, see `behind.rs`.
+    behind: Option<String>,
 }
 
 /// The reply to a message that the transcript doesn't have yet: it waits, so that it stands below.
@@ -465,6 +467,12 @@ impl Follow {
         }
     }
 
+    /// Claude Code's own folder, for the one that this hook came from.
+    pub fn config_of(&self, hook: &Hook) -> String {
+        let named = hook.about.env.get("CLAUDE_CONFIG_DIR").cloned();
+        named.unwrap_or_else(|| path::here().join(&self.home, ".claude"))
+    }
+
     /// Nothing that it times is under way.
     fn can_rest(&self) -> bool {
         self.waiting.is_empty()
@@ -476,7 +484,18 @@ impl Follow {
     }
 
     /// Goes on until Claude Code has ended.
-    pub async fn run(mut self, mut mail: mpsc::UnboundedReceiver<Msg>, mut events: Events) {
+    pub async fn run(
+        mut self,
+        first: Option<Hook>,
+        mut mail: mpsc::UnboundedReceiver<Msg>,
+        mut events: Events,
+    ) {
+        if self.cx.front().is_some() {
+            self.happened(Event::Front).await;
+        }
+        if let Some(first) = first {
+            self.hook(first).await;
+        }
         let mut busy_until = Instant::now() + BUSY;
         let mut next = Instant::now();
         let mut looks = 0_u32;
@@ -591,7 +610,7 @@ impl Follow {
         }
     }
 
-    async fn message(&mut self, message: Msg) {
+    pub async fn message(&mut self, message: Msg) {
         match message {
             Msg::Changed(changed) => self.changed(changed),
             Msg::Ask(asks) => self.ask_phones(*asks),
@@ -668,8 +687,7 @@ impl Follow {
         if name == "PreToolUse" && refused(&tool) {
             return;
         }
-        let config = hook.about.env.get("CLAUDE_CONFIG_DIR").cloned();
-        let config = config.unwrap_or_else(|| path::here().join(&self.home, ".claude"));
+        let config = self.config_of(&hook);
         // Before ours has said anything, one in a pane would be taken for it.
         let pid = hook.about.pid;
         if self.in_a_pane(pid, &config).await || !self.takes(pid, config).await {
@@ -1417,12 +1435,12 @@ impl Follow {
 
     /// The new lines of the transcript, up to this moment.
     pub async fn follow(&mut self) {
-        while let Some(batch) = written_by_now(&mut self.lines).await {
+        for batch in written_by_now(&mut self.lines).await {
             self.take(&batch);
         }
     }
 
-    fn take(&mut self, batch: &Batch) {
+    pub fn take(&mut self, batch: &Batch) {
         if self.behind.is_some() {
             return self.take_calls(batch);
         }
@@ -1616,6 +1634,7 @@ impl Follow {
             mode: self.mode.clone(),
             bypass: self.bypass,
             working: self.working,
+            behind: self.behind.clone(),
             unwritten: self.live.unwritten(),
             typed: self.reading.typed.clone(),
             rows: self.reading.rows.clone(),
@@ -1636,6 +1655,7 @@ impl Follow {
     /// Goes on where the last instance for this process was.
     pub async fn restore(&mut self, blob: &[u8]) {
         let Ok(kept) = serde_json::from_slice::<Kept>(blob) else { return };
+        self.behind = kept.behind;
         self.connected = kept.transcript.is_some().then(Instant::now);
         self.submitted = kept.submitted;
         self.folder = kept.folder;
@@ -1661,6 +1681,10 @@ impl Follow {
         self.before_plan = kept.before_plan;
         self.yes_no_id = kept.yes_no;
         self.asking = kept.asked;
+        if self.behind.is_some() {
+            // Only its questions count there, and the hooks that ask them come again.
+            return;
+        }
         if let Some(path) = kept.transcript {
             self.load(path, kept.read).await;
             // Its hooks may have run out while no kr was there to see it.
@@ -1696,16 +1720,19 @@ impl Follow {
 }
 
 /// The next lines of the transcript, once there are some. Without one it waits for ever.
-async fn written(lines: &mut Option<Lines>) -> Option<Batch> {
+pub async fn written(lines: &mut Option<Lines>) -> Option<Batch> {
     match lines {
         Some(lines) => lines.next().await.ok().flatten(),
         None => std::future::pending().await,
     }
 }
 
-/// Those that are there at this moment, if there are any.
-async fn written_by_now(lines: &mut Option<Lines>) -> Option<Batch> {
-    lines.as_mut()?.now().await.ok().flatten().filter(|batch| !batch.is_empty())
+/// Those that are there at this moment.
+async fn written_by_now(lines: &mut Option<Lines>) -> Vec<Batch> {
+    match lines {
+        Some(lines) => lines.now().await.unwrap_or_default(),
+        None => Vec::new(),
+    }
 }
 
 /// Where the lines of a batch end. For one that came cut it is somewhere in it, and that is as good:

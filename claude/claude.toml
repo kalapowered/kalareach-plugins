@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = "Claude Code"
+order = 1
+
+[program]
+commands = ["claude"]
+packages = ["@anthropic-ai/claude-code", "claude/versions/"]
+folders = [".claude/local"]
+agent = true
+checkouts = [".claude/worktrees"]
+leaves = [
+    { has = ["-p", "--print", "-v", "--version", "-h", "--help"] },
+    { first = ["mcp", "update", "doctor", "install", "plugin", "auth", "setup-token"] },
+]

@@ -4,6 +4,7 @@
 
 use crate::screen;
 use kr_plugin::api::{Not, Only, Os, Type, Typed};
+pub use kr_plugin::api::On;
 use kr_plugin::sync::{Mutex, OwnedMutexGuard};
 use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Cx, Keyboard, path};
@@ -18,17 +19,6 @@ const TURN: Duration = Duration::from_secs(30);
 pub const PICTURE: Duration = Duration::from_millis(40);
 /// How long a key waits for a moment in which the rows that it is for stand still.
 const STILL: Duration = Duration::from_secs(2);
-
-/// What is typed is for this, and ends with it.
-#[derive(Clone, Debug)]
-pub enum On {
-    /// A person's wish.
-    Person { person: u64 },
-    /// The answer to a question.
-    Answer { ask: String },
-    /// The person's last Stop, until they wish or type something: only the key that stops.
-    Stop,
-}
 
 #[derive(Clone)]
 pub struct Screen {
@@ -149,17 +139,12 @@ impl Turn {
     }
 
     async fn type_as(&self, bytes: &[u8], how: Type) -> Typed {
-        let person = match &self.on {
-            On::Person { person } => Some(*person),
-            On::Answer { .. } | On::Stop => None,
-        };
-        self.cx.type_if(bytes, Type { person, ..how }).await
+        self.cx.type_if(bytes, Type { on: self.on.clone(), ..how }).await
     }
 
     /// The rows that say what takes a key now, as they stand on the screen itself.
     fn stands(&self, rows: &[String]) -> Only {
-        let view = self.cx.screen();
         let at = screen::takes_keys(rows).into_iter().filter_map(|at| u16::try_from(at).ok());
-        Only { rows: at.map(|at| (at, view.row(at).to_owned())).collect(), ..Only::default() }
+        self.cx.screen().only(at)
     }
 }

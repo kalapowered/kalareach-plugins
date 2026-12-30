@@ -6,15 +6,16 @@
 //! a question and to answer it.
 
 use crate::asking::Asks;
-use crate::follow::{Follow, Msg, how_it_ended, next_lines};
+use crate::follow::{Follow, Msg, how_it_ended, written};
 use crate::sessions;
 use kr_plugin::api::talk::What;
 use kr_plugin::sync::mpsc;
-use kr_plugin::time::{Duration, timeout};
+use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{Event, Events, Hook, path, select};
 
 /// How long one whose first hook has come may take to be seen in front.
 const COMES: Duration = Duration::from_secs(1);
+const SOON: Duration = Duration::from_millis(40);
 /// Where an event has the folder that tells one Claude Code of a session from the others.
 pub const PLACE: &str = "kr_place";
 
@@ -38,20 +39,27 @@ impl Follow {
         if self.process.elsewhere {
             return Some(Place::Pane);
         }
-        let mut front = self.cx.fronts();
-        let comes = timeout(COMES, front.wait_for(Option::is_some)).await;
-        comes.is_err().then_some(Place::Pane)
+        let end = Instant::now() + COMES;
+        while Instant::now() < end {
+            if self.cx.front().is_some() {
+                return None;
+            }
+            sleep(SOON).await;
+        }
+        Some(Place::Pane)
     }
 
     /// Goes on until it has ended, or until it is in front, where its whole conversation is
-    /// followed: then gives itself back.
+    /// followed. False: it has ended.
     pub async fn run_behind(
         mut self,
-        first: Hook,
+        first: Option<Hook>,
         mail: &mut mpsc::UnboundedReceiver<Msg>,
         events: &mut Events,
-    ) -> Option<Follow> {
-        self.hook_behind(first).await;
+    ) -> bool {
+        if let Some(first) = first {
+            self.hook_behind(first).await;
+        }
         loop {
             select! {
                 event = events.next() => match event {
@@ -59,16 +67,22 @@ impl Follow {
                         self.hook_behind(hook).await;
                     }
                     Some(Event::Hook(hook)) => hook.pass_on(),
-                    Some(Event::Front) => return Some(self),
+                    Some(Event::Front) => {
+                        self.close_asks();
+                        return true;
+                    }
                     // The session may be over while the pane goes on: then the desk asks.
                     Some(Event::Ended) | None => {
                         self.close_asks();
-                        return None;
+                        return false;
                     }
                     Some(_) => {}
                 },
-                message = mail.recv() => self.message(message?).await,
-                batch = next_lines(&mut self.lines) => match batch {
+                message = mail.recv() => match message {
+                    Some(message) => self.message(message).await,
+                    None => return false,
+                },
+                batch = written(&mut self.lines) => match batch {
                     Some(batch) => self.take(&batch),
                     None => self.lines = None,
                 },

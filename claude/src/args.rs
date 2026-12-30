@@ -2,6 +2,17 @@
 
 //! What the words after `claude` in an alias mean for a conversation that is to open with it again.
 
+/// Whether `claude` with these words prints something and leaves, as `claude -p` does in a script.
+/// Nobody talks to it, so it is a command like any other. The manifest says the same of a process.
+pub fn prints_only(words: &[String]) -> bool {
+    const FLAGS: [&str; 6] = ["-p", "--print", "-v", "--version", "-h", "--help"];
+    const COMMANDS: [&str; 7] =
+        ["mcp", "update", "doctor", "install", "plugin", "auth", "setup-token"];
+    let command = words.first().is_some_and(|first| COMMANDS.contains(&first.as_str()));
+    let mut options = words.iter().take_while(|word| *word != "--");
+    command || options.any(|word| FLAGS.contains(&word.as_str()))
+}
+
 /// With one of these, Claude Code opens a conversation of its own choice, a new one, or no screen.
 const PICKS: &[&str] = &[
     "-c",
