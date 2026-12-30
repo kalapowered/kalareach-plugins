@@ -196,14 +196,7 @@ mod tests {
     #[test]
     fn a_turn_names_what_its_commands_and_scripts_make() {
         let _kr = crate::begun();
-        let mut turn = Made {
-            since: 0,
-            folder: "/w".into(),
-            reply: String::new(),
-            ran: Vec::new(),
-            wrote: Vec::new(),
-            shown: Vec::new(),
-        };
+        let mut turn = Made { folder: "/w".into(), ..Made::default() };
         let write = json!({ "path": "/w/plot.py", "content": "savefig('chart.png')" });
         name_files(&mut turn, "write", &write, &Value::Null, 1);
         let patch =

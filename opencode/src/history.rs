@@ -290,14 +290,7 @@ impl Follow {
 
     /// Nothing done yet in a turn that started then.
     pub fn making_since(&self, since: u64) -> Made {
-        Made {
-            since,
-            folder: self.folder(),
-            reply: String::new(),
-            ran: Vec::new(),
-            wrote: Vec::new(),
-            shown: Vec::new(),
-        }
+        Made { since, folder: self.folder(), ..Made::default() }
     }
 
     /// What a turn that goes on had done before we looked, for the files that it made.

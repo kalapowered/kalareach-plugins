@@ -4,7 +4,7 @@
 
 mod code;
 
-pub use code::{CODED, SERIAL, WAITING, files, modules, native};
+pub use code::{CODED, SERIAL, files, modules, native};
 /// What runs one that is linked in.
 pub use kr_plugin as sdk;
 
