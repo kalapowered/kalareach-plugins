@@ -183,9 +183,10 @@ pub struct PaletteCommand {
     /// What it is in the terminal: "/model", "^O".
     #[serde(default)]
     pub hint: String,
-    /// One of "clear", "command", "compact", "context", "copy", "edit", "effort", "exit", "file",
-    /// "folder", "help", "model", "new", "paste", "plan", "resume", "review", "run", "save", "search",
-    /// "start", "stop", "ultracode", "undo", "usage" and "web". A phone shows no picture for a name that it doesn't know.
+    /// One of "boost", "clear", "command", "compact", "context", "copy", "edit", "effort", "exit",
+    /// "file", "folder", "help", "model", "new", "paste", "plan", "resume", "review", "run", "save",
+    /// "search", "start", "stop", "undo", "usage" and "web". A phone shows no picture for a name that
+    /// it doesn't know.
     #[serde(default)]
     pub icon: String,
     pub does: Does,

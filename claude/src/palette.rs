@@ -388,7 +388,8 @@ fn picture(id: &str) -> &str {
         "review" => "review",
         "resume" => "resume",
         "init" => "file",
-        "effort" | "ultracode" | "context" | "usage" => id,
+        "effort" | "context" | "usage" => id,
+        "ultracode" => "boost",
         own if own.starts_with("cmd/") || own.starts_with("skill/") => "run",
         _ => "",
     }
