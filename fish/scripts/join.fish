@@ -20,6 +20,17 @@ function __kr_just_started
 end
 
 function __kr_join
+    # Windows of programs that kr leaves alone, by the rules that it has too: nothing starts there,
+    # and nothing waits.
+    for rule in {inside}
+        set -l part (string split -m 1 = -- $rule)
+        set -l is $$part[1]
+        if set -q part[2]
+            string match -qi -- $part[2] "$is"; and return
+        else if test -n "$is"
+            return
+        end
+    end
     set -l kr {kr}
     set -l login
     status is-login; and set login --login

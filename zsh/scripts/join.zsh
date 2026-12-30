@@ -8,6 +8,14 @@
 if [[ -z ${KR_OFF+x}${__kr_asked-} ]]; then
   __kr_asked=1
   () {
+    # Windows of programs that kr leaves alone, by the rules that it has too: nothing starts there,
+    # and nothing waits.
+    local rule is
+    for rule in {inside}; do
+      is=${(P)${rule%%=*}-}
+      [[ $rule == *=* ]] && rule=${rule#*=} || rule='?*'
+      [[ ${(L)is} == ${(L)~rule} ]] && return
+    done
     local kr={kr} session= fd
     local -a login
     [[ -o login ]] && login=(--login)

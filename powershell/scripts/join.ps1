@@ -3,6 +3,13 @@
 # or KR_OFF is set.
 
 if ($env:KR_OFF) { return }
+# Windows of programs that kr leaves alone, by the rules that it has too: nothing starts there, and
+# nothing waits.
+foreach ($rule in @(& { $args } {inside})) {
+    $name, $wanted = $rule -split '=', 2
+    if (-not $wanted) { $wanted = '?*' }
+    if ([Environment]::GetEnvironmentVariable($name) -like $wanted) { return }
+}
 
 $gone = 'KalaReach did not start. This is a normal terminal.'
 $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName

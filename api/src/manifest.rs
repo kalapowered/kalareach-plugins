@@ -330,7 +330,7 @@ pub enum Marks {
 #[serde(default)]
 pub struct Check {
     pub args: Vec<String>,
-    /// Variables that it runs without. `*` at the end stands for the rest of a name.
+    /// Variables that it runs without.
     pub without: Vec<String>,
     /// What it prints, and what that means.
     pub says: BTreeMap<String, Said>,
@@ -503,7 +503,8 @@ pub struct Session {
 /// that is no shell is JSON, where a placeholder is a whole string: `"{kr}"`. `{kr}` is the
 /// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands of all
 /// plugins with [`Session::hide`], each with its own variables behind it as `NAME=value`:
-/// `'claude' 'A=' 'codex' 'A=' 'B='`.
+/// `'claude' 'A=' 'codex' 'A=' 'B='`. `{inside}` are the rules of all plugins with
+/// [`Program::inside`], for a script that starts nothing in such a window.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OwnFile {
     /// Below `~/.kalareach`.

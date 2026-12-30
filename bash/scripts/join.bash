@@ -9,6 +9,21 @@
 if [[ -n ${TERM-} && -z ${KR_OFF+x}${__kr_asked-} ]]; then
   __kr_asked=1
   __kr_join() {
+    # Windows of programs that kr leaves alone, by the rules that it has too: nothing starts there,
+    # and nothing waits.
+    local rule is case=
+    shopt -q nocasematch || case=1
+    shopt -s nocasematch
+    for rule in {inside}; do
+      is=${rule%%=*}
+      is=${!is-}
+      [[ $rule == *=* ]] && rule=${rule#*=} || rule='?*'
+      # The rule may end in a `*`.
+      [[ $is == $rule ]] && break
+      rule=
+    done
+    [[ -z $case ]] || shopt -u nocasematch
+    [[ -z $rule ]] || return
     local kr={kr} session= login= int shell=$BASH
     # Git Bash: kr is a program of Windows, which goes by the file's whole name. (It calls itself
     # msys, and newer ones cygwin.)
