@@ -3,7 +3,7 @@
 //! Something on the screen that waits for a key, and no hook says what. `kr` shows a phone that
 //! piece of the screen once it has stood still, and types the key that a person presses on it.
 
-use crate::first_start;
+use crate::{first_start, screen};
 use kr_plugin::Cx;
 use kr_plugin::api::Card;
 use kr_plugin::text::dialog_keys;
@@ -42,14 +42,18 @@ impl Dialog {
         if self.told.as_ref() == Some(&new) {
             return;
         }
-        let shown = first_start::card(rows);
+        // `kr` types a key only while the rows of the card read as they did.
+        let mut shown = first_start::card(rows);
+        shown.retain(|at| !screen::turns(&rows[*at]));
         if shown.is_empty() {
             return;
         }
         let texts: Vec<_> = shown.iter().map(|at| rows[*at].as_str()).collect();
         let keys = dialog_keys(&texts);
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
-        cx.card(Some(Card { picture, rows, text: text.to_owned(), keys, only_back: cut }));
+        let text = text.to_owned();
+        let (says, types) = Default::default();
+        cx.card(Some(Card { picture, rows, says, text, keys, types, only_back: cut }));
         self.told = Some(new);
     }
 
