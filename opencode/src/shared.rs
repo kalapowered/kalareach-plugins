@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the parts that follow OpenCode share: the way to it, and what it does right now.
+
+use crate::api::Api;
+use crate::link::{Down, Told};
+use kr_plugin::Cx;
+use kr_plugin::api::{Message, On};
+use kr_plugin::sync::{mpsc, oneshot};
+use kr_plugin::time::{Duration, Instant, now, sleep};
+use serde_json::Value;
+use std::cell::{RefCell, RefMut};
+use std::collections::{HashMap, HashSet};
+
+/// How long a turn that was stopped may take to be over.
+const STOPS: Duration = Duration::from_secs(5);
+
+pub struct Shared {
+    pub cx: Cx,
+    state: RefCell<State>,
+    /// To the one in the terminal.
+    out: mpsc::UnboundedSender<Told>,
+    /// Tells the follower that we put another conversation on the screen.
+    show: mpsc::UnboundedSender<String>,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// When OpenCode came in front, in milliseconds since 1970.
+    pub came: u64,
+    /// The one in the terminal is there.
+    pub joined: bool,
+    /// The server, once that one has said where it is.
+    pub api: Option<Api>,
+    /// It is not up yet: all there is to do is to stop.
+    pub starting: bool,
+    /// The conversation on the screen, once there is one.
+    pub session: Option<String>,
+    /// The one that is about to take its place. What a person says goes there already.
+    pub next: Option<String>,
+    /// All that were on the screen, for what a phone still has of them.
+    pub shown: Vec<String>,
+    pub agent: String,
+    /// Provider and model.
+    pub model: Option<(String, String)>,
+    /// The conversations that are working right now.
+    pub busy: HashSet<String>,
+    /// The messages that are on their way to OpenCode, and whether a stop wants them back.
+    pub flying: HashMap<String, bool>,
+    /// What a stop takes out of OpenCode's queue, by its id: the message, until it is held.
+    pub taking: HashMap<String, Option<Message>>,
+    /// The conversations that "Interrupt and send" stops: what waits there stays for after the
+    /// new message.
+    pub replacing: HashSet<String>,
+    /// The commands that the server listed.
+    pub commands: Vec<Value>,
+    /// What commands that still run have printed, by the id of their row.
+    pub outputs: HashMap<String, String>,
+}
+
+impl State {
+    /// Where what a person says goes.
+    pub fn current(&self) -> Option<String> {
+        self.next.clone().or_else(|| self.session.clone())
+    }
+
+    /// The conversation on the screen works. Another one can too, in another tab.
+    pub fn working(&self) -> bool {
+        self.session.as_ref().is_some_and(|shown| self.busy.contains(shown))
+    }
+}
+
+impl Shared {
+    pub fn new(
+        cx: Cx,
+        out: mpsc::UnboundedSender<Told>,
+        show: mpsc::UnboundedSender<String>,
+    ) -> Shared {
+        let state = RefCell::new(State { came: now(), ..State::default() });
+        Shared { cx, state, out, show }
+    }
+
+    /// Never kept over an `await`, or while something else is called that asks for it.
+    pub fn state(&self) -> RefMut<'_, State> {
+        self.state.borrow_mut()
+    }
+
+    pub fn api(&self) -> Option<Api> {
+        self.state().api.clone()
+    }
+
+    pub fn session(&self) -> Option<String> {
+        self.state().session.clone()
+    }
+
+    /// Asks the one in the terminal for something. False if it doesn't have that now.
+    pub async fn ask(&self, on: On, down: Down) -> bool {
+        if !self.state().joined {
+            return false;
+        }
+        let (sent, went) = oneshot::channel();
+        self.out.send(Told { on, down, sent }).is_ok() && went.await.unwrap_or_default()
+    }
+
+    /// Follows a conversation from now on. What is said next goes there, also before we know more
+    /// of it.
+    pub fn follow(&self, session: &str) {
+        self.state().next = Some(session.to_owned());
+        let _ = self.show.send(session.to_owned());
+    }
+
+    /// OpenCode answers a stop at once and says a moment later that the turn is over. Waits for
+    /// that, though not for ever.
+    pub async fn stopped(&self, session: &str) {
+        let until = Instant::now() + STOPS;
+        while self.state().busy.contains(session) && Instant::now() < until {
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// "Interrupt and send" is about to stop this conversation.
+    pub fn replaces(&self, session: &str) {
+        let mut state = self.state();
+        if state.busy.contains(session) {
+            state.replacing.insert(session.to_owned());
+        }
+    }
+}

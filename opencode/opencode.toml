@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+interface = 1
+name = "OpenCode"
+order = 3
+
+[program]
+commands = ["opencode"]
+# npm's own file has another name on Windows: node_modules\@opencode\cli\bin\opencode.exe.
+packages = ["opencode-ai", "@opencode/cli"]
+folders = [".opencode/bin"]
+agent = true
+slow = true
+checkouts = [".local/share/opencode/worktree"]
+
+# These are used like any other command. `mini` is the small screen, so it isn't one of them.
+[[program.leaves]]
+first = [
+    "upgrade",
+    "update",
+    "machine",
+    "uninstall",
+    "acp",
+    "api",
+    "debug",
+    "auth",
+    "mcp",
+    "plugin",
+    "models",
+    "stats",
+    "run",
+    "session",
+    "service",
+    "reload",
+    "pair",
+    "serve",
+    "--help",
+    "-h",
+    "--version",
+    "-v",
+]
+
+[screen]
+events = true
+# Ctrl+C at its empty box closes it, so its Stop goes another way.
+stop = ""
+# Its offers at a limit, by their titles and words: on a short screen the buttons are off it, and
+# Enter still buys.
+buys = [
+    "free limit reached",
+    "go limit reached",
+    "subscribe to OpenCode Go for",
+    "OpenCode Go gives you",
+    "opencode.ai/go",
+]
+
+[stand_in]
+command = "opencode"
+proxy = true
+
+# With no room left to watch files, its server would wait for ever. Both names, because OpenCode
+# goes by the first of them that is set.
+[stand_in.unwatched]
+OPENCODE_FILEWATCHER_DISABLE = "1"
+OPENCODE_DISABLE_FILEWATCHER = "1"
+
+# The hooks and plugins of Pushary would ask on the phone what KalaReach asks already. The agent finds
+# no key and no file with one. Every other program has them as before.
+[session.hide]
+PUSHARY_API_KEY = "{none}"
+PUSHARY_CONFIG_FILE = "{root}/no-pushary"
+
+[allow]
+types = true
+run = [["--version"]]
+http = true
