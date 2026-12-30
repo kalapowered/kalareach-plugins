@@ -59,6 +59,11 @@ pub fn starts<'a>(method: &str, path: &'a str) -> Option<&'a str> {
     session(path).filter(|_| method == "POST" && starts_work(path))
 }
 
+/// The conversation whose work this request stops.
+pub fn stops<'a>(method: &str, path: &'a str) -> Option<&'a str> {
+    session(path).filter(|_| method == "POST" && path.ends_with("/interrupt"))
+}
+
 /// The conversation that a path is about.
 fn session(path: &str) -> Option<&str> {
     let rest = path
@@ -106,5 +111,6 @@ mod tests {
         assert_eq!(session("/api/session/active"), None);
         assert_eq!(starts("POST", "/api/session/ses_1a/prompt"), Some("ses_1a"));
         assert_eq!(starts("POST", "/api/session/ses_1a/model"), None);
+        assert_eq!(stops("POST", "/api/session/ses_1a/interrupt"), Some("ses_1a"));
     }
 }

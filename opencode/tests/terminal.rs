@@ -150,6 +150,24 @@ fn whatever_it_does_not_know_runs_plainly() {
 }
 
 #[test]
+fn it_runs_plainly_only_while_nothing_can_have_been_said() {
+    // The first screen may have said "hi" already when a phone picks another conversation.
+    let (mut kr, _) = drawn(&server::new(), &["--prompt", "hi"]);
+    kr.main_joins();
+    asks(&mut kr, 1, "GET /api/event", false);
+    kr.happened(Happened::Told, br#"{"kind":"show","session":"ses_2"}"#);
+    kr.side_ends(Side::Screen, 1);
+    assert!(matches!(last(&kr), Act::Leave { code: 1, .. }));
+    // Nor for somebody who pressed Ctrl+C before that.
+    let server = server::new();
+    server.borrow_mut().has.insert("/api/info".to_owned(), json!({ "version": "3.0.0" }));
+    let mut kr = typed(&server, &[]);
+    listens(&mut kr);
+    kr.happened(Happened::Signal { code: 130, gone: false }, &[]);
+    assert!(matches!(last(&kr), Act::Leave { code: 130, .. }));
+}
+
+#[test]
 fn a_slow_start_can_be_left() {
     let mut kr = typed(&server::new(), &[]);
     kr.main_joins();

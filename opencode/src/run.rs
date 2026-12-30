@@ -20,6 +20,8 @@ use std::rc::Rc;
 
 /// A start that takes longer than this is said to take its time.
 const SLOW: Duration = Duration::from_secs(2);
+/// A prompt that went on just before a stop is with the server by then, for the stop to stop it too.
+const ARRIVES: Duration = Duration::from_millis(200);
 /// How long the main process has to come and hear that plain OpenCode runs.
 const HEARS: Duration = Duration::from_secs(2);
 
@@ -59,8 +61,12 @@ pub async fn run(started: Started, place: StandIn) {
     }
 }
 
+/// `kr` starts the plain one only while nothing can have been said here: the first words would be said
+/// again. After that there is nothing left but to leave.
 async fn plain() {
-    let _ = act(Act::Plain, &[]).await;
+    if act(Act::Plain, &[]).await.is_err() {
+        leave(1, Some("OpenCode's screen didn't start. Type opencode to go on.")).await;
+    }
 }
 
 async fn leave(code: i32, text: Option<&str>) {
@@ -215,21 +221,26 @@ impl Run {
     /// Plain OpenCode has to run after all. A phone hears that before our end of the line is gone.
     async fn give_up(&mut self, why: &str) {
         warning!("plain OpenCode runs: {why}");
-        let other = version::other(&self.place.real, &self.place.folder).await;
+        let (real, folder) = (self.place.real.clone(), self.place.folder.clone());
+        // Which version it is takes a moment, and so does the main process. Nobody who leaves
+        // meanwhile, here or from a phone, gets a plain one.
+        let version = async move { version::other(&real, &folder).await };
         let until = sleep(HEARS);
-        kr_plugin::pin!(until);
-        while !self.joined {
+        kr_plugin::pin!(version, until);
+        let (mut other, mut waited) = (None, false);
+        while other.is_none() || !(self.joined || waited) {
             kr_plugin::select! {
+                biased;
                 event = self.events.next() => {
-                    // Stop from a phone counts too.
                     if let Next::End { code, .. } = self.happened(event) {
                         return leave(code, None).await;
                     }
                 }
-                () = &mut until => break,
+                found = &mut version, if other.is_none() => other = Some(found),
+                () = &mut until, if !waited => waited = true,
             }
         }
-        self.tell(&Up::Plain { other });
+        self.tell(&Up::Plain { other: other.flatten() });
         plain().await;
     }
 
@@ -258,10 +269,7 @@ impl Run {
                         };
                         // The screen waits for a server at the same place and goes on.
                         match self.arrived(&server).await {
-                            true => {
-                                self.prepare.restarted().await;
-                                Next::Go
-                            }
+                            true => Next::Go,
                             false => Next::Restart,
                         }
                     }
@@ -283,6 +291,7 @@ impl Run {
     /// Starts the server again after it ended by itself, a few times a minute at most. The person
     /// is heard while it comes.
     fn again(&mut self) -> Coming {
+        self.prepare.restarted();
         self.restarted.retain(|at| at.elapsed() < Duration::from_secs(60));
         let often = self.restarted.len() >= 3;
         self.restarted.push(Instant::now());
@@ -345,10 +354,17 @@ impl Run {
             }
         }
         let yes = Act::Let { head, pass: true };
-        let Some(session) = requests::starts(method, path) else { return tell(yes, &[]) };
-        let (prepare, session) = (self.prepare.clone(), session.to_owned());
+        let (starts, stops) = (requests::starts(method, path), requests::stops(method, path));
+        let Some(session) = starts.or(stops) else { return tell(yes, &[]) };
+        let (prepare, session, starts) =
+            (self.prepare.clone(), session.to_owned(), starts.is_some());
         spawn(async move {
-            prepare.session(&session).await;
+            // A stop doesn't overtake what was said before it: that would begin after the stop.
+            match starts {
+                true => prepare.session(&session).await,
+                false if prepare.settled(&session).await => sleep(ARRIVES).await,
+                false => {}
+            }
             tell(yes, &[]);
         });
     }
@@ -371,9 +387,7 @@ impl Run {
     async fn end(&mut self, code: i32, told: bool) {
         // A screen that gave up before it reached us: words that only the plain one takes. Not one
         // that the person stopped with Ctrl+C.
-        if !matches!(code, 0 | 130) && !told && !self.seen {
-            return plain().await;
-        }
+        let gave_up = !matches!(code, 0 | 130) && !told && !self.seen;
         // A computer that goes down sends other signals, and then nobody has left.
         if matches!(code, 0 | 130) && !told {
             self.tell(&Up::Left);
@@ -395,6 +409,9 @@ impl Run {
                 },
             }
         }
-        leave(code, None).await;
+        match gave_up {
+            true => plain().await,
+            false => leave(code, None).await,
+        }
     }
 }

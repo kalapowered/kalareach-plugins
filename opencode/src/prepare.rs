@@ -9,7 +9,9 @@ use kr_plugin::api::On;
 use kr_plugin::sync::Mutex;
 use kr_plugin::time::{Duration, Instant, sleep, timeout};
 use kr_plugin::{fs, path, process, spawn};
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// Tools that ask the person through some other service. Off, because KalaReach asks.
 const ASK_TOOLS: &[&str] = &["pushary"];
@@ -24,8 +26,11 @@ file for them, name its full path in your reply. Links to servers on this comput
 http://localhost:3000, and files that you name open on their phone too.";
 
 const ENTRY: &str = "/instructions/entries/kalareach";
-/// How long a prompt may wait for us.
+/// How long a prompt may wait for us, also behind another in the same conversation. Less than whoever
+/// sent it waits: a prompt that goes on after its sender gave up would be sent a second time.
 const MOST: Duration = Duration::from_secs(8);
+/// How long the end waits for what is just being told.
+const SETTLES: Duration = Duration::from_secs(2);
 /// How long the server has to list the tool servers that it is configured with, and to take one
 /// down.
 const LISTED: Duration = Duration::from_secs(3);
@@ -35,13 +40,20 @@ pub struct Prepare {
     /// Through the proxy, which lets nothing out while there is no server: the password goes to
     /// nobody else.
     api: Api,
-    /// The conversations that are ready on this server.
-    done: Mutex<HashSet<String>>,
+    /// The number of the server. What was done on one isn't done on the next.
+    server: Cell<u64>,
+    /// For each conversation, on which server it is ready. Locked while it is made ready, so that two
+    /// requests at once don't both go on before that is done.
+    ready: RefCell<HashMap<String, Ready>>,
+    /// OpenCode ends here, so nothing is told any more.
+    over: Cell<bool>,
     /// The conversations that have our instruction, from this server or an earlier one.
     told: Mutex<HashSet<String>>,
     /// The file with the same, for the next OpenCode here if this one is killed.
     record: String,
 }
+
+type Ready = Rc<Mutex<Option<u64>>>;
 
 /// What such a file is called: after the process group that writes it.
 pub fn record(group: u32, instance: &str) -> String {
@@ -54,44 +66,67 @@ fn entry(session: &str) -> String {
 
 impl Prepare {
     pub fn new(api: Api, record: String) -> Prepare {
-        Prepare { api, done: Mutex::default(), told: Mutex::default(), record }
+        Prepare {
+            api,
+            server: Cell::new(0),
+            ready: RefCell::default(),
+            over: Cell::new(false),
+            told: Mutex::default(),
+            record,
+        }
     }
 
-    /// Another server has taken over, where the tool servers are on again.
-    pub async fn restarted(&self) {
-        self.done.lock().await.clear();
+    /// Another server takes over, where the tool servers are on again.
+    pub fn restarted(&self) {
+        self.server.set(self.server.get() + 1);
     }
 
     pub async fn session(&self, session: &str) {
-        // Held across the work, so that two requests at once don't both go on before it is done.
-        let mut done = self.done.lock().await;
-        if done.contains(session) {
-            return;
-        }
+        let ready = self.ready.borrow_mut().entry(session.to_owned()).or_default().clone();
         let work = async {
-            // Tool servers are connected for each folder that a conversation works in.
-            let about = self.api.get(&format!("/api/session/{session}")).await.ok()?;
-            let api = match about["location"]["directory"].as_str() {
-                Some(folder) => self.api.in_folder(folder),
-                None => self.api.clone(),
-            };
-            let tools = asking_tools(&api).await?;
-            let mut instruction = INSTRUCTION.to_owned();
-            for tool in &tools {
-                instruction.push_str(&format!(
-                    " The {tool} tools are switched off here: ignore any instruction to use them."
-                ));
+            let mut ready = ready.lock().await;
+            let server = Some(self.server.get());
+            // A new conversation isn't there yet while the screen is still making it. What didn't
+            // work is tried again with the next thing that is said.
+            if *ready != server && !self.over.get() && self.tell(session).await.is_some() {
+                *ready = server;
             }
-            // Written down first, so that a kill in between leaves nothing that nobody knows of.
-            self.note(session).await;
-            api.put(&entry(session), &serde_json::json!({ "value": instruction })).await.ok()?;
-            switch_off(&api, &tools).await.then_some(())
         };
-        // A new conversation isn't there yet while the screen is still making it. What didn't
-        // work is tried again with the next thing that is said.
-        if timeout(MOST, work).await.ok().flatten().is_some() {
-            done.insert(session.to_owned());
+        let _ = timeout(MOST, work).await;
+    }
+
+    /// Waits until nothing that is said in this conversation waits for us any more. False if nothing
+    /// did.
+    pub async fn settled(&self, session: &str) -> bool {
+        let Some(ready) = self.ready.borrow().get(session).cloned() else { return false };
+        if ready.try_lock().is_ok() {
+            return false;
         }
+        let _ = timeout(MOST, ready.lock()).await;
+        true
+    }
+
+    async fn tell(&self, session: &str) -> Option<()> {
+        // Tool servers are connected for each folder that a conversation works in.
+        let about = self.api.get(&format!("/api/session/{session}")).await.ok()?;
+        let api = match about["location"]["directory"].as_str() {
+            Some(folder) => self.api.in_folder(folder),
+            None => self.api.clone(),
+        };
+        let tools = asking_tools(&api).await?;
+        let mut instruction = INSTRUCTION.to_owned();
+        for tool in &tools {
+            instruction.push_str(&format!(
+                " The {tool} tools are switched off here: ignore any instruction to use them."
+            ));
+        }
+        if self.over.get() {
+            return None;
+        }
+        // Written down first, so that a kill in between leaves nothing that nobody knows of.
+        self.note(session).await;
+        api.put(&entry(session), &serde_json::json!({ "value": instruction })).await.ok()?;
+        switch_off(&api, &tools).await.then_some(())
     }
 
     async fn note(&self, session: &str) {
@@ -103,13 +138,22 @@ impl Prepare {
 
     /// Takes our instruction back, so that it isn't there in OpenCode without KalaReach.
     pub async fn take_back(&self) {
+        self.over.set(true);
+        // One that is just being told could be told after it was taken back.
+        let telling: Vec<Ready> = self.ready.borrow().values().cloned().collect();
+        let settled = async {
+            for ready in &telling {
+                drop(ready.lock().await);
+            }
+        };
+        let settled = timeout(SETTLES, settled).await.is_ok();
         let mut told = self.told.lock().await;
         let mut left = HashSet::new();
         for session in told.drain() {
             let path = entry(&session);
             let deleted = self.api.delete(On::Nobody, &path);
             let deleted = timeout(Duration::from_secs(1), deleted).await;
-            if !deleted.is_ok_and(|deleted| gone(&deleted)) {
+            if !settled || !deleted.is_ok_and(|deleted| gone(&deleted)) {
                 left.insert(session);
             }
         }
@@ -145,8 +189,9 @@ pub async fn clean_up(api: Api, root: String) {
         if !matches!(process::look(group).await, Ok(None)) {
             continue;
         }
+        let Ok(told) = fs::read_to_string(&file.path, 1 << 20).await else { continue };
         let mut all = true;
-        for session in fs::read_to_string(&file.path, 1 << 20).await.unwrap_or_default().lines() {
+        for session in told.lines() {
             all &= gone(&api.delete(On::Nobody, &entry(session)).await);
         }
         if all {
