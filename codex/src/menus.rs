@@ -302,7 +302,7 @@ pub fn works(rows: &[String], cursor: Option<usize>, title: Option<&str>) -> boo
     }
     // It spins and offers to queue also until its tool servers have started. One that never does
     // takes a minute, and Codex takes words all that time.
-    if is_new(rows, cursor) {
+    if is_new(rows, cursor) || is_over(rows, cursor) {
         return false;
     }
     // The offer to queue stands below the box, whose words may say the same.
@@ -318,6 +318,20 @@ fn is_new(rows: &[String], cursor: Option<usize>) -> bool {
     let heading = above.iter().rposition(|row| row.contains(">_ OpenAI Codex"));
     let said = |row: &String| row.starts_with(['›', '»', '•', '◦', '■', '⚠', '✗', '✔', '>']);
     heading.is_some_and(|at| !above[at + 1..].iter().any(said))
+}
+
+/// Whether the last thing above the box says how long a turn took: "Worked for 3s • 7:46 PM".
+fn is_over(rows: &[String], cursor: Option<usize>) -> bool {
+    let Some(at) = the_box(rows, cursor) else { return false };
+    let line = |c: char| c == '─' || c.is_whitespace();
+    let last =
+        rows[..at].iter().rev().map(|row| row.trim_matches(line)).find(|row| !row.is_empty());
+    let took = last.and_then(|row| row.strip_prefix("Worked for "));
+    took.is_some_and(|took| {
+        let first = took.split_whitespace().next().unwrap_or_default();
+        let (number, unit) = first.split_at(first.len().saturating_sub(1));
+        number.parse::<u32>().is_ok() && ["s", "m", "h"].contains(&unit)
+    })
 }
 
 /// Whether Codex's box holds these words and nothing before them, so that Enter sends them and
@@ -529,6 +543,13 @@ mod tests {
         assert!(works(&starts, Some(2), Some("[ ! ] Action Required | work")));
         let turn = rows(&format!("{new}› fix it\n\n› and\n  gpt-6 · ~/work"));
         assert!(works(&turn, Some(4), Some("⠹ work")));
+        let line = "─".repeat(20);
+        let over =
+            format!("› fix it\n• Done.\n\n  Worked for 3s • 7:46 PM\n\n{line}\n› and\n  gpt-6");
+        assert!(!works(&rows(&over), Some(6), Some("⠹ work")));
+        let next =
+            rows(&format!("• Done.\n  Worked for 3s • 7:46 PM\n› more\n{line}\n› \n  gpt-6"));
+        assert!(works(&next, Some(4), Some("⠹ work")));
         assert!(!works(&rows("• Done. Press esc to leave.\n\n› "), Some(2), Some("work")));
         // Words in the box that say the same.
         assert!(!works(&rows("› how do I get\n  to queue message\n  gpt-6"), Some(1), None));
