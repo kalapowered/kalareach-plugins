@@ -115,6 +115,10 @@ pub fn card(view: &View, waits: &str) -> Option<Card> {
     } else if let Some(digit) = confirms(&rows) {
         let enter = "enter".to_owned();
         card.types = [(digit.to_string(), vec![digit.to_string(), enter])].into();
+    } else if waits == UPDATE && card.keys.iter().any(|key| key.parse::<u8>().is_ok()) {
+        // Its mark stands on the update when it comes up, and somebody who only wants it gone would
+        // take that with Enter. Each choice has a button of its own.
+        card.keys.retain(|key| !["enter", "up", "down", "left", "right"].contains(&&**key));
     }
     Some(card)
 }

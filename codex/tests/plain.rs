@@ -168,6 +168,19 @@ fn a_menu_has_a_card_and_takes_no_words() {
 }
 
 #[test]
+fn enter_on_a_phone_starts_no_update() {
+    let mut kr = codex();
+    // As Codex 0.180.0 draws it.
+    let offer = "\n  Update available · 0.180.0 → 9.9.9\n  Release notes: \
+        https://github.com/openai/codex/releases/latest\n\n› 1. Update now (runs `npm install -g \
+        @openai/codex`)\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip";
+    kr.draw(offer);
+    kr.change(|screen| (screen.cursor, screen.cursor_shown) = ((28, 1), false));
+    let card = kr.card.as_ref().expect("a card");
+    assert_eq!(card.keys, ["esc", "1", "2", "3"], "the mark stands on the update");
+}
+
+#[test]
 fn no_enter_once_a_question_is_there_instead() {
     let mut kr = codex();
     let wish = kr.say("fix it");
