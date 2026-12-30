@@ -176,6 +176,12 @@ fn a_phone_answers_only_with_what_was_offered() {
         always.push(choice("ever"));
     }
     assert!(permission.takes(&always("ever")) && !permission.takes(&always("never")));
+    // Nobody says yes to what they can't see whole.
+    if let AskWhat::Permission { partly, .. } = &mut permission {
+        *partly = true;
+    }
+    assert!(!permission.takes(&YES) && permission.takes(&Answer::Deny { say: None }));
+    assert!(!self::permission("make \u{8}install").takes(&YES));
     let in_terminal = AskWhat::InTerminal { text: "Look".into() };
     assert!(!in_terminal.takes(&YES) && !in_terminal.takes(&Answer::Deny { say: None }));
 }

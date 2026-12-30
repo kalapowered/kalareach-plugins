@@ -268,13 +268,22 @@ pub enum AskWhat {
 impl AskWhat {
     /// Whether this answers it with nothing that wasn't offered. The host lets no other answer
     /// through, and leaves the question open. A person can say No to anything that a phone answers,
-    /// and leave out some of several questions.
+    /// and leave out some of several questions. They can't say Yes to what no phone shows whole, as
+    /// with control characters in it.
     pub fn takes(&self, answer: &Answer) -> bool {
         match (self, answer) {
             (AskWhat::InTerminal { .. }, _) => false,
             (_, Answer::Deny { .. }) => true,
-            (AskWhat::Permission { always, .. }, Answer::Allow { always: picked }) => {
-                picked.iter().all(|picked| always.iter().any(|one| one.id == *picked))
+            (
+                AskWhat::Permission { detail, diff, always, partly, .. },
+                Answer::Allow { always: picked },
+            ) => {
+                let unseen = |c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+                let whole = |text: &String| !text.contains(unseen);
+                !partly
+                    && whole(detail)
+                    && diff.iter().all(whole)
+                    && picked.iter().all(|picked| always.iter().any(|one| one.id == *picked))
             }
             (AskWhat::Question { questions }, Answer::Replies { replies }) => {
                 let once = |(at, reply): (usize, &QuestionReply)| {
