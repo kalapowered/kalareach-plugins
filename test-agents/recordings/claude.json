@@ -1,0 +1,3007 @@
+{
+ "process": {
+  "pid": 8589,
+  "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+  "cwd": "/home/me/rec/answers",
+  "startedAt": 1767225600485,
+  "version": "2.1.358",
+  "kind": "interactive",
+  "name": "answers-c4",
+  "nameSource": "derived"
+ },
+ "hook": {
+  "SessionStart": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "hook_event_name": "SessionStart",
+   "source": "startup",
+   "model": "claude-haiku-5-5"
+  },
+  "SessionStart/startup": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "hook_event_name": "SessionStart",
+   "source": "startup",
+   "model": "claude-haiku-5-5"
+  },
+  "UserPromptSubmit": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "Read tides.py."
+  },
+  "PreToolUse": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "find /home/me/rec/answers -name tides.py -not -path '*/node_modules/*' 2>/dev/null",
+    "description": "Locate tides.py in the working directory"
+   },
+   "tool_use_id": "toolu_01449gxHyLj6bYTYL2JY6iPS"
+  },
+  "PreToolUse/Bash": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "find /home/me/rec/answers -name tides.py -not -path '*/node_modules/*' 2>/dev/null",
+    "description": "Locate tides.py in the working directory"
+   },
+   "tool_use_id": "toolu_01449gxHyLj6bYTYL2JY6iPS"
+  },
+  "PostToolUse": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "find /home/me/rec/answers -name tides.py -not -path '*/node_modules/*' 2>/dev/null",
+    "description": "Locate tides.py in the working directory"
+   },
+   "tool_response": {
+    "stdout": "/home/me/rec/answers/tides.py",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+   },
+   "tool_use_id": "toolu_01449gxHyLj6bYTYL2JY6iPS",
+   "duration_ms": 34
+  },
+  "PostToolUse/Bash": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "find /home/me/rec/answers -name tides.py -not -path '*/node_modules/*' 2>/dev/null",
+    "description": "Locate tides.py in the working directory"
+   },
+   "tool_response": {
+    "stdout": "/home/me/rec/answers/tides.py",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+   },
+   "tool_use_id": "toolu_01449gxHyLj6bYTYL2JY6iPS",
+   "duration_ms": 34
+  },
+  "PreToolUse/Read": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/me/rec/answers/tides.py"
+   },
+   "tool_use_id": "toolu_019rzMTTDewf2Dy85XPfTgPt"
+  },
+  "PostToolUse/Read": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/me/rec/answers/tides.py"
+   },
+   "tool_response": {
+    "type": "text",
+    "file": {
+     "filePath": "/home/me/rec/answers/tides.py",
+     "content": "def tide(hour):\n    return 2 + hour % 12\n\n\ndef name():\n    return 'tides'\n",
+     "numLines": 7,
+     "startLine": 1,
+     "totalLines": 7
+    }
+   },
+   "tool_use_id": "toolu_019rzMTTDewf2Dy85XPfTgPt",
+   "duration_ms": 14
+  },
+  "MessageDisplay": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "hook_event_name": "MessageDisplay",
+   "turn_id": "2eb417a8-1531-4ea9-9dda-6a44a697c2c0",
+   "message_id": "b2106327-ed89-4338-a690-254e196f5c5b",
+   "index": 0,
+   "final": false,
+   "delta": "`tides.py` is a small module with two functions."
+  },
+  "Stop": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "`tides.py` is a small module with two functions.",
+   "background_tasks": [],
+   "session_crons": []
+  },
+  "SessionEnd": {
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-answers/9c433358-370f-48ee-b233-d85c0642b448.jsonl",
+   "cwd": "/home/me/rec/answers",
+   "prompt_id": "ad5df19a-6542-4eab-a7c3-ff047546f9cd",
+   "hook_event_name": "SessionEnd",
+   "reason": "prompt_input_exit"
+  },
+  "SessionStart/fork": {
+   "session_id": "e145a13c-c133-43bf-8c85-34567fc122e9",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-background/e145a13c-c133-43bf-8c85-34567fc122e9.jsonl",
+   "cwd": "/home/me/rec/background",
+   "hook_event_name": "SessionStart",
+   "source": "fork",
+   "seconds_since_last_response": 1,
+   "context_tokens": 19764,
+   "prompt_cache_likely_expired": false,
+   "estimated_cache_write_usd": 0.0025
+  },
+  "PermissionRequest": {
+   "session_id": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-behind-a-question/2f5bed6c-98b4-40c9-8255-37b4cfe1ff59.jsonl",
+   "cwd": "/home/me/rec/behind_a_question",
+   "prompt_id": "a1a178d9-da3f-45b4-b182-de686f089113",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "touch one.txt",
+    "description": "Create empty file one.txt in the working directory"
+   },
+   "permission_suggestions": [
+    {
+     "type": "addDirectories",
+     "directories": [
+      "/home/me/rec/behind_a_question"
+     ],
+     "destination": "session"
+    },
+    {
+     "type": "setMode",
+     "mode": "acceptEdits",
+     "destination": "session"
+    }
+   ]
+  },
+  "PermissionRequest/Bash": {
+   "session_id": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-behind-a-question/2f5bed6c-98b4-40c9-8255-37b4cfe1ff59.jsonl",
+   "cwd": "/home/me/rec/behind_a_question",
+   "prompt_id": "a1a178d9-da3f-45b4-b182-de686f089113",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "touch one.txt",
+    "description": "Create empty file one.txt in the working directory"
+   },
+   "permission_suggestions": [
+    {
+     "type": "addDirectories",
+     "directories": [
+      "/home/me/rec/behind_a_question"
+     ],
+     "destination": "session"
+    },
+    {
+     "type": "setMode",
+     "mode": "acceptEdits",
+     "destination": "session"
+    }
+   ]
+  },
+  "PostToolUseFailure": {
+   "session_id": "48779d90-dae1-4d19-93a5-a6b84f140477",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-command-fails/48779d90-dae1-4d19-93a5-a6b84f140477.jsonl",
+   "cwd": "/home/me/rec/command_fails",
+   "prompt_id": "41bf7d41-de49-48ef-8605-77c88307cd68",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUseFailure",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "false",
+    "description": "Run false (exits with status 1)"
+   },
+   "tool_use_id": "toolu_01UeHzJ5AyW9ghRqP6JisP6b",
+   "error": "Exit code 1",
+   "is_interrupt": false,
+   "duration_ms": 25
+  },
+  "PostToolUseFailure/Bash": {
+   "session_id": "48779d90-dae1-4d19-93a5-a6b84f140477",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-command-fails/48779d90-dae1-4d19-93a5-a6b84f140477.jsonl",
+   "cwd": "/home/me/rec/command_fails",
+   "prompt_id": "41bf7d41-de49-48ef-8605-77c88307cd68",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUseFailure",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "false",
+    "description": "Run false (exits with status 1)"
+   },
+   "tool_use_id": "toolu_01UeHzJ5AyW9ghRqP6JisP6b",
+   "error": "Exit code 1",
+   "is_interrupt": false,
+   "duration_ms": 25
+  },
+  "SessionStart/clear": {
+   "session_id": "6f1e06d0-4d6d-44f6-bed0-689419e5434c",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-conversations/6f1e06d0-4d6d-44f6-bed0-689419e5434c.jsonl",
+   "cwd": "/home/me/rec/conversations",
+   "hook_event_name": "SessionStart",
+   "source": "clear"
+  },
+  "SessionStart/resume": {
+   "session_id": "8d327278-924b-4bf8-973a-da0b93def152",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-conversations/8d327278-924b-4bf8-973a-da0b93def152.jsonl",
+   "cwd": "/home/me/rec/conversations",
+   "prompt_id": "abf7b7f6-7765-4271-bb6e-b0dfbebbc9e7",
+   "hook_event_name": "SessionStart",
+   "source": "resume",
+   "model": "claude-haiku-5-5",
+   "seconds_since_last_response": 5,
+   "context_tokens": 19768,
+   "prompt_cache_likely_expired": false,
+   "estimated_cache_write_usd": 0.0025
+  },
+  "SubagentStop": {
+   "session_id": "8d327278-924b-4bf8-973a-da0b93def152",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-conversations/8d327278-924b-4bf8-973a-da0b93def152.jsonl",
+   "cwd": "/home/me/rec/conversations",
+   "prompt_id": "b76a1a34-2737-4477-997e-2c6eecbb1f0d",
+   "permission_mode": "default",
+   "agent_id": "a00226e014f5ed76d",
+   "agent_type": "",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "SubagentStop",
+   "stop_hook_active": false,
+   "agent_transcript_path": "/home/me/.claude/projects/-home-me-rec-conversations/8d327278-924b-4bf8-973a-da0b93def152/subagents/agent-a00226e014f5ed76d.jsonl",
+   "last_assistant_message": "<summary>\nIn short.\n</summary>",
+   "background_tasks": [],
+   "session_crons": []
+  },
+  "SessionStart/compact": {
+   "session_id": "8d327278-924b-4bf8-973a-da0b93def152",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-conversations/8d327278-924b-4bf8-973a-da0b93def152.jsonl",
+   "cwd": "/home/me/rec/conversations",
+   "prompt_id": "b76a1a34-2737-4477-997e-2c6eecbb1f0d",
+   "hook_event_name": "SessionStart",
+   "source": "compact",
+   "model": "claude-haiku-5-5"
+  },
+  "PreToolUse/Edit": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/tides.py",
+    "old_string": "    return 'tides'",
+    "new_string": "    return 'sea tides'",
+    "replace_all": false
+   },
+   "tool_use_id": "toolu_01DZDcuzmhPwMyp4sEouAGYF"
+  },
+  "PermissionRequest/Edit": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/tides.py",
+    "old_string": "    return 'tides'",
+    "new_string": "    return 'sea tides'",
+    "replace_all": false
+   },
+   "permission_suggestions": [
+    {
+     "type": "setMode",
+     "mode": "acceptEdits",
+     "destination": "session"
+    }
+   ]
+  },
+  "PostToolUse/Edit": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/tides.py",
+    "old_string": "    return 'tides'",
+    "new_string": "    return 'sea tides'",
+    "replace_all": false
+   },
+   "tool_response": {
+    "filePath": "/home/me/rec/edits/tides.py",
+    "oldString": "    return 'tides'",
+    "newString": "    return 'sea tides'",
+    "originalFile": "def tide(hour):\n    return 2 + hour % 12\n\n\ndef name():\n    return 'tides'\n",
+    "structuredPatch": [
+     {
+      "oldStart": 3,
+      "oldLines": 4,
+      "newStart": 3,
+      "newLines": 4,
+      "lines": [
+       " ",
+       " ",
+       " def name():",
+       "-    return 'tides'",
+       "+    return 'sea tides'"
+      ]
+     }
+    ],
+    "userModified": false,
+    "replaceAll": false
+   },
+   "tool_use_id": "toolu_01DZDcuzmhPwMyp4sEouAGYF",
+   "duration_ms": 23
+  },
+  "PreToolUse/Write": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/notes.md",
+    "content": "High water\n"
+   },
+   "tool_use_id": "toolu_01BfsbsFozXtd38ybgJhQf4o"
+  },
+  "PermissionRequest/Write": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/notes.md",
+    "content": "High water\n"
+   },
+   "permission_suggestions": [
+    {
+     "type": "setMode",
+     "mode": "acceptEdits",
+     "destination": "session"
+    }
+   ]
+  },
+  "PostToolUse/Write": {
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-edits/682ebbbd-4f00-4dd8-a496-6eb60b14909d.jsonl",
+   "cwd": "/home/me/rec/edits",
+   "prompt_id": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "/home/me/rec/edits/notes.md",
+    "content": "High water\n"
+   },
+   "tool_response": {
+    "type": "create",
+    "filePath": "/home/me/rec/edits/notes.md",
+    "content": "High water\n",
+    "structuredPatch": [],
+    "originalFile": null,
+    "userModified": false
+   },
+   "tool_use_id": "toolu_01BfsbsFozXtd38ybgJhQf4o",
+   "duration_ms": 28
+  },
+  "Interrupt": {
+   "session_id": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-esc-at-once/69770be6-4af9-405a-a914-a8f0119138f6.jsonl",
+   "cwd": "/home/me/rec/esc_at_once",
+   "prompt_id": "10770720-9e7c-4d5b-9907-fd6d8dd70412",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Interrupt",
+   "source": "user",
+   "reason": "stop",
+   "via": "terminal"
+  },
+  "Interrupt/user": {
+   "session_id": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-esc-at-once/69770be6-4af9-405a-a914-a8f0119138f6.jsonl",
+   "cwd": "/home/me/rec/esc_at_once",
+   "prompt_id": "10770720-9e7c-4d5b-9907-fd6d8dd70412",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Interrupt",
+   "source": "user",
+   "reason": "stop",
+   "via": "terminal"
+  },
+  "PostModelSwitch": {
+   "session_id": "f778b154-f8f0-4eda-9a86-25a409946029",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-model/f778b154-f8f0-4eda-9a86-25a409946029.jsonl",
+   "cwd": "/home/me/rec/model",
+   "prompt_id": "4a7e6e08-d717-42ef-a25d-51c82cc3b65f",
+   "hook_event_name": "PostModelSwitch",
+   "from_model": "claude-opus-5-6",
+   "to_model": "claude-haiku-5-5",
+   "requested_model": "haiku",
+   "source": "picker",
+   "context_tokens": 0,
+   "prompt_cache_warm": false,
+   "cache_ttl": "5m",
+   "estimated_cache_write_usd": 0,
+   "pricing": "catalog"
+  },
+  "PostModelSwitch/picker": {
+   "session_id": "f778b154-f8f0-4eda-9a86-25a409946029",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-model/f778b154-f8f0-4eda-9a86-25a409946029.jsonl",
+   "cwd": "/home/me/rec/model",
+   "prompt_id": "4a7e6e08-d717-42ef-a25d-51c82cc3b65f",
+   "hook_event_name": "PostModelSwitch",
+   "from_model": "claude-opus-5-6",
+   "to_model": "claude-haiku-5-5",
+   "requested_model": "haiku",
+   "source": "picker",
+   "context_tokens": 0,
+   "prompt_cache_warm": false,
+   "cache_ttl": "5m",
+   "estimated_cache_write_usd": 0,
+   "pricing": "catalog"
+  },
+  "PostModelSwitch/auto": {
+   "session_id": "685a2210-5d71-4734-ad3e-cc7b7b46905b",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-modes/685a2210-5d71-4734-ad3e-cc7b7b46905b.jsonl",
+   "cwd": "/home/me/rec/modes",
+   "hook_event_name": "PostModelSwitch",
+   "from_model": "claude-haiku-5-5",
+   "to_model": "claude-sonnet-5-6",
+   "requested_model": null,
+   "source": "auto",
+   "context_tokens": 0,
+   "prompt_cache_warm": false,
+   "cache_ttl": "5m",
+   "estimated_cache_write_usd": 0,
+   "pricing": "catalog"
+  },
+  "StopFailure": {
+   "session_id": "b3c50cec-15c1-465d-a749-d3654b3067ae",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-no-answer/b3c50cec-15c1-465d-a749-d3654b3067ae.jsonl",
+   "cwd": "/home/me/rec/no_answer",
+   "prompt_id": "7873f55d-cb32-4e4b-956d-40ca125d64ba",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "StopFailure",
+   "error": "unknown",
+   "last_assistant_message": "API Error: 400 This request is not allowed."
+  },
+  "PreToolUse/ToolSearch": {
+   "session_id": "469c684b-f402-400a-a46e-6b34c4563d36",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-notebook/469c684b-f402-400a-a46e-6b34c4563d36.jsonl",
+   "cwd": "/home/me/rec/notebook",
+   "prompt_id": "51913899-2826-4841-bb18-2d144e22c545",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "ToolSearch",
+   "tool_input": {
+    "query": "select:NotebookEdit",
+    "max_results": 5
+   },
+   "tool_use_id": "toolu_01AmiEergbFVbD736V2JrKVH"
+  },
+  "PostToolUse/ToolSearch": {
+   "session_id": "469c684b-f402-400a-a46e-6b34c4563d36",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-notebook/469c684b-f402-400a-a46e-6b34c4563d36.jsonl",
+   "cwd": "/home/me/rec/notebook",
+   "prompt_id": "51913899-2826-4841-bb18-2d144e22c545",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "ToolSearch",
+   "tool_input": {
+    "query": "select:NotebookEdit",
+    "max_results": 5
+   },
+   "tool_response": {
+    "matches": [
+     "NotebookEdit"
+    ],
+    "query": "select:NotebookEdit",
+    "total_deferred_tools": 14
+   },
+   "tool_use_id": "toolu_01AmiEergbFVbD736V2JrKVH",
+   "duration_ms": 2
+  },
+  "PreToolUse/NotebookEdit": {
+   "session_id": "469c684b-f402-400a-a46e-6b34c4563d36",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-notebook/469c684b-f402-400a-a46e-6b34c4563d36.jsonl",
+   "cwd": "/home/me/rec/notebook",
+   "prompt_id": "51913899-2826-4841-bb18-2d144e22c545",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "NotebookEdit",
+   "tool_input": {
+    "notebook_path": "/home/me/rec/notebook/tides.ipynb",
+    "cell_id": "tide-1",
+    "new_source": "print('high')"
+   },
+   "tool_use_id": "toolu_01FuKCL53iyQK1CjPnALYWyp"
+  },
+  "PermissionRequest/NotebookEdit": {
+   "session_id": "469c684b-f402-400a-a46e-6b34c4563d36",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-notebook/469c684b-f402-400a-a46e-6b34c4563d36.jsonl",
+   "cwd": "/home/me/rec/notebook",
+   "prompt_id": "51913899-2826-4841-bb18-2d144e22c545",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "NotebookEdit",
+   "tool_input": {
+    "notebook_path": "/home/me/rec/notebook/tides.ipynb",
+    "cell_id": "tide-1",
+    "new_source": "print('high')"
+   },
+   "permission_suggestions": [
+    {
+     "type": "setMode",
+     "mode": "acceptEdits",
+     "destination": "session"
+    }
+   ]
+  },
+  "PostToolUse/NotebookEdit": {
+   "session_id": "469c684b-f402-400a-a46e-6b34c4563d36",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-notebook/469c684b-f402-400a-a46e-6b34c4563d36.jsonl",
+   "cwd": "/home/me/rec/notebook",
+   "prompt_id": "51913899-2826-4841-bb18-2d144e22c545",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "NotebookEdit",
+   "tool_input": {
+    "notebook_path": "/home/me/rec/notebook/tides.ipynb",
+    "cell_id": "tide-1",
+    "new_source": "print('high')"
+   },
+   "tool_response": {
+    "new_source": "print('high')",
+    "old_source": "print('low')",
+    "old_cell_type": "code",
+    "cell_type": "code",
+    "language": "python",
+    "edit_mode": "replace",
+    "cell_id": "tide-1",
+    "error": "",
+    "notebook_path": "/home/me/rec/notebook/tides.ipynb",
+    "original_file": "{\"cells\": [{\"cell_type\": \"code\", \"id\": \"tide-1\", \"metadata\": {}, \"execution_count\": null, \"outputs\": [], \"source\": [\"print('low')\"]}], \"metadata\": {\"kernelspec\": {\"name\": \"python3\", \"display_name\": \"Python 3\"}}, \"nbformat\": 4, \"nbformat_minor\": 5}",
+    "updated_file": "{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",\n   \"id\": \"tide-1\",\n   \"metadata\": {},\n   \"execution_count\": null,\n   \"outputs\": [],\n   \"source\": \"print('high')\"\n  }\n ],\n \"metadata\": {\n  \"kernelspec\": {\n   \"name\": \"python3\",\n   \"display_name\": \"Python 3\"\n  }\n },\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}"
+   },
+   "tool_use_id": "toolu_01FuKCL53iyQK1CjPnALYWyp",
+   "duration_ms": 18
+  },
+  "Interrupt/system": {
+   "session_id": "0dc9dd92-a4ae-4e2f-b493-14a427f7d8e6",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-plain-no/0dc9dd92-a4ae-4e2f-b493-14a427f7d8e6.jsonl",
+   "cwd": "/home/me/rec/plain_no",
+   "prompt_id": "2caf02c0-979f-4311-b014-9c00377feea7",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "Interrupt",
+   "source": "system",
+   "reason": "permission_denied"
+  },
+  "PreToolUse/ExitPlanMode": {
+   "session_id": "c8467b8b-7dd7-459d-aaac-1077837f3da5",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-plan/c8467b8b-7dd7-459d-aaac-1077837f3da5.jsonl",
+   "cwd": "/home/me/rec/plan",
+   "prompt_id": "29769d81-681a-437a-84e4-c6bb997db89f",
+   "permission_mode": "plan",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-sonnet-5-6",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "ExitPlanMode",
+   "tool_input": {
+    "plan": "Context: you asked for a function low() in tides.py that returns 2.",
+    "planFilePath": "/home/me/.claude/plans/plan-to-add-a-crystalline-blum.md"
+   },
+   "tool_use_id": "toolu_018NuqVC7jBts8cQS121w9xX"
+  },
+  "PermissionRequest/ExitPlanMode": {
+   "session_id": "c8467b8b-7dd7-459d-aaac-1077837f3da5",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-plan/c8467b8b-7dd7-459d-aaac-1077837f3da5.jsonl",
+   "cwd": "/home/me/rec/plan",
+   "prompt_id": "29769d81-681a-437a-84e4-c6bb997db89f",
+   "permission_mode": "plan",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-sonnet-5-6",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "ExitPlanMode",
+   "tool_input": {
+    "plan": "Context: you asked for a function low() in tides.py that returns 2.",
+    "planFilePath": "/home/me/.claude/plans/plan-to-add-a-crystalline-blum.md"
+   }
+  },
+  "PostToolUse/ExitPlanMode": {
+   "session_id": "c8467b8b-7dd7-459d-aaac-1077837f3da5",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-plan/c8467b8b-7dd7-459d-aaac-1077837f3da5.jsonl",
+   "cwd": "/home/me/rec/plan",
+   "prompt_id": "29769d81-681a-437a-84e4-c6bb997db89f",
+   "permission_mode": "acceptEdits",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-sonnet-5-6",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "ExitPlanMode",
+   "tool_input": {},
+   "tool_response": {
+    "plan": "Context: you asked for a function in tides.py that returns 2, now named ebb().",
+    "isAgent": false,
+    "filePath": "/home/me/.claude/plans/plan-to-add-a-crystalline-blum.md"
+   },
+   "tool_use_id": "toolu_01VT8y5WkwUrFzQ4o9SH6PCd",
+   "duration_ms": 1
+  },
+  "PreToolUse/AskUserQuestion": {
+   "session_id": "4536a6e0-1cc2-4b3c-af99-fcc8e795dafa",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-question/4536a6e0-1cc2-4b3c-af99-fcc8e795dafa.jsonl",
+   "cwd": "/home/me/rec/question",
+   "prompt_id": "bdd74fa6-c81a-42cd-81b0-94c238e31357",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which colour do you like?",
+      "header": "Colour",
+      "options": [
+       {
+        "label": "Red",
+        "description": "Red"
+       },
+       {
+        "label": "Green",
+        "description": "Green"
+       },
+       {
+        "label": "Blue",
+        "description": "Blue"
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   },
+   "tool_use_id": "toolu_01WDrVTo2NA5DutATtTEtBjN"
+  },
+  "PermissionRequest/AskUserQuestion": {
+   "session_id": "4536a6e0-1cc2-4b3c-af99-fcc8e795dafa",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-question/4536a6e0-1cc2-4b3c-af99-fcc8e795dafa.jsonl",
+   "cwd": "/home/me/rec/question",
+   "prompt_id": "bdd74fa6-c81a-42cd-81b0-94c238e31357",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PermissionRequest",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which colour do you like?",
+      "header": "Colour",
+      "options": [
+       {
+        "label": "Red",
+        "description": "Red"
+       },
+       {
+        "label": "Green",
+        "description": "Green"
+       },
+       {
+        "label": "Blue",
+        "description": "Blue"
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  },
+  "PostToolUse/AskUserQuestion": {
+   "session_id": "4536a6e0-1cc2-4b3c-af99-fcc8e795dafa",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-question/4536a6e0-1cc2-4b3c-af99-fcc8e795dafa.jsonl",
+   "cwd": "/home/me/rec/question",
+   "prompt_id": "bdd74fa6-c81a-42cd-81b0-94c238e31357",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which colour do you like?",
+      "header": "Colour",
+      "options": [
+       {
+        "label": "Red",
+        "description": "Red"
+       },
+       {
+        "label": "Green",
+        "description": "Green"
+       },
+       {
+        "label": "Blue",
+        "description": "Blue"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which colour do you like?": "Green"
+    }
+   },
+   "tool_response": {
+    "questions": [
+     {
+      "question": "Which colour do you like?",
+      "header": "Colour",
+      "options": [
+       {
+        "label": "Red",
+        "description": "Red"
+       },
+       {
+        "label": "Green",
+        "description": "Green"
+       },
+       {
+        "label": "Blue",
+        "description": "Blue"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which colour do you like?": "Green"
+    }
+   },
+   "tool_use_id": "toolu_01WDrVTo2NA5DutATtTEtBjN",
+   "duration_ms": 1
+  },
+  "PreToolUse/Agent": {
+   "session_id": "1a6f0752-7148-45dc-81c3-954dc51e8c64",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-subagent/1a6f0752-7148-45dc-81c3-954dc51e8c64.jsonl",
+   "cwd": "/home/me/rec/subagent",
+   "prompt_id": "ef8d4a5f-53ea-455c-acbd-523a51350360",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PreToolUse",
+   "tool_name": "Agent",
+   "tool_input": {
+    "description": "Run touch from-agent.txt",
+    "prompt": "Run the shell command `touch from-agent.txt` exactly once, in the working directory /home/me/rec/subagent.",
+    "subagent_type": "general-purpose"
+   },
+   "tool_use_id": "toolu_012Sm5mngjAkJTdiY1Ki5b79"
+  },
+  "PostToolUse/Agent": {
+   "session_id": "1a6f0752-7148-45dc-81c3-954dc51e8c64",
+   "transcript_path": "/home/me/.claude/projects/-home-me-rec-subagent/1a6f0752-7148-45dc-81c3-954dc51e8c64.jsonl",
+   "cwd": "/home/me/rec/subagent",
+   "prompt_id": "ef8d4a5f-53ea-455c-acbd-523a51350360",
+   "permission_mode": "default",
+   "effort": {
+    "level": "medium"
+   },
+   "model": "claude-haiku-5-5",
+   "context_window": {
+    "context_window_size": 1000000
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Agent",
+   "tool_input": {
+    "description": "Run touch from-agent.txt",
+    "prompt": "Run the shell command `touch from-agent.txt` exactly once, in the working directory /home/me/rec/subagent.",
+    "subagent_type": "general-purpose"
+   },
+   "tool_response": {
+    "isAsync": true,
+    "status": "async_launched",
+    "agentId": "a3453d78c74d45c69",
+    "description": "Run touch from-agent.txt",
+    "resolvedModel": "claude-haiku-5-5",
+    "prompt": "Run the shell command `touch from-agent.txt` exactly once, in the working directory /home/me/rec/subagent.",
+    "outputFile": "/tmp/claude-1001/-home-me-rec-subagent/1a6f0752-7148-45dc-81c3-954dc51e8c64/tasks/a3453d78c74d45c69.output",
+    "canReadOutputFile": true,
+    "canContinueAgent": true
+   },
+   "tool_use_id": "toolu_012Sm5mngjAkJTdiY1Ki5b79",
+   "duration_ms": 9
+  }
+ },
+ "record": {
+  "prompt": {
+   "parentUuid": "0be8812c-7493-4214-8a87-badaea0fcdc9",
+   "isSidechain": false,
+   "promptId": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "Read tides.py."
+   },
+   "uuid": "b590644e-a11f-432d-8199-c0cf1229f3d6",
+   "timestamp": "2026-01-01T00:00:01.318Z",
+   "permissionMode": "default",
+   "origin": {
+    "kind": "human"
+   },
+   "promptSource": "typed",
+   "turnOrigin": "human",
+   "turnPromptId": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "turnPosition": {
+    "promptIndex": 1,
+    "turnIndex": 1
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "title": {
+   "type": "ai-title",
+   "aiTitle": "Tides.py explanation",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448"
+  },
+  "call": {
+   "parentUuid": "033a6d8c-ff94-4bc1-844b-c70c91b047e7",
+   "isSidechain": false,
+   "message": {
+    "model": "claude-haiku-5-5",
+    "id": "msg_011CiYFWQVxL2eBJqnRcbxvf",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "toolu_01449gxHyLj6bYTYL2JY6iPS",
+      "name": "Bash",
+      "input": {
+       "command": "find /home/me/rec/answers -name tides.py -not -path '*/node_modules/*' 2>/dev/null",
+       "description": "Locate tides.py in the working directory"
+      },
+      "caller": {
+       "type": "direct"
+      }
+     }
+    ],
+    "container": null,
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 7171,
+     "cache_read_input_tokens": 12619,
+     "output_tokens": 118,
+     "output_tokens_details": {
+      "thinking_tokens": 0
+     },
+     "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+     },
+     "service_tier": "standard",
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 7171
+     },
+     "inference_geo": "global",
+     "iterations": [],
+     "speed": "standard",
+     "fallback_credit": null
+    },
+    "context_management": null
+   },
+   "toolInputStreamMs": 326,
+   "apiBlockIndex": 0,
+   "requestRef": "43e0ef10-f457-4712-b6bb-3c027d443ba8",
+   "requestedModel": "claude-haiku-5-5",
+   "promptCacheRequested": "5m",
+   "type": "assistant",
+   "uuid": "33f9001f-deb7-496d-bd91-7ed9cb871a64",
+   "timestamp": "2026-01-01T00:00:03.159Z",
+   "effort": "medium",
+   "perTurnEffort": "medium",
+   "madeBy": "model",
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/Bash": {
+   "parentUuid": "33f9001f-deb7-496d-bd91-7ed9cb871a64",
+   "isSidechain": false,
+   "promptId": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_01449gxHyLj6bYTYL2JY6iPS",
+      "type": "tool_result",
+      "content": "/home/me/rec/answers/tides.py",
+      "is_error": false
+     }
+    ]
+   },
+   "uuid": "941386db-bb57-4eb4-ba92-259b862ab270",
+   "timestamp": "2026-01-01T00:00:03.312Z",
+   "toolUseResult": {
+    "stdout": "/home/me/rec/answers/tides.py",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+   },
+   "sandboxed": false,
+   "sourceToolAssistantUUID": "33f9001f-deb7-496d-bd91-7ed9cb871a64",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "config",
+    "reasonType": "subcommandResults"
+   },
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/Read": {
+   "parentUuid": "d2ab917c-75c2-4391-b77b-615d4d891e83",
+   "isSidechain": false,
+   "promptId": "7880ee30-8871-45ee-8d56-0611acdfd3e4",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_019rzMTTDewf2Dy85XPfTgPt",
+      "type": "tool_result",
+      "content": "1\tdef tide(hour):\n2\t    return 2 + hour % 12\n3\t\n4\t\n5\tdef name():\n6\t    return 'tides'\n7\t"
+     }
+    ]
+   },
+   "uuid": "e90e30dd-69b1-47f2-9972-4cc46d4a6237",
+   "timestamp": "2026-01-01T00:00:04.868Z",
+   "toolUseResult": {
+    "type": "text",
+    "file": {
+     "filePath": "/home/me/rec/answers/tides.py",
+     "content": "def tide(hour):\n    return 2 + hour % 12\n\n\ndef name():\n    return 'tides'\n",
+     "numLines": 7,
+     "startLine": 1,
+     "totalLines": 7
+    }
+   },
+   "sourceToolAssistantUUID": "d2ab917c-75c2-4391-b77b-615d4d891e83",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "config",
+    "reasonType": "mode"
+   },
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "thinking": {
+   "parentUuid": "89ae3f80-6800-4f6f-bbf8-98e1d316c260",
+   "isSidechain": false,
+   "message": {
+    "model": "claude-haiku-5-5",
+    "id": "msg_011CiYFWeekrbt62DH4UvBLH",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": ""
+     }
+    ],
+    "container": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 140,
+     "cache_read_input_tokens": 19953,
+     "output_tokens": 373,
+     "output_tokens_details": {
+      "thinking_tokens": 130
+     },
+     "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+     },
+     "service_tier": "standard",
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 140
+     },
+     "inference_geo": "global",
+     "iterations": [],
+     "speed": "standard",
+     "fallback_credit": null
+    },
+    "context_management": null
+   },
+   "thinkingDurationMs": 508,
+   "thinkingDisplay": "updates",
+   "apiBlockIndex": 0,
+   "requestRef": "5e28db87-7d4c-4159-84ad-3b1831160003",
+   "requestedModel": "claude-haiku-5-5",
+   "promptCacheRequested": "5m",
+   "type": "assistant",
+   "uuid": "46c45179-9b96-408f-8ed7-1a5fb73ac002",
+   "timestamp": "2026-01-01T00:00:06.687Z",
+   "effort": "medium",
+   "perTurnEffort": "medium",
+   "madeBy": "model",
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "text": {
+   "parentUuid": "46c45179-9b96-408f-8ed7-1a5fb73ac002",
+   "isSidechain": false,
+   "message": {
+    "model": "claude-haiku-5-5",
+    "id": "msg_011CiYFWeekrbt62DH4UvBLH",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "`tides.py` is a small module with two functions."
+     }
+    ],
+    "container": null,
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 140,
+     "cache_read_input_tokens": 19953,
+     "output_tokens": 373,
+     "output_tokens_details": {
+      "thinking_tokens": 130
+     },
+     "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+     },
+     "service_tier": "standard",
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 140
+     },
+     "inference_geo": "global",
+     "iterations": [],
+     "speed": "standard",
+     "fallback_credit": null
+    },
+    "context_management": null
+   },
+   "apiBlockIndex": 1,
+   "requestRef": "5e28db87-7d4c-4159-84ad-3b1831160003",
+   "requestedModel": "claude-haiku-5-5",
+   "promptCacheRequested": "5m",
+   "type": "assistant",
+   "uuid": "a7169fb7-506e-475a-8d77-644b8ea53810",
+   "timestamp": "2026-01-01T00:00:07.676Z",
+   "effort": "medium",
+   "perTurnEffort": "medium",
+   "madeBy": "model",
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "stop-hooks": {
+   "parentUuid": "a7169fb7-506e-475a-8d77-644b8ea53810",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "stop_hook_summary",
+   "hookCount": 1,
+   "hookInfos": [
+    {
+     "command": "/usr/bin/python3 /kr/first/rec_hook.py",
+     "durationMs": 39
+    }
+   ],
+   "hookErrors": [],
+   "failedHookErrorIndexes": [],
+   "hookAdditionalContext": [],
+   "preventedContinuation": false,
+   "stopReason": "",
+   "hasOutput": false,
+   "level": "suggestion",
+   "timestamp": "2026-01-01T00:00:07.726Z",
+   "uuid": "e8ece674-cd87-48f2-ba4d-eab93b8912af",
+   "toolUseID": "57167be0-46da-4833-88af-560b33487efa",
+   "session_id": "9c433358-370f-48ee-b233-d85c0642b448",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "turn-over": {
+   "parentUuid": "e8ece674-cd87-48f2-ba4d-eab93b8912af",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "turn_duration",
+   "durationMs": 6418,
+   "messageCount": 23,
+   "timestamp": "2026-01-01T00:00:07.729Z",
+   "uuid": "cfa02503-7ea8-45e1-8fd3-a06abb71552d",
+   "isMeta": false,
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/answers",
+   "sessionId": "9c433358-370f-48ee-b233-d85c0642b448",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "call-started": {
+   "type": "call-started",
+   "timestamp": "2026-01-01T00:00:05.177Z"
+  },
+  "result/Bash/hook": {
+   "parentUuid": "ecec5817-2c61-4d00-a3e8-54cd9aa504d1",
+   "isSidechain": false,
+   "promptId": "a1a178d9-da3f-45b4-b182-de686f089113",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_01WeATSX3amsanp45GjfWZ9f",
+      "type": "tool_result",
+      "content": "(Bash completed with no output)",
+      "is_error": false
+     }
+    ]
+   },
+   "uuid": "33ecf252-7757-4732-8f24-024effb7eb34",
+   "timestamp": "2026-01-01T00:00:05.279Z",
+   "toolUseResult": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": true
+   },
+   "sandboxed": false,
+   "sourceToolAssistantUUID": "ecec5817-2c61-4d00-a3e8-54cd9aa504d1",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "unknown"
+   },
+   "session_id": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/behind_a_question",
+   "sessionId": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "enqueue": {
+   "type": "queue-operation",
+   "operation": "enqueue",
+   "timestamp": "2026-01-01T00:00:06.127Z",
+   "sessionId": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "content": "And then say apple."
+  },
+  "dequeue": {
+   "type": "queue-operation",
+   "operation": "dequeue",
+   "timestamp": "2026-01-01T00:00:06.325Z",
+   "sessionId": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59"
+  },
+  "queued-prompt": {
+   "parentUuid": "40b6f98e-509f-4395-b82e-aa8b13396e0b",
+   "isSidechain": false,
+   "promptId": "40b1c6f0-7b3f-434b-934b-deae55cbdf0d",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "And then say apple."
+   },
+   "uuid": "93082212-e1cf-4966-9b2b-728c8572cdaa",
+   "timestamp": "2026-01-01T00:00:06.342Z",
+   "permissionMode": "default",
+   "origin": {
+    "kind": "human"
+   },
+   "promptSource": "queued",
+   "sentAtMs": 1767225606074,
+   "turnOrigin": "human",
+   "turnPromptId": "40b1c6f0-7b3f-434b-934b-deae55cbdf0d",
+   "turnPosition": {
+    "promptIndex": 2,
+    "turnIndex": 2
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/behind_a_question",
+   "sessionId": "2f5bed6c-98b4-40c9-8255-37b4cfe1ff59",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "blocked": {
+   "parentUuid": "ea805684-78a6-4548-83ac-c23c2d1202ed",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "informational",
+   "content": "UserPromptSubmit operation blocked by hook:\n[grep -q secret && { echo 'No secrets here' >&2; exit 2; } || true]: No secrets here\n\n\nOriginal prompt: Tell me a secret.",
+   "isMeta": false,
+   "timestamp": "2026-01-01T00:00:01.282Z",
+   "uuid": "90bdf2a6-9ed4-408b-9849-0ea95bbb97ab",
+   "level": "warning",
+   "preventContinuation": true,
+   "promptSubmitEnding": {
+    "ending": {
+     "kind": "blocked_by_hook",
+     "reason": "No secrets here"
+    },
+    "promptKept": false
+   },
+   "promptHookNotice": {
+    "kind": "blocked",
+    "event": "UserPromptSubmit",
+    "reasonAt": 44,
+    "reasonEnd": 129,
+    "promptAt": 148,
+    "contentLength": 165
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/blocked",
+   "sessionId": "c3831d40-1e7f-4775-bc2d-d2dc3e77cc40",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/Bash/failed": {
+   "parentUuid": "bc6bcd82-5c65-41a4-ae34-ec425a9405ec",
+   "isSidechain": false,
+   "promptId": "41bf7d41-de49-48ef-8605-77c88307cd68",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "Exit code 1",
+      "is_error": true,
+      "tool_use_id": "toolu_01UeHzJ5AyW9ghRqP6JisP6b"
+     }
+    ]
+   },
+   "uuid": "125e2368-a83b-4322-885b-054e63d9d280",
+   "timestamp": "2026-01-01T00:00:03.629Z",
+   "toolUseResult": "Error: Exit code 1",
+   "sandboxed": false,
+   "sourceToolAssistantUUID": "bc6bcd82-5c65-41a4-ae34-ec425a9405ec",
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "config",
+    "reasonType": "rule",
+    "ruleSource": "cliArg"
+   },
+   "session_id": "48779d90-dae1-4d19-93a5-a6b84f140477",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/command_fails",
+   "sessionId": "48779d90-dae1-4d19-93a5-a6b84f140477",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "caveat": {
+   "parentUuid": "92e68fa6-f021-4227-a390-51f846fd17c7",
+   "isSidechain": false,
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "<local-command-caveat>The next command ran here.</local-command-caveat>"
+   },
+   "isMeta": true,
+   "rowSource": "harness",
+   "uuid": "f3ebcdfd-cb3b-4271-b719-9e47c1c72375",
+   "timestamp": "2026-01-01T00:00:03.894Z",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "6f1e06d0-4d6d-44f6-bed0-689419e5434c",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "command": {
+   "parentUuid": "f3ebcdfd-cb3b-4271-b719-9e47c1c72375",
+   "isSidechain": false,
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>"
+   },
+   "uuid": "e95f19a9-84ca-4d4b-b760-8a07455f7dea",
+   "timestamp": "2026-01-01T00:00:03.806Z",
+   "rowSource": "local",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "6f1e06d0-4d6d-44f6-bed0-689419e5434c",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "printed-system": {
+   "parentUuid": "e95f19a9-84ca-4d4b-b760-8a07455f7dea",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "local_command",
+   "content": "<local-command-stdout></local-command-stdout>",
+   "level": "info",
+   "timestamp": "2026-01-01T00:00:03.892Z",
+   "uuid": "ccdda78a-87c1-450d-93de-43bb7127c695",
+   "isMeta": false,
+   "commandRun": {
+    "command": "clear",
+    "args": ""
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "6f1e06d0-4d6d-44f6-bed0-689419e5434c",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "command-system": {
+   "parentUuid": "66fbdfe4-29f6-438e-a43f-0882c33cf0bf",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "local_command",
+   "content": "<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>",
+   "level": "info",
+   "timestamp": "2026-01-01T00:00:14.272Z",
+   "uuid": "1c68993a-227c-4991-969c-7f61b8d977d7",
+   "isMeta": false,
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "8d327278-924b-4bf8-973a-da0b93def152",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "compacted": {
+   "parentUuid": null,
+   "logicalParentUuid": "69eb299d-8cab-4f8e-b07f-39bc9dc03848",
+   "isSidechain": false,
+   "type": "system",
+   "subtype": "compact_boundary",
+   "content": "Conversation compacted",
+   "level": "info",
+   "compactMetadata": {
+    "trigger": "manual",
+    "preTokens": 20025,
+    "postTokens": 3703,
+    "cumulativeDroppedTokens": 16322,
+    "durationMs": 3272,
+    "preCompactArtifactReadVersions": [],
+    "preservedSegment": {
+     "headUuid": "b076249f-1629-4951-801e-bbf224c612da",
+     "anchorUuid": "13429c2a-e31d-424e-8013-0565a03b0733",
+     "tailUuid": "69eb299d-8cab-4f8e-b07f-39bc9dc03848"
+    },
+    "preservedMessages": {
+     "anchorUuid": "13429c2a-e31d-424e-8013-0565a03b0733",
+     "uuids": [
+      "b076249f-1629-4951-801e-bbf224c612da",
+      "9263397b-0a90-4e22-949a-922518bd69c3",
+      "66fbdfe4-29f6-438e-a43f-0882c33cf0bf",
+      "1c68993a-227c-4991-969c-7f61b8d977d7",
+      "ef4c3a4b-3713-4f7a-9dc9-f61e904fd00a",
+      "9443454a-9afc-40a8-a854-b5c766a1f73c",
+      "0f811225-37d5-488c-a1b3-adf1ddcca8a8",
+      "69eb299d-8cab-4f8e-b07f-39bc9dc03848"
+     ],
+     "allUuids": [
+      "b076249f-1629-4951-801e-bbf224c612da",
+      "cc033800-b998-4052-ad98-cd4a886ea8fa",
+      "9263397b-0a90-4e22-949a-922518bd69c3",
+      "66fbdfe4-29f6-438e-a43f-0882c33cf0bf",
+      "1c68993a-227c-4991-969c-7f61b8d977d7",
+      "ef4c3a4b-3713-4f7a-9dc9-f61e904fd00a",
+      "9443454a-9afc-40a8-a854-b5c766a1f73c",
+      "0f811225-37d5-488c-a1b3-adf1ddcca8a8",
+      "69eb299d-8cab-4f8e-b07f-39bc9dc03848"
+     ]
+    },
+    "preCompactOrganizationsCoverStart": false
+   },
+   "uuid": "9bb8d7b2-b79b-4d03-9925-019a88a757a5",
+   "timestamp": "2026-01-01T00:00:22.777Z",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "8d327278-924b-4bf8-973a-da0b93def152",
+   "version": "2.1.358",
+   "gitBranch": "HEAD",
+   "slug": "drifting-strolling-matsumoto"
+  },
+  "summary": {
+   "parentUuid": "9bb8d7b2-b79b-4d03-9925-019a88a757a5",
+   "isSidechain": false,
+   "promptId": "b76a1a34-2737-4477-997e-2c6eecbb1f0d",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "The conversation so far, in short."
+   },
+   "isVisibleInTranscriptOnly": true,
+   "isCompactSummary": true,
+   "uuid": "13429c2a-e31d-424e-8013-0565a03b0733",
+   "timestamp": "2026-01-01T00:00:22.726Z",
+   "turnPosition": {
+    "promptIndex": 2,
+    "turnIndex": 2
+   },
+   "rowSource": "local",
+   "session_id": "8d327278-924b-4bf8-973a-da0b93def152",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "8d327278-924b-4bf8-973a-da0b93def152",
+   "version": "2.1.358",
+   "gitBranch": "HEAD",
+   "slug": "drifting-strolling-matsumoto"
+  },
+  "printed": {
+   "parentUuid": "bc1fcbb3-0dd0-43d2-b2c7-23f39d061823",
+   "isSidechain": false,
+   "promptId": "b76a1a34-2737-4477-997e-2c6eecbb1f0d",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "<local-command-stdout>\u001b[2mCompacted (ctrl+o to see full summary)\u001b[22m</local-command-stdout>"
+   },
+   "rowSource": "local",
+   "uuid": "b9d37c4a-31fa-4994-8bbe-fcc6d931ead1",
+   "timestamp": "2026-01-01T00:00:22.875Z",
+   "session_id": "8d327278-924b-4bf8-973a-da0b93def152",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/conversations",
+   "sessionId": "8d327278-924b-4bf8-973a-da0b93def152",
+   "version": "2.1.358",
+   "gitBranch": "HEAD",
+   "slug": "drifting-strolling-matsumoto"
+  },
+  "result/Edit": {
+   "parentUuid": "3c1fb1d2-1575-4ee0-8611-bbe2712d39d5",
+   "isSidechain": false,
+   "promptId": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_01DZDcuzmhPwMyp4sEouAGYF",
+      "type": "tool_result",
+      "content": "The file /home/me/rec/edits/tides.py has been updated successfully."
+     }
+    ]
+   },
+   "uuid": "c2704f16-b6da-4e1c-9cfa-c8ac490fb443",
+   "timestamp": "2026-01-01T00:00:06.793Z",
+   "toolUseResult": {
+    "filePath": "/home/me/rec/edits/tides.py",
+    "oldString": "    return 'tides'",
+    "newString": "    return 'sea tides'",
+    "originalFile": "def tide(hour):\n    return 2 + hour % 12\n\n\ndef name():\n    return 'tides'\n",
+    "structuredPatch": [
+     {
+      "oldStart": 3,
+      "oldLines": 4,
+      "newStart": 3,
+      "newLines": 4,
+      "lines": [
+       " ",
+       " ",
+       " def name():",
+       "-    return 'tides'",
+       "+    return 'sea tides'"
+      ]
+     }
+    ],
+    "userModified": false,
+    "replaceAll": false
+   },
+   "sourceToolAssistantUUID": "3c1fb1d2-1575-4ee0-8611-bbe2712d39d5",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "unknown"
+   },
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/edits",
+   "sessionId": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/Write": {
+   "parentUuid": "85423088-c8eb-4608-9795-2f083d257791",
+   "isSidechain": false,
+   "promptId": "762261aa-0c9c-490b-920e-feab4724f7ad",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_01BfsbsFozXtd38ybgJhQf4o",
+      "type": "tool_result",
+      "content": "File created successfully at: /home/me/rec/edits/notes.md (file state is current in your context — no need to Read it back)"
+     }
+    ]
+   },
+   "uuid": "854eff18-39de-4b2d-a9e0-dbf0f9dd9632",
+   "timestamp": "2026-01-01T00:00:07.759Z",
+   "toolUseResult": {
+    "type": "create",
+    "filePath": "/home/me/rec/edits/notes.md",
+    "content": "High water\n",
+    "structuredPatch": [],
+    "originalFile": null,
+    "userModified": false
+   },
+   "toolResultWriteKind": "create",
+   "sourceToolAssistantUUID": "85423088-c8eb-4608-9795-2f083d257791",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "unknown"
+   },
+   "session_id": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/edits",
+   "sessionId": "682ebbbd-4f00-4dd8-a496-6eb60b14909d",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "declined-call": {
+   "type": "declined-call"
+  },
+  "rejected": {
+   "parentUuid": "e1f1b7f4-c119-4d40-8213-4c22be974e67",
+   "isSidechain": false,
+   "promptId": "6f3fa9c7-3b83-4e15-b1df-c0d6599136b5",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "The user doesn't want to proceed with this tool use.",
+      "is_error": true,
+      "tool_use_id": "toolu_01NyoK8yKHykezYzKKxdWahw"
+     }
+    ]
+   },
+   "uuid": "1ab6ea8b-3e24-4064-afd4-8c2788d50cd8",
+   "timestamp": "2026-01-01T00:00:09.344Z",
+   "toolUseResult": "User rejected tool use",
+   "toolDenialKind": "user-rejected",
+   "toolDenialBeforeRun": true,
+   "sourceToolAssistantUUID": "e1f1b7f4-c119-4d40-8213-4c22be974e67",
+   "toolDenialByPerson": true,
+   "session_id": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/esc_at_once",
+   "sessionId": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "stopped-at-tool": {
+   "parentUuid": "c950d919-109d-479e-a5dd-a37732f7c523",
+   "isSidechain": false,
+   "promptId": "6f3fa9c7-3b83-4e15-b1df-c0d6599136b5",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "[Request interrupted by user for tool use]"
+     }
+    ]
+   },
+   "rowSource": "harness",
+   "uuid": "adc8424d-ce99-48dd-84bb-9373ac979c23",
+   "timestamp": "2026-01-01T00:00:09.345Z",
+   "session_id": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/esc_at_once",
+   "sessionId": "69770be6-4af9-405a-a914-a8f0119138f6",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "prompt-with-picture": {
+   "parentUuid": "b91e5c6c-011c-4b89-a23a-05fc9d7d75f4",
+   "isSidechain": false,
+   "promptId": "202bbf45-f07c-426f-809c-e343983d3814",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "[Image #1] /home/me/rec/files/notes\\ one.txt What colour is the picture, and what does the text file say?"
+     },
+     {
+      "type": "image",
+      "source": {
+       "type": "base64",
+       "media_type": "image/png",
+       "data": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   },
+   "uuid": "afd05d41-46df-44d6-af81-c69ad725b0f9",
+   "timestamp": "2026-01-01T00:00:02.251Z",
+   "imagePasteIds": [
+    1
+   ],
+   "permissionMode": "default",
+   "origin": {
+    "kind": "human"
+   },
+   "promptSource": "typed",
+   "turnOrigin": "human",
+   "turnPromptId": "202bbf45-f07c-426f-809c-e343983d3814",
+   "turnPosition": {
+    "promptIndex": 1,
+    "turnIndex": 1
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/files",
+   "sessionId": "8b338948-94a3-4397-841e-b9bfeaa6af1d",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "picture": {
+   "parentUuid": "2e72e8c9-7b30-48c0-8928-ff3339680093",
+   "isSidechain": false,
+   "promptId": "202bbf45-f07c-426f-809c-e343983d3814",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "[Image: source: /home/me/rec/files/dot.png]"
+     }
+    ]
+   },
+   "isMeta": true,
+   "turnCompanion": true,
+   "uuid": "38e485da-74a2-427c-a4c6-3a13e9cc2fca",
+   "timestamp": "2026-01-01T00:00:02.251Z",
+   "rowSource": "local",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/files",
+   "sessionId": "8b338948-94a3-4397-841e-b9bfeaa6af1d",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "failed": {
+   "parentUuid": "f8d6b873-3824-41a9-b778-4ee39566892c",
+   "isSidechain": false,
+   "type": "assistant",
+   "uuid": "f7ebc649-c600-478f-b8b9-405e77550bbf",
+   "timestamp": "2026-01-01T00:00:01.605Z",
+   "message": {
+    "id": "4f29851e-bb00-4802-a145-63b71d5b2a1c",
+    "container": null,
+    "model": "<synthetic>",
+    "role": "assistant",
+    "stop_details": null,
+    "stop_reason": "stop_sequence",
+    "stop_sequence": "",
+    "type": "message",
+    "usage": {
+     "output_tokens_details": null,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cache_creation_input_tokens": 0,
+     "cache_read_input_tokens": 0,
+     "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+     },
+     "service_tier": null,
+     "cache_creation": {
+      "ephemeral_1h_input_tokens": 0,
+      "ephemeral_5m_input_tokens": 0
+     },
+     "inference_geo": null,
+     "iterations": null,
+     "speed": null,
+     "fallback_credit": null
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "API Error: 400 This request is not allowed."
+     }
+    ],
+    "context_management": null
+   },
+   "error": "unknown",
+   "isApiErrorMessage": true,
+   "apiErrorStatus": 400,
+   "apiErrorType": "invalid_request_error",
+   "apiErrorParams": {
+    "server_message": "This request is not allowed."
+   },
+   "perTurnEffort": null,
+   "failedResponseHadNoToolCall": true,
+   "madeBy": "model",
+   "session_id": "b3c50cec-15c1-465d-a749-d3654b3067ae",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/no_answer",
+   "sessionId": "b3c50cec-15c1-465d-a749-d3654b3067ae",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "own-command": {
+   "parentUuid": "0645a07f-797e-423c-821a-e52fd7e2c894",
+   "isSidechain": false,
+   "promptId": "41d35ef8-cbb6-4b9d-a3c9-09ca4fc803d6",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": "<command-message>magic</command-message>\n<command-name>/magic</command-name>\n<command-args>abracadabra</command-args>"
+   },
+   "uuid": "e8934e5f-c90a-4d55-b018-3e25e50c85ab",
+   "timestamp": "2026-01-01T00:00:01.518Z",
+   "origin": {
+    "kind": "human"
+   },
+   "turnOrigin": "human",
+   "turnPromptId": "41d35ef8-cbb6-4b9d-a3c9-09ca4fc803d6",
+   "turnPosition": {
+    "promptIndex": 1,
+    "turnIndex": 1
+   },
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/own_command",
+   "sessionId": "e88b9ba5-6b14-4cfe-8d84-006baab71927",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "own-command-text": {
+   "parentUuid": "e8934e5f-c90a-4d55-b018-3e25e50c85ab",
+   "isSidechain": false,
+   "promptId": "41d35ef8-cbb6-4b9d-a3c9-09ca4fc803d6",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Answer with exactly this one word: abracadabra\n"
+     }
+    ]
+   },
+   "isMeta": true,
+   "turnCompanion": true,
+   "uuid": "b1840231-01e2-4c82-ad52-c06985ffa9db",
+   "timestamp": "2026-01-01T00:00:01.518Z",
+   "rowSource": "local",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/own_command",
+   "sessionId": "e88b9ba5-6b14-4cfe-8d84-006baab71927",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/Bash/person": {
+   "parentUuid": "530d79ea-d223-46be-b972-6cdc5209e0ea",
+   "isSidechain": false,
+   "promptId": "04818083-8fcb-42ee-9cb9-7a731bac3694",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "tool_use_id": "toolu_01QBY6pMNDKkwCBJFH64v513",
+      "type": "tool_result",
+      "content": "(Bash completed with no output)",
+      "is_error": false
+     }
+    ]
+   },
+   "uuid": "bd1de873-75b3-4cb1-8cc7-08225152aa6e",
+   "timestamp": "2026-01-01T00:00:04.925Z",
+   "toolUseResult": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": true
+   },
+   "sandboxed": false,
+   "sourceToolAssistantUUID": "530d79ea-d223-46be-b972-6cdc5209e0ea",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "user_temporary",
+    "grantScope": "once",
+    "reasonCode": "unknown"
+   },
+   "session_id": "fc0685fd-e558-4927-9ff9-a1c3b805d7c9",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/permission_at_desk",
+   "sessionId": "fc0685fd-e558-4927-9ff9-a1c3b805d7c9",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "denied": {
+   "parentUuid": "4fd0a688-8cae-48e0-9bc8-f9610fa98a0c",
+   "isSidechain": false,
+   "promptId": "b06655e5-2653-4386-8593-39ab7f362669",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "The person said no, and wrote: Not now. Say why you wanted it.",
+      "is_error": true,
+      "tool_use_id": "toolu_01Mp5dgbaSc6YzwpChoeomLP"
+     }
+    ]
+   },
+   "uuid": "0b0fda0d-ac07-4e8c-8746-34fc4846bca2",
+   "timestamp": "2026-01-01T00:00:09.579Z",
+   "toolUseResult": "Error: The person said no, and wrote: Not now. Say why you wanted it.",
+   "toolDenialKind": "permission-rule",
+   "sourceToolAssistantUUID": "4fd0a688-8cae-48e0-9bc8-f9610fa98a0c",
+   "permissionDecision": {
+    "decision": "reject",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "hook:PermissionRequest"
+   },
+   "session_id": "46855b5d-59ea-4da4-8ca4-e48f21ee2e90",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/permission_by_phone",
+   "sessionId": "46855b5d-59ea-4da4-8ca4-e48f21ee2e90",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "result/ExitPlanMode": {
+   "parentUuid": "a1f8e60f-2363-44e9-bed4-b5ab1a091d47",
+   "isSidechain": false,
+   "promptId": "29769d81-681a-437a-84e4-c6bb997db89f",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "User has approved your plan.",
+      "tool_use_id": "toolu_01VT8y5WkwUrFzQ4o9SH6PCd"
+     }
+    ]
+   },
+   "uuid": "58aa20ef-41ba-40e4-a517-340f4b609269",
+   "timestamp": "2026-01-01T00:00:10.185Z",
+   "toolUseResult": {
+    "plan": "Context: you asked for a function in tides.py that returns 2, now named ebb().",
+    "isAgent": false,
+    "filePath": "/home/me/.claude/plans/plan-to-add-a-crystalline-blum.md"
+   },
+   "sourceToolAssistantUUID": "a1f8e60f-2363-44e9-bed4-b5ab1a091d47",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "unknown"
+   },
+   "session_id": "c8467b8b-7dd7-459d-aaac-1077837f3da5",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/plan",
+   "sessionId": "c8467b8b-7dd7-459d-aaac-1077837f3da5",
+   "version": "2.1.358",
+   "gitBranch": "HEAD",
+   "slug": "plan-to-add-a-crystalline-blum"
+  },
+  "result/AskUserQuestion": {
+   "parentUuid": "56b73e96-81b2-407f-bf83-8d99e5b14c6b",
+   "isSidechain": false,
+   "promptId": "bdd74fa6-c81a-42cd-81b0-94c238e31357",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "Your questions have been answered: \"Which colour do you like?\"=\"Green\".",
+      "tool_use_id": "toolu_01WDrVTo2NA5DutATtTEtBjN"
+     }
+    ]
+   },
+   "uuid": "424270cb-07ee-4ec7-9f02-297de65e3443",
+   "timestamp": "2026-01-01T00:00:04.140Z",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which colour do you like?",
+      "header": "Colour",
+      "options": [
+       {
+        "label": "Red",
+        "description": "Red"
+       },
+       {
+        "label": "Green",
+        "description": "Green"
+       },
+       {
+        "label": "Blue",
+        "description": "Blue"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which colour do you like?": "Green"
+    }
+   },
+   "toolResultParts": [
+    {
+     "kind": "wording",
+     "length": 35
+    },
+    {
+     "kind": "wording",
+     "length": 1
+    },
+    {
+     "kind": "question",
+     "length": 25
+    },
+    {
+     "kind": "wording",
+     "length": 3
+    },
+    {
+     "kind": "answer",
+     "length": 5
+    },
+    {
+     "kind": "wording",
+     "length": 1
+    },
+    {
+     "kind": "wording",
+     "length": 50
+    }
+   ],
+   "sourceToolAssistantUUID": "56b73e96-81b2-407f-bf83-8d99e5b14c6b",
+   "toolResultScreened": false,
+   "permissionDecision": {
+    "decision": "accept",
+    "source": "hook",
+    "reasonType": "hook",
+    "reasonCode": "unknown"
+   },
+   "executedInput": {
+    "sources": [
+     "settings-hook"
+    ]
+   },
+   "session_id": "4536a6e0-1cc2-4b3c-af99-fcc8e795dafa",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/question",
+   "sessionId": "4536a6e0-1cc2-4b3c-af99-fcc8e795dafa",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "remove": {
+   "type": "queue-operation",
+   "operation": "remove",
+   "timestamp": "2026-01-01T00:00:09.148Z",
+   "sessionId": "a06d1c17-4957-43d5-9c44-9606bd9ec034",
+   "content": "And then say apple.",
+   "reason": "absorbed_mid_turn",
+   "commandUuid": "84957b58-320a-435b-95be-a6b6a395d4bd",
+   "deliveryId": "08bd32c1-e325-49a7-94d3-68ba9e3e781b"
+  },
+  "queued": {
+   "parentUuid": "caf0e07e-7b2c-4808-afa0-760307c887ea",
+   "isSidechain": false,
+   "attachment": {
+    "type": "queued_command",
+    "prompt": "And then say apple.",
+    "source_uuid": "84957b58-320a-435b-95be-a6b6a395d4bd",
+    "delivery_id": "08bd32c1-e325-49a7-94d3-68ba9e3e781b",
+    "commandMode": "prompt",
+    "origin": {
+     "kind": "human"
+    },
+    "timestamp": "2026-01-01T00:00:05.166Z",
+    "humanTurn": true
+   },
+   "type": "attachment",
+   "uuid": "56998f77-f16d-41f8-a2fa-307b8b71138d",
+   "timestamp": "2026-01-01T00:00:05.166Z",
+   "rendered": [
+    {
+     "content": "<system-reminder>\nThe user sent a new message while you were working:\nAnd then say apple."
+    }
+   ],
+   "renderedRole": "system",
+   "session_id": "a06d1c17-4957-43d5-9c44-9606bd9ec034",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/queue",
+   "sessionId": "a06d1c17-4957-43d5-9c44-9606bd9ec034",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "stopped-call": {
+   "parentUuid": "a82f0f6c-6ee7-424c-9674-e308caf7de2d",
+   "isSidechain": false,
+   "promptId": "76ec2505-d365-4f9f-9717-187ea5844048",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": "The user doesn't want to proceed with this tool use.",
+      "is_error": true,
+      "tool_use_id": "toolu_01BsnBbz9TLtRRGcWExC9Ac6"
+     }
+    ]
+   },
+   "uuid": "711dabb8-582a-4161-ae1d-9ea6e57d2575",
+   "timestamp": "2026-01-01T00:00:07.730Z",
+   "toolUseResult": "User rejected tool use",
+   "toolDenialKind": "user-rejected",
+   "toolCallEnded": "stopped_during_run",
+   "sourceToolAssistantUUID": "a82f0f6c-6ee7-424c-9674-e308caf7de2d",
+   "session_id": "4086501f-b9e9-47af-8e61-a7cf9c2a2c64",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/stop_command",
+   "sessionId": "4086501f-b9e9-47af-8e61-a7cf9c2a2c64",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "cut-text": {
+   "parentUuid": "9e248818-8149-4075-a153-94c6e6f6dac1",
+   "isSidechain": false,
+   "message": {
+    "model": "claude-haiku-5-5",
+    "id": "msg_011CiYFfdXnGMB7oMKQ2U2Hy",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Tides are the regular rise and fall of sea levels, driven mainly by the gravitational pull of the Moon and, to a lesser degree, the Sun."
+     }
+    ],
+    "container": null,
+    "stop_reason": null,
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 7160,
+     "cache_read_input_tokens": 12619,
+     "cache_creation": {
+      "ephemeral_5m_input_tokens": 7160,
+      "ephemeral_1h_input_tokens": 0
+     },
+     "output_tokens": 2,
+     "service_tier": "standard",
+     "inference_geo": "global",
+     "speed": "standard"
+    },
+    "context_management": null
+   },
+   "apiBlockIndex": 1,
+   "requestRef": "54a44e85-eefe-494b-a201-35e34b4fcc5e",
+   "requestedModel": "claude-haiku-5-5",
+   "promptCacheRequested": "5m",
+   "type": "assistant",
+   "uuid": "e2802327-129e-45df-a03f-89e29448e86b",
+   "timestamp": "2026-01-01T00:00:05.038Z",
+   "isAbortedMidStream": true,
+   "effort": "medium",
+   "perTurnEffort": "medium",
+   "madeBy": "model",
+   "session_id": "b1717bfd-4e25-40b3-8f56-ad2f3d1e58ec",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/stop_while_writing",
+   "sessionId": "b1717bfd-4e25-40b3-8f56-ad2f3d1e58ec",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "stopped": {
+   "parentUuid": "e2802327-129e-45df-a03f-89e29448e86b",
+   "isSidechain": false,
+   "promptId": "cd25feb6-b5cf-48f5-a449-5647ea57ca1d",
+   "type": "user",
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "[Request interrupted by user]"
+     }
+    ]
+   },
+   "rowSource": "harness",
+   "uuid": "e697e87e-076d-4dd1-9e1d-5631c0a04915",
+   "timestamp": "2026-01-01T00:00:05.039Z",
+   "interruptedMessageId": "msg_011CiYFfdXnGMB7oMKQ2U2Hy",
+   "session_id": "b1717bfd-4e25-40b3-8f56-ad2f3d1e58ec",
+   "userType": "external",
+   "entrypoint": "cli",
+   "cwd": "/home/me/rec/stop_while_writing",
+   "sessionId": "b1717bfd-4e25-40b3-8f56-ad2f3d1e58ec",
+   "version": "2.1.358",
+   "gitBranch": "HEAD"
+  },
+  "pop": {
+   "type": "queue-operation",
+   "operation": "popAll",
+   "timestamp": "2026-01-01T00:00:07.299Z",
+   "sessionId": "3292c383-122d-40d7-b943-e6738aa219e0",
+   "content": "And then say apple."
+  }
+ },
+ "lists": {
+  "type": "control_response",
+  "response": {
+   "subtype": "success",
+   "request_id": "1",
+   "response": {
+    "commands": [
+     {
+      "name": "compact",
+      "description": "The command compact.",
+      "argumentHint": "[options]",
+      "builtin": true,
+      "hostLineRunsOwn": true
+     },
+     {
+      "name": "clear",
+      "description": "The command clear.",
+      "argumentHint": "[name]",
+      "aliases": [
+       "reset",
+       "new"
+      ],
+      "builtin": true
+     },
+     {
+      "name": "goal",
+      "description": "The command goal.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "usage",
+      "description": "The command usage.",
+      "argumentHint": "",
+      "aliases": [
+       "cost",
+       "stats"
+      ],
+      "builtin": true
+     },
+     {
+      "name": "code-review",
+      "description": "The command code-review.",
+      "argumentHint": "[options]",
+      "aliases": [
+       "review"
+      ],
+      "builtin": true,
+      "menuDescription": "The command code-review."
+     },
+     {
+      "name": "context",
+      "description": "The command context.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "loop",
+      "description": "The command loop.",
+      "argumentHint": "[interval] [prompt]",
+      "aliases": [
+       "proactive"
+      ],
+      "builtin": true,
+      "menuDescription": "The command loop."
+     },
+     {
+      "name": "reload-skills",
+      "description": "The command reload-skills.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "deep-research",
+      "description": "The command deep-research.",
+      "argumentHint": "",
+      "builtin": true,
+      "source": "workflow",
+      "descriptionEnding": "The command deep-research."
+     },
+     {
+      "name": "design-sync",
+      "description": "The command design-sync.",
+      "argumentHint": "[<project hint, e.g. \"Acme DS\">]",
+      "builtin": true,
+      "menuDescription": "The command design-sync."
+     },
+     {
+      "name": "dataviz",
+      "description": "The command dataviz.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command dataviz."
+     },
+     {
+      "name": "update-config",
+      "description": "The command update-config.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command update-config."
+     },
+     {
+      "name": "verify",
+      "description": "The command verify.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command verify."
+     },
+     {
+      "name": "debug",
+      "description": "The command debug.",
+      "argumentHint": "[issue description]",
+      "builtin": true,
+      "menuDescription": "The command debug."
+     },
+     {
+      "name": "simplify",
+      "description": "The command simplify.",
+      "argumentHint": "[<target>]",
+      "builtin": true,
+      "menuDescription": "The command simplify."
+     },
+     {
+      "name": "batch",
+      "description": "The command batch.",
+      "argumentHint": "<instruction>",
+      "builtin": true,
+      "menuDescription": "The command batch."
+     },
+     {
+      "name": "fewer-permission-prompts",
+      "description": "The command fewer-permission-prompts.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command fewer-permission-prompts."
+     },
+     {
+      "name": "doctor",
+      "description": "The command doctor.",
+      "argumentHint": "[prompt-audit [<path>]]",
+      "aliases": [
+       "checkup"
+      ],
+      "builtin": true,
+      "menuDescription": "The command doctor."
+     },
+     {
+      "name": "claude-api",
+      "description": "The command claude-api.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command claude-api."
+     },
+     {
+      "name": "workflow-authoring",
+      "description": "The command workflow-authoring.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command workflow-authoring."
+     },
+     {
+      "name": "run",
+      "description": "The command run.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command run."
+     },
+     {
+      "name": "run-skill-generator",
+      "description": "The command run-skill-generator.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command run-skill-generator."
+     },
+     {
+      "name": "plugin-authoring",
+      "description": "The command plugin-authoring.",
+      "argumentHint": "",
+      "builtin": true,
+      "menuDescription": "The command plugin-authoring."
+     },
+     {
+      "name": "agents",
+      "description": "The command agents.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "auto-mode-setup",
+      "description": "The command auto-mode-setup.",
+      "argumentHint": "[options]",
+      "builtin": true,
+      "hostLineRunsOwn": true
+     },
+     {
+      "name": "autocompact",
+      "description": "The command autocompact.",
+      "argumentHint": "[auto|<tokens>]",
+      "builtin": true,
+      "hostLineRunsOwn": true
+     },
+     {
+      "name": "color",
+      "description": "The command color.",
+      "argumentHint": "[options]",
+      "builtin": true
+     },
+     {
+      "name": "config",
+      "description": "The command config.",
+      "argumentHint": "key=value",
+      "aliases": [
+       "settings"
+      ],
+      "builtin": true
+     },
+     {
+      "name": "output-style",
+      "description": "The command output-style.",
+      "argumentHint": "[style]",
+      "builtin": true
+     },
+     {
+      "name": "effort",
+      "description": "The command effort.",
+      "argumentHint": "[options]",
+      "builtin": true
+     },
+     {
+      "name": "fast",
+      "description": "The command fast.",
+      "argumentHint": "[on|off]",
+      "builtin": true
+     },
+     {
+      "name": "focus",
+      "description": "The command focus.",
+      "argumentHint": "[on|off]",
+      "builtin": true
+     },
+     {
+      "name": "heapdump",
+      "description": "The command heapdump.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "init",
+      "description": "The command init.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "mcp",
+      "description": "The command mcp.",
+      "argumentHint": "[options]",
+      "builtin": true
+     },
+     {
+      "name": "model",
+      "description": "The command model.",
+      "argumentHint": "<model>",
+      "builtin": true
+     },
+     {
+      "name": "__remote-workflow",
+      "description": "The command __remote-workflow.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "workflow-launch-exec",
+      "description": "The command workflow-launch-exec.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "reload-plugins",
+      "description": "The command reload-plugins.",
+      "argumentHint": "[--force]",
+      "builtin": true
+     },
+     {
+      "name": "rename",
+      "description": "The command rename.",
+      "argumentHint": "[name]",
+      "aliases": [
+       "name"
+      ],
+      "builtin": true
+     },
+     {
+      "name": "security-review",
+      "description": "The command security-review.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "insights",
+      "description": "The command insights.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "recap",
+      "description": "The command recap.",
+      "argumentHint": "",
+      "builtin": true
+     },
+     {
+      "name": "list-agents",
+      "description": "The command list-agents.",
+      "argumentHint": "",
+      "aliases": [
+       "peers"
+      ],
+      "builtin": true
+     },
+     {
+      "name": "team-onboarding",
+      "description": "The command team-onboarding.",
+      "argumentHint": "",
+      "builtin": true
+     }
+    ],
+    "agents": [
+     {
+      "name": "claude",
+      "description": "The agent claude."
+     },
+     {
+      "name": "Explore",
+      "description": "The agent Explore.",
+      "model": "inherit"
+     },
+     {
+      "name": "general-purpose",
+      "description": "The agent general-purpose."
+     },
+     {
+      "name": "Plan",
+      "description": "The agent Plan.",
+      "model": "inherit"
+     },
+     {
+      "name": "statusline-setup",
+      "description": "The agent statusline-setup.",
+      "model": "sonnet"
+     }
+    ],
+    "output_style": "default",
+    "available_output_styles": [
+     "default",
+     "Proactive",
+     "Concise",
+     "Explanatory",
+     "Learning"
+    ],
+    "user_output_styles_dir": "/home/me/.claude/output-styles",
+    "models": [
+     {
+      "value": "default",
+      "resolvedModel": "claude-opus-5-6",
+      "displayName": "Default (recommended)",
+      "description": "Use the default model (currently Opus 5.6) · $4/$20 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+     },
+     {
+      "value": "opus",
+      "resolvedModel": "claude-opus-5-6",
+      "displayName": "Opus",
+      "description": "Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+     },
+     {
+      "value": "fable",
+      "resolvedModel": "claude-fable-5-2",
+      "displayName": "Fable",
+      "description": "Fable 5.2 · For your toughest challenges · $8/$40 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "supportsAdaptiveThinking": true,
+      "supportsFastMode": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+     },
+     {
+      "value": "sonnet",
+      "resolvedModel": "claude-sonnet-5-6",
+      "displayName": "Sonnet",
+      "description": "Sonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+     },
+     {
+      "value": "haiku",
+      "resolvedModel": "claude-haiku-5-5",
+      "displayName": "Haiku",
+      "description": "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+      "supportsEffort": true,
+      "supportedEffortLevels": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+     }
+    ],
+    "pid": 14164,
+    "claude_code_version": "2.1.358",
+    "current_permission_mode": "default",
+    "hook_on_failure_supported": true,
+    "hooks_when_unanswered_kept": 0,
+    "other_hook_ask_outranks_host": true,
+    "feedback_mode": {
+     "kind": "bundle"
+    },
+    "analytics_disabled": false,
+    "sandbox_enabled": false,
+    "remote_control_auto_enable": false,
+    "remote_control_auto_connect_default": false,
+    "remote_control_available": false,
+    "remote_control_auto_on_by_default": false,
+    "ide_rc_auto_enable_gate": false,
+    "fast_mode_state": "off",
+    "fast_mode_disabled_reason": "sdk_opt_in_required",
+    "session_state": "idle",
+    "capabilities": [
+     "ui_surface_v1",
+     "mcp_call_result_not_for_model_v1",
+     "mcp_call_soft_error_result_v1",
+     "mcp_call_check_permissions_v1",
+     "voice_call_talk_line_v1",
+     "voice_call_talk_line_v1:next",
+     "ui_pane_widget_v1",
+     "reload_plugins_refuse_if_busy_v1",
+     "get_usage_detached_v1",
+     "ask_remote_control_permission_v1",
+     "mcp_set_servers_starts_in_v1",
+     "side_question_message_v1",
+     "side_question_hooks_v1",
+     "quick_reply_v1",
+     "quick_reply_held_v1",
+     "rewind_replaces_restart_v1",
+     "rewind_replaces_restart_v2",
+     "rewind_refuse_if_open_elsewhere_v1",
+     "rewind_if_unanswered_v1",
+     "draft_activity_no_model_request_v1"
+    ],
+    "work_in_flight": {
+     "background_tasks": 0,
+     "session_crons": 0,
+     "session_cron_list": [],
+     "busy": false
+    }
+   },
+   "pending_permission_requests": [],
+   "pending_user_dialog_requests": []
+  }
+ }
+}

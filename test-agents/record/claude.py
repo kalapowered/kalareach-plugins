@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Takes one of each kind out of whole recordings of the real Claude Code: a hook's event, a record
+of a transcript, what a process writes down about itself, and its models and commands.
+
+usage: claude.py <folder with the scenes> <output file>
+
+A scene has one JSON object a line: "hook" has the name and the event of a hook, "file" the lines
+that a transcript got, and "process" the whole text of `sessions/<pid>.json`. `lists.json` is what
+`claude -p --input-format stream-json --output-format stream-json` answers to `initialize`.
+"""
+
+import json
+import os
+import re
+import sys
+
+scenes, output = sys.argv[1:]
+
+
+def has(record, path):
+    for field in path.split("."):
+        if isinstance(record, list):
+            record = record[0] if record else None
+        if not isinstance(record, dict) or field not in record:
+            return None
+        record = record[field]
+    return record
+
+
+def record(kind, **fields):
+    """A record of this type, with these values at these places: `__` stands for a dot."""
+    want = {name.replace("__", "."): value for name, value in fields.items()}
+    return lambda one: one.get("type") == kind and all(has(one, path) == value for path, value in want.items())
+
+
+def says(kind, words):
+    return lambda one: one.get("type") == kind and words in json.dumps(one)
+
+
+def result(tool, decision):
+    """What a tool gave back, after an allow or a refusal."""
+    def fits(one):
+        call = calls.get(has(one, "message.content.tool_use_id"))
+        given = one.get("permissionDecision") or {}
+        return call == tool and (given.get("decision"), given.get("source")) == ("accept", decision)
+    return fits
+
+
+RECORDS = {
+    "prompt": record("user", promptSource="typed"),
+    "queued-prompt": record("user", promptSource="queued"),
+    "failed": record("assistant", isApiErrorMessage=True),
+    "blocked": record("system", subtype="informational"),
+    "thinking": record("assistant", message__content__type="thinking"),
+    "text": record("assistant", message__content__type="text", message__stop_reason="end_turn"),
+    "cut-text": record("assistant", isAbortedMidStream=True),
+    "call": record("assistant", message__content__type="tool_use"),
+    "result/Bash": result("Bash", "config"),
+    "result/Bash/hook": result("Bash", "hook"),
+    "result/Bash/person": result("Bash", "user_temporary"),
+    "result/Read": result("Read", "config"),
+    "result/Edit": result("Edit", "hook"),
+    "result/Write": result("Write", "hook"),
+    "result/AskUserQuestion": result("AskUserQuestion", "hook"),
+    "result/ExitPlanMode": result("ExitPlanMode", "hook"),
+    "denied": record("user", toolDenialKind="permission-rule"),
+    "rejected": record("user", toolDenialKind="user-rejected", toolDenialBeforeRun=True),
+    "stopped-call": record("user", toolDenialKind="user-rejected", toolDenialBeforeRun=None),
+    "stopped": says("user", "[Request interrupted by user]"),
+    "stopped-at-tool": says("user", "[Request interrupted by user for tool use]"),
+    "enqueue": record("queue-operation", operation="enqueue"),
+    "remove": record("queue-operation", operation="remove", reason="absorbed_mid_turn"),
+    "dequeue": record("queue-operation", operation="dequeue"),
+    "pop": record("queue-operation", operation="popAll"),
+    "queued": record("attachment", attachment__type="queued_command"),
+    "title": record("ai-title"),
+    "stop-hooks": record("system", subtype="stop_hook_summary"),
+    "turn-over": record("system", subtype="turn_duration"),
+    "compacted": record("system", subtype="compact_boundary"),
+    "summary": record("user", isCompactSummary=True),
+    "caveat": says("user", "<local-command-caveat>"),
+    "command": says("user", "<command-name>"),
+    "printed": says("user", "<local-command-stdout>"),
+    "command-system": says("system", "<command-name>"),
+    "printed-system": says("system", "<local-command-stdout>"),
+    "own-command": record("user", origin__kind="human", promptSource=None, isMeta=None),
+    "own-command-text": lambda one: record("user", isMeta=True, turnCompanion=True)(one)
+    and not has(one, "message.content.text").startswith("[Image"),
+    "call-started": record("call-started"),
+    "declined-call": record("declined-call"),
+}
+
+
+def tidy(text):
+    """The recordings' own home folder is /home/me, also in names that are made from a path."""
+    return re.sub(r"/home/[a-z]+/", "/home/me/", re.sub(r"-home-[a-z]+-", "-home-me-", text))
+
+
+calls = {}
+found = {"process": None, "hook": {}, "record": {}}
+for name in sorted(name for name in os.listdir(scenes) if name.endswith(".jsonl")):
+    with open(os.path.join(scenes, name), encoding="utf-8") as file:
+        lines = [json.loads(line) for line in file]
+    for line in lines:
+        if process := line.get("process"):
+            found["process"] = found["process"] or json.loads(tidy(process["text"]))
+        if hook := line.get("hook"):
+            event = hook["event"]
+            kinds = [hook["name"], f"{hook['name']}/{event.get('tool_name', event.get('source', ''))}"]
+            for kind in kinds:
+                found["hook"].setdefault(kind.rstrip("/"), json.loads(tidy(json.dumps(event))))
+        for text in line.get("file", {}).get("lines", []):
+            one = json.loads(tidy(text))
+            if has(one, "message.content.type") == "tool_use":
+                calls[has(one, "message.content.id")] = has(one, "message.content.name")
+            for kind, fits in RECORDS.items():
+                if kind not in found["record"] and fits(one):
+                    found["record"][kind] = one
+
+with open(os.path.join(scenes, "lists.json"), encoding="utf-8") as file:
+    lists = next(line for line in map(json.loads, file) if line["type"] == "control_response")
+response = lists["response"]["response"]
+# The account is nobody's business, and a project's own commands are read from its folder.
+del response["account"]
+response["commands"] = [one for one in response["commands"] if one.get("builtin")]
+found["lists"] = json.loads(tidy(json.dumps(lists)))
+
+if missing := RECORDS.keys() - found["record"].keys():
+    print("never recorded:", *sorted(missing), file=sys.stderr)
+with open(output, "w", encoding="utf-8") as file:
+    json.dump(found, file, indent=1, ensure_ascii=False)
+    file.write("\n")

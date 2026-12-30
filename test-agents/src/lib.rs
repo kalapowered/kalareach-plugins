@@ -4,9 +4,11 @@
 //! from it, but needs no account, does what the message to it says (see [`script`]) and goes wrong
 //! on demand (see [`faults`]).
 
+pub mod claude;
 pub mod codex;
 pub mod faults;
 mod now;
 pub mod out;
 pub mod recorded;
+mod run;
 pub mod script;

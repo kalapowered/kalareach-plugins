@@ -2,11 +2,11 @@
 
 //! A conversation, and how it is kept so that a server that starts later knows it.
 
-use super::command::Running;
 use super::shapes::Shapes;
 use super::turn::Nudge;
 use crate::now;
 use crate::recorded::with;
+use crate::run::Running;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
