@@ -4,7 +4,7 @@
 
 mod code;
 
-pub use code::{CODED, SERIAL, files, modules, native};
+pub use code::{CODED, SERIAL, WAITING, files, modules, native};
 
 // `MANIFESTS`, from `build.rs`: the id and the text of each.
 include!(concat!(env!("OUT_DIR"), "/manifests.rs"));
