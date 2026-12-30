@@ -316,14 +316,15 @@ fn a_message_behind_a_question_that_was_taken_before_the_restart_is_not_sent_aga
     for words in ["And then say apple.", "And then say pear."] {
         scene.kr.say(words);
     }
-    scene.kr.restart();
     let at = "2026-01-01T00:01:00.500Z";
     let said = json!({
         "type": "user", "uuid": "b7c1", "timestamp": at,
         "message": { "role": "user", "content": "And then say apple." },
     });
-    let transcript = scene.transcript.clone();
-    scene.kr.append(&transcript, format!("{said}\n"));
+    // Nobody follows the file in that moment.
+    let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
+    transcript.extend(format!("{said}\n").as_bytes());
+    scene.kr.restart();
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     assert_eq!(waits(&scene), [("And then say pear.".to_owned(), Stands::Waits)]);
     let apples = scene.said().into_iter().filter(|said| said == "And then say apple.");
