@@ -256,11 +256,10 @@ fn what_somebody_types_beside_a_message_is_not_sent_with_it() {
     let mut scene = Scene::open("stop_while_writing");
     scene.to("writes");
     let long = "Write 400 words about the tides of all the seas in the north. No tools at all.";
-    scene.kr.before_typed(|screen| {
-        let prompt = screen.rows.values_mut().rev().find(|row| row.text.starts_with('❯'));
-        prompt.unwrap().text = "❯\u{a0}rm".to_owned();
-    });
+    scene.kr.next_typed(Typed::No { why: Not::Screen });
     let wish = scene.kr.say(long);
+    scene.kr.typed_at_the_desk();
+    scene.in_the_prompt("rm");
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     let did = scene.kr.did(wish);
     assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("Somebody")), "{did:?}");
@@ -275,6 +274,18 @@ fn what_somebody_types_beside_a_message_is_not_sent_with_it() {
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     let did = scene.kr.did(wish);
     assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("prompt")), "{did:?}");
+}
+
+/// It suggests what to say next once a turn is over.
+#[test]
+fn what_claude_code_writes_into_its_empty_prompt_is_nobodys() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    scene.kr.next_typed(Typed::No { why: Not::Screen });
+    let long = "Write 400 words about the tides of all the seas in the north. No tools at all.";
+    scene.kr.say(long);
+    scene.in_the_prompt("run the tests");
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), long);
 }
 
 #[test]

@@ -133,7 +133,13 @@ pub async fn message(
     }
     let words = typed(text);
     let before = screen::prompt(&screen.rows());
-    let ready = |rows: &[String]| here(rows) && screen::prompt(rows) == before;
+    // With no key at the desk it is Claude Code that writes there: what it suggests, or how to take
+    // back what waits.
+    let ready = |rows: &[String]| {
+        let now = screen::prompt(rows);
+        let same = now == before || now.as_deref().is_some_and(empty);
+        here(rows) && (same || screen.desk().keys == keys)
+    };
     // What somebody typed since would be sent with it, or sends itself with their Enter.
     let added = || {
         let bare = before.as_deref().is_none_or(empty);

@@ -49,6 +49,7 @@ impl Typing {
     }
 }
 
+type Draws = Box<dyn FnOnce(&mut Screen)>;
 type OnType = Box<dyn FnMut(&mut Screen, &[u8])>;
 type OnRun = Box<dyn FnMut(&Run, &[u8]) -> (Vec<u8>, i32)>;
 type OnHttp = Box<dyn FnMut(&Http, &[u8]) -> Option<Response>>;
@@ -173,7 +174,7 @@ pub struct Kr {
     /// Those that wait, with what the program gave them.
     hooks: Vec<(Hook, Vec<u8>)>,
     next_typed: VecDeque<Typed>,
-    before_typed: Option<Box<dyn FnOnce(&mut Screen)>>,
+    before_typed: Option<Draws>,
     on_type: OnType,
     on_run: OnRun,
     on_http: OnHttp,
