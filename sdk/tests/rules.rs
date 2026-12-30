@@ -111,6 +111,35 @@ fn typing_ends_with_what_it_is_for() {
 }
 
 #[test]
+fn what_goes_on_by_itself_is_stopped_again_until_somebody_wants_something() {
+    async fn task(started: Started) {
+        let (cx, mut screens) = (started.cx.clone(), started.cx.screens());
+        while screens.changed().await.is_ok() {
+            if cx.screen().row(0) == "works" {
+                let how = Type { on: On::Stop, only: cx.screen().only([0]), ..Type::default() };
+                cx.type_if(b"\x1b", how).await;
+            }
+        }
+    }
+    let mut kr = kr!(task);
+    kr.draw("works");
+    assert_eq!(kr.all_typed(), "");
+    kr.draw("rests");
+    kr.stop();
+    kr.draw("works");
+    assert_eq!(kr.all_typed(), "\x1b");
+    kr.draw("rests");
+    kr.typed_at_the_desk();
+    kr.draw("works");
+    assert_eq!(kr.all_typed(), "\x1b");
+    kr.stop();
+    kr.say("go on");
+    kr.draw("rests");
+    kr.draw("works");
+    assert_eq!(kr.all_typed(), "\x1b");
+}
+
+#[test]
 #[should_panic(expected = "nobody wanted \"x\" typed")]
 fn nothing_is_typed_on_a_plugins_own_account() {
     async fn task(started: Started) {

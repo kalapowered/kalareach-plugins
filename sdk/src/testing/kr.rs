@@ -101,6 +101,8 @@ pub struct Kr {
     keyboard: bool,
     /// When Stop was pressed last, and when each wish came, in messages.
     stopped: u64,
+    /// How often somebody had typed by that Stop.
+    stopped_at: u64,
     wished: HashMap<u64, Instant>,
     /// The same for the messages that wait.
     waited: HashMap<String, u64>,
@@ -212,6 +214,7 @@ impl Kr {
             desk: Desk { window: true, ..Desk::default() },
             keyboard: false,
             stopped: 0,
+            stopped_at: 0,
             wished: HashMap::new(),
             waited: HashMap::new(),
             answering: HashSet::new(),
@@ -397,6 +400,7 @@ impl Kr {
             any |= std::mem::replace(&mut one.stands, Stands::Held) != Stands::Held;
         }
         self.stopped = self.count + 1;
+        self.stopped_at = self.desk.keys;
         self.at_prompt = None;
         if any {
             self.tell(Event::Waits { waits: self.waits.clone() });
@@ -986,6 +990,11 @@ impl Kr {
             }
             // A Stop takes the program's question away, and its hook says so.
             On::Answer { ask } => (self.stopped, self.answering.contains(ask)),
+            // The number of the last Stop is that of its wish.
+            On::Stop => {
+                let since = self.wished.keys().any(|wish| *wish > self.stopped);
+                (self.stopped, self.stopped > 0 && !since && self.stopped_at == self.desk.keys)
+            }
         };
         if since < self.stopped { Some(Not::Stopped) } else { (!lasts).then_some(Not::Late) }
     }
@@ -1012,6 +1021,10 @@ impl Kr {
             !rows.is_empty() || picture.is_some() || printed.is_some(),
             "{words:?} would be typed without a look at the screen: say it in `only`"
         );
+        assert!(
+            how.on != On::Stop || !how.words && !words.contains(['\r', '\n']),
+            "{words:?} isn't a key that stops something"
+        );
         if let On::Message { item } = &how.on {
             let waits = |one: &Waits| one.item == *item && one.stands == Stands::Waits;
             assert!(
@@ -1031,9 +1044,12 @@ impl Kr {
             true => [b"\x1b[200~".as_slice(), &tail, b"\x1b[201~"].concat(),
             false => tail,
         };
+        let before = format!("{:?}", self.screen);
         (self.on_type)(&mut self.screen, &bytes);
         self.typed.push(Typing { bytes, on: how.on.clone() });
-        self.send_screen();
+        if before != format!("{:?}", self.screen) {
+            self.send_screen();
+        }
         typed
     }
 
