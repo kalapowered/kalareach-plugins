@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "hostile"
-version = "0.1.0"
+description = "A plugin that does what no plugin should, for the tests of the engine"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -11,4 +12,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-kr-plugin-api = { path = "../api" }
+kr-plugin-api.workspace = true
+
+[lints]
+workspace = true
