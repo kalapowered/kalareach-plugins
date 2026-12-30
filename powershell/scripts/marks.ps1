@@ -27,7 +27,11 @@ function global:__kr_aliases {
             ForEach-Object { $_.Name; $_.Definition }
         Get-ChildItem Function: | Where-Object {
             -not $_.Source -and $_.Name -notlike '__kr*' -and -not $global:__kr.Functions.Contains($_.Name)
-        } | ForEach-Object { $_.Name; $_.Definition }
+        } | ForEach-Object {
+            # One that hands none of its words on is ended with a comment, which takes them.
+            $takes = $_.Definition -match '[$@](args|input|_|psboundparameters)\b|\bparam\b'
+            $_.Name; if ($takes) { $_.Definition } else { "$($_.Definition) #" }
+        }
     )
     try {
         $history = (Get-PSReadLineOption).HistorySavePath
