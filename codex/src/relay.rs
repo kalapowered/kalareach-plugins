@@ -55,6 +55,8 @@ struct Held {
     number: u64,
     short: bool,
     request: Value,
+    /// It must not go out as it came: the folder in it isn't the conversation's.
+    elsewhere: bool,
 }
 
 /// A request of the server's that nobody has answered.
@@ -209,6 +211,7 @@ impl Relay {
             number: message.number,
             short: message.short,
             request: message.read(),
+            elsewhere: false,
         };
         self.says(method);
         match method.as_str() {
@@ -367,20 +370,26 @@ impl Relay {
                     && let Some(params) = held.request["params"].as_object_mut()
                 {
                     params.remove("cwd");
+                    held.elsewhere = true;
                 }
                 self.read_config(held, saved);
             }
             From::Config(held) => {
-                // Words that are cut aren't the person's any more.
-                let read =
-                    if message.short { Value::Null } else { message.read()["result"].take() };
+                let read = message.read()["result"].take();
                 self.our_questions = read["config"]["features"][QUESTIONS].is_null();
-                let Held { conn, id, method, number, short, mut request } = held;
+                let Held { conn, id, method, number, short, mut request, elsewhere } = held;
+                if short && elsewhere {
+                    // It would go on in the wrong folder. A Codex that starts takes this for its
+                    // end, and then the plain one opens it.
+                    let text = "KalaReach can't open this conversation in its own folder.";
+                    let error = json!({ "code": -32000, "message": text });
+                    return show(conn, &json!({ "id": json(&id), "error": error }));
+                }
                 if short {
                     return self.forward_late(number, conn, id, method);
                 }
                 let from = From::Screen { conn, id, method };
-                settings::adjust(&mut request["params"], &read);
+                settings::adjust(&mut request["params"], &read, message.short);
                 request["id"] = self.expect(from);
                 self.ask_server(&request);
             }

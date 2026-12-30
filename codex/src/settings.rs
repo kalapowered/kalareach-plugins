@@ -22,6 +22,9 @@ tool. Don't use other tools to ask them or to notify them. When you made a file 
 full path in your reply. Links to servers on this computer, such as http://localhost:3000, and files \
 that you name open on their phone too.";
 
+/// A string of so many bytes may be the beginning of a longer one, in a message that came shortened.
+const CUT: usize = 1000;
+
 /// The servers that ask by another service, whatever the person or this screen called them.
 fn others(user: &Value, added: &Map<String, Value>) -> BTreeSet<String> {
     let another = |text: &str| {
@@ -61,8 +64,8 @@ fn has_features(read: &Value, added: &Map<String, Value>) -> bool {
 
 /// Adds what the server can't get from its command line when a conversation opens: our
 /// instruction, the question tool, and the other ways of asking switched off. `read` is what the
-/// server says of the configuration for that folder.
-pub fn adjust(params: &mut Value, read: &Value) {
+/// server says of the configuration for that folder. `short`: its long strings are cut.
+pub fn adjust(params: &mut Value, read: &Value, short: bool) {
     let Some(params) = params.as_object_mut() else { return };
     let user = &read["config"];
     let mut config = match params.remove("config") {
@@ -89,10 +92,12 @@ pub fn adjust(params: &mut Value, read: &Value) {
     let own = params
         .get("developerInstructions")
         .and_then(Value::as_str)
-        .or_else(|| offered.as_ref()?.as_str())
-        .or_else(|| user["developer_instructions"].as_str());
+        .or_else(|| offered.as_ref()?.as_str());
+    let saved = user["developer_instructions"].as_str();
+    let cut = short && own.is_none() && saved.is_some_and(|saved| saved.len() >= CUT);
+    let own = own.or(saved);
     // Ours takes the place of theirs, so it isn't given where theirs couldn't be read.
-    if own.is_some() || user.is_object() {
+    if own.is_some() && !cut || own.is_none() && user.is_object() {
         let developer = match own {
             Some(own) => format!("{own}\n\n{instruction}"),
             None => instruction,
@@ -136,7 +141,7 @@ mod tests {
             "developer_instructions": "Be brief.",
         }});
         let mut params = json!({ "config": { "model": "typed", "features": { "x": true } } });
-        adjust(&mut params, &read);
+        adjust(&mut params, &read, false);
         assert_eq!(
             params["config"],
             json!({
@@ -151,27 +156,39 @@ mod tests {
 
         // With nothing of theirs turned on, Codex says nothing of ours that isn't finished.
         let mut params = json!({ "config": { "features.goals": false } });
-        adjust(&mut params, &json!({ "config": {} }));
+        adjust(&mut params, &json!({ "config": {} }), false);
         assert_eq!(params["config"]["suppress_unstable_features_warning"], true);
         let mut params = json!({});
         let read = json!({ "config": {}, "origins": { "features.x": {} } });
-        adjust(&mut params, &read);
+        adjust(&mut params, &read, false);
         assert_eq!(params["config"].get("suppress_unstable_features_warning"), None);
 
         // Their own choice about the question tool stays.
         let read =
             json!({ "config": { "features": { "default_mode_request_user_input": false } } });
         let mut params = json!({});
-        adjust(&mut params, &read);
+        adjust(&mut params, &read, false);
         assert_eq!(params["config"], json!({}));
     }
 
     #[test]
     fn leaves_alone_what_it_could_not_read() {
         let mut params = json!({});
-        adjust(&mut params, &Value::Null);
+        adjust(&mut params, &Value::Null, false);
         let on = json!({ "features.default_mode_request_user_input": true });
         assert_eq!(params["config"], on);
         assert_eq!(params["developerInstructions"], Value::Null);
+
+        // Of a very long configuration the choices are there, and only a long text is cut.
+        let mut read = json!({ "config": {
+            "features": { "default_mode_request_user_input": false },
+            "developer_instructions": "x".repeat(CUT),
+        } });
+        let mut params = json!({});
+        adjust(&mut params, &read, true);
+        assert_eq!(params, json!({ "config": {} }));
+        read["config"]["developer_instructions"] = "Be brief.".into();
+        adjust(&mut params, &read, true);
+        assert!(params["developerInstructions"].as_str().unwrap().starts_with("Be brief."));
     }
 }

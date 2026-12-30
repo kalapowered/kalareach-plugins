@@ -151,7 +151,8 @@ fn no_enter_after_a_stop_or_a_key_at_the_desk() {
 #[test]
 fn says_why_it_is_not_followed() {
     let mut alone = program("codex");
-    alone.process.args = ["codex", "--no-alt-screen", "--remote", "ws://x"].map(str::to_owned).into();
+    alone.process.args =
+        ["codex", "--no-alt-screen", "--remote", "ws://x"].map(str::to_owned).into();
     let kr = Kr::new(kr_codex::plugin(), alone).start();
     let (id, note) = &kr.items[0];
     assert!(id.starts_with("codex-alone-") && matches!(note, What::Note { bad: false, .. }));

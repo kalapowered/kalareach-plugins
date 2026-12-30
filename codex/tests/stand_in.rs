@@ -326,3 +326,30 @@ fn a_main_process_that_joins_again_gets_a_long_request_whole() {
     assert_eq!(hello["pending"], json!([{ "id": 9 }]), "it waits, and comes by itself");
     assert_eq!(passed(&all, 77)[0].0, Side::Main);
 }
+
+#[test]
+fn a_long_request_never_opens_a_conversation_in_the_wrong_folder() {
+    for (saved, opens) in [("/elsewhere", false), ("/work", true)] {
+        let (mut kr, screen) = running(&["resume", "abc"]);
+        let params = json!({ "threadId": "abc", "cwd": "/work" });
+        let resume = json!({ "id": 1, "method": "thread/resume", "params": params });
+        let happened = Happened::Message {
+            from: Side::Screen,
+            of: screen,
+            message: 77,
+            id: Some("1".to_owned()),
+            method: Some("thread/resume".to_owned()),
+            size: 300_000,
+            short: true,
+        };
+        kr.happened(happened, resume.to_string().as_bytes());
+        let read = sent(&acts(&mut kr), Side::Server).remove(0).1;
+        let thread = json!({ "thread": { "cwd": saved } });
+        kr.message(Side::Server, &json!({ "id": read["id"], "result": thread }));
+        let read = sent(&acts(&mut kr), Side::Server).remove(0).1;
+        kr.message(Side::Server, &json!({ "id": read["id"], "result": { "config": {} } }));
+        let last = acts(&mut kr);
+        assert_eq!(!passed(&last, 77).is_empty(), opens);
+        assert_eq!(sent(&last, Side::Screen).is_empty(), opens, "{last:?}");
+    }
+}
