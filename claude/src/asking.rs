@@ -226,8 +226,7 @@ impl Follow {
         let news = Some(news);
         self.asking.remove(from);
         let from = from.clone();
-        let open =
-            Open { from, call, tool, input, agent, item, title, detail, read, news };
+        let open = Open { from, call, tool, input, agent, item, title, detail, read, news };
         self.asks.insert(id.clone(), open);
         spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, self.me.clone()));
         self.palette();
@@ -406,11 +405,7 @@ const CALL: &str = "kr_call";
 const WHY: &str = "kr_why";
 
 /// Gives the phones a question once the desk's dialog for it has been read.
-async fn with_reason(
-    screen: Option<Screen>,
-    me: mpsc::WeakUnboundedSender<Msg>,
-    mut asks: Asks,
-) {
+async fn with_reason(screen: Option<Screen>, me: mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
     let began = Instant::now();
     let tool = asks.event["tool_name"].as_str().unwrap_or_default().to_owned();
     let read = |event: &Value| screen.is_none() || event[WHY].is_string();
@@ -477,9 +472,10 @@ fn card(cx: &Cx, asks: &Asks, back: &str) -> Ask {
 fn shown_id(from: &str, what: &AskWhat) -> String {
     let shown = serde_json::to_vec(&(from, what)).expect("it is all JSON");
     // FNV-1a: the same in every version, so that a restart finds the question that is open.
-    let number = shown.iter().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |number, byte| {
-        (number ^ u128::from(*byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
-    });
+    let number =
+        shown.iter().fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |number, byte| {
+            (number ^ u128::from(*byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
+        });
     format!("{number:032x}")
 }
 
@@ -558,12 +554,9 @@ async fn wait(
                             reply.taken();
                             End::Taken(words)
                         }
-                        // Claude Code's next word about the call says it.
-                        None => {
-                            reply.unsure();
-                            End::Over(None)
-                        }
-                        Some(false) => {
+                        // Claude Code reads what a hook has printed once that has ended by itself. It
+                        // ends one only when the desk was faster, so then nothing was taken.
+                        Some(false) | None => {
                             late = Some(reply);
                             match heard.try_recv() {
                                 // Too late by a moment: it was the desk.

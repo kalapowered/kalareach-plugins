@@ -63,22 +63,38 @@ impl AskTicket {
     }
 
     /// The person answered in the program itself. When a phone's answer has come too, that one was
-    /// too late: every phone hears who was faster, and what you say of the answer after this counts
-    /// no more. If you have said already what became of it, this does nothing.
+    /// too late: every phone hears who was faster, and you need say nothing of the answer.
     pub fn answered_here(mut self, reply: impl Into<String>) {
-        self.over = true;
-        if !self.told.replace(true) {
-            self.take_back(Over::Here { reply: reply.into() });
-        }
+        let unread = self.answer.take().is_some_and(|mut answer| answer.try_recv().is_ok());
+        let came = std::mem::replace(&mut self.over, true) || unread;
+        self.take_back(Over::Here { reply: reply.into() }, came);
     }
 
-    fn take_back(&self, how: Over) {
-        // Not there any more while a thread of a test ends.
+    fn end(&mut self, how: Over) {
+        if std::mem::replace(&mut self.over, true) {
+            return;
+        }
+        // An answer that came and that nobody looked at surely didn't get to the program.
+        if self.answer.take().is_some_and(|mut answer| answer.try_recv().is_ok()) {
+            let text = "That question isn't open any more.".to_owned();
+            let how = Taken::Refused { text, over: true };
+            host::tell(Want::Answered { ask: self.ask.id.clone(), how }, &[]);
+            return;
+        }
+        self.take_back(how, false);
+    }
+
+    /// `came`: an answer has come, and with it this isn't among the open ones any more.
+    fn take_back(&self, how: Over, came: bool) {
         let _ = HERE.try_with(|here| {
             let mut asks = here.asks.borrow_mut();
-            // One of the same number may have taken its place. None: an answer has come.
-            if asks.get(&self.ask.id).is_none_or(|open| open.of == self.of) {
-                let gone = asks.remove(&self.ask.id);
+            let ours = match asks.get_mut(&self.ask.id) {
+                // One of the same number may have taken its place.
+                Some(open) => open.answers.is_closed(),
+                None => came,
+            };
+            if ours {
+                asks.remove(&self.ask.id);
                 drop(asks);
                 drop(gone);
                 let (ask, of) = (self.ask.id.clone(), self.of);
