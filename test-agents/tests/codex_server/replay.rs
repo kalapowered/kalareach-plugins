@@ -3,16 +3,14 @@
 //! The test server gets the requests that the real one was recorded with, in the same order, and
 //! must say the same.
 
+use crate::server::Server;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 /// All in one conversation, in the order in which they were recorded.
-const SCENES: [&str; 23] = [
+const SCENES: [&str; 22] = [
     "open",
     "talk",
     "run",
@@ -35,7 +33,6 @@ const SCENES: [&str; 23] = [
     "overlap",
     "review",
     "failed",
-    "screen-quit",
 ];
 
 /// What each of them says more or less often, as the time and the computer have it.
@@ -45,7 +42,7 @@ const NOW_AND_THEN: [&str; 2] = ["item/commandExecution/outputDelta", "thread/qu
 fn says_what_the_real_one_said() {
     let mut replay = Replay::new();
     let mut wrong = Vec::new();
-    for scene in SCENES.iter().filter(|scene| !scene.starts_with("screen")) {
+    for scene in SCENES {
         for difference in replay.scene(scene) {
             wrong.push(format!("{scene}: {difference}"));
         }
@@ -54,43 +51,16 @@ fn says_what_the_real_one_said() {
 }
 
 struct Replay {
-    server: Child,
-    input: ChildStdin,
-    lines: Receiver<Value>,
-    /// Answers by the id of their request, and all else in the order in which it came.
-    answers: HashMap<String, Value>,
-    said: VecDeque<Value>,
+    server: Server,
     /// The recorded ids, and the ones that this server gave to the same things.
     ids: HashMap<String, String>,
     /// The same for the places in a list, as they stand in a message.
     cursors: HashMap<String, String>,
-    home: PathBuf,
 }
 
 impl Replay {
     fn new() -> Replay {
-        let home = std::env::temp_dir().join(format!("kr-replay-{}", std::process::id()));
-        let work = home.join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_codex"))
-            .arg("app-server")
-            .current_dir(&work)
-            .env("HOME", &home)
-            .env("CODEX_HOME", home.join(".codex"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let (send, lines) = channel();
-        let output = BufReader::new(server.stdout.take().unwrap());
-        std::thread::spawn(move || {
-            for line in output.lines().map_while(Result::ok) {
-                let _ = send.send(serde_json::from_str(&line).unwrap());
-            }
-        });
-        let input = server.stdin.take().unwrap();
-        let (answers, said, ids, cursors) = Default::default();
-        Replay { server, input, lines, answers, said, ids, cursors, home }
+        Replay { server: Server::start(""), ids: HashMap::new(), cursors: HashMap::new() }
     }
 
     /// Plays one scene, and gives every difference in what the server says.
@@ -117,15 +87,15 @@ impl Replay {
                     std::thread::sleep(Duration::from_millis(gap));
                 }
                 asked.insert(id, method);
-                let text = self.ours(&real.to_string()) + "\n";
-                self.input.write_all(text.as_bytes()).unwrap();
+                let text = self.ours(&real.to_string());
+                self.server.send(&text);
                 continue;
             }
             let (what, ours) = if method.is_empty() {
                 let what = format!("the answer to {}", asked[&id]);
-                (what, self.until(|replay| replay.answers.remove(&id)))
+                (what, self.until(|server| server.answers.remove(&id)))
             } else {
-                (method, self.until(|replay| replay.said.pop_front()))
+                (method, self.until(|server| server.said.pop_front()))
             };
             let Some(ours) = ours else {
                 wrong.push(format!("{what} never came"));
@@ -140,25 +110,18 @@ impl Replay {
 
     /// A recorded message with the ids and the folders of this server.
     fn ours(&self, text: &str) -> String {
-        let mut text = text.replace("/home/riley", &self.home.to_string_lossy());
+        let mut text = text.replace("/home/riley", &self.server.home.to_string_lossy());
         for (real, ours) in self.cursors.iter().chain(&self.ids) {
             text = text.replace(real, ours);
         }
         text
     }
 
-    fn until<T>(&mut self, found: impl Fn(&mut Replay) -> Option<T>) -> Option<T> {
-        loop {
-            if let Some(found) = found(self) {
-                return Some(found);
-            }
-            let message = self.lines.recv_timeout(Duration::from_secs(8)).ok()?;
-            if message["method"].is_null() {
-                self.answers.insert(message["id"].to_string(), message);
-            } else if NOW_AND_THEN.iter().all(|name| message["method"] != *name) {
-                self.said.push_back(message);
-            }
-        }
+    fn until(&mut self, found: impl Fn(&mut Server) -> Option<Value>) -> Option<Value> {
+        self.server.until(Duration::from_secs(8), |server| {
+            server.said.retain(|said| NOW_AND_THEN.iter().all(|name| said["method"] != *name));
+            found(server)
+        })
     }
 
     /// Ids are in the same places, so one message is enough to know which belong together.
@@ -187,14 +150,6 @@ impl Replay {
             }
             _ => {}
         }
-    }
-}
-
-impl Drop for Replay {
-    fn drop(&mut self) {
-        let _ = self.server.kill();
-        let _ = self.server.wait();
-        let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
