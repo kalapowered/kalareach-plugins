@@ -4,11 +4,11 @@
 //! up. The phones have its screen, a card for each menu, and can type a message into its box while
 //! it rests.
 
-use crate::words::with_files;
 use crate::{args, menus, palette};
 use kr_plugin::api::talk::{FileRef, What, Why};
 use kr_plugin::api::{Did, Not, On, Program, Shown, Type, Typed, Wish};
 use kr_plugin::sync::watch;
+use kr_plugin::text::with_files;
 use kr_plugin::time::{Duration, Instant, sleep, timeout_at};
 use kr_plugin::{Cx, Event, Events, View, no, path, spawn};
 use std::cell::RefCell;
@@ -311,13 +311,12 @@ impl Plain {
     /// name too.
     fn words(&self, text: &str, files: &[FileRef]) -> Result<String, &'static str> {
         let several = self.cx.screen().bracketed_paste();
-        let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-        if paths.iter().any(|path| path.contains(['\n', '\r', '\x1b'])) {
+        if files.iter().any(|file| file.path.contains(['\n', '\r', '\x1b'])) {
             return Err("A file with that name can't be typed. Rename it first.");
         }
-        let mut words = with_files(text, &paths, quoted);
-        for path in &paths {
-            let quoted = quoted(path);
+        let mut words = with_files(text, files, |file| quoted(&file.path));
+        for file in files {
+            let quoted = quoted(&file.path);
             if !words.contains(&quoted) {
                 if !words.is_empty() {
                     // Without pastes a new line would send each on its own.

@@ -10,7 +10,9 @@ use kr_plugin::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use kr_plugin::task::AbortOnDropHandle;
 use kr_plugin::testing::{self, Kr, program};
 use kr_plugin::time::{Duration, sleep, timeout};
-use kr_plugin::{Event, Plugin, Started, begin, fs, http, no_calls, process, spawn, stand_in};
+use kr_plugin::{
+    Event, Plugin, Started, begin, file_ref, fs, http, no_calls, process, spawn, stand_in, text,
+};
 use std::future::Future;
 
 /// What the plugin has to say to the test.
@@ -333,4 +335,17 @@ fn a_late_reply_never_reaches_the_next_screen() {
     kr.happened(Happened::Told, b"go");
     assert!(matches!(&kr.acts[..], [(Act::Send { conn: Some(conn), .. }, _)] if *conn == second));
     assert_eq!(said(&kr), "Ok(())");
+}
+
+#[test]
+fn each_file_takes_its_own_name_in_the_text() {
+    let _kr = kr(|_| {}).start();
+    let put = |words: &str, names: &[&str]| {
+        let files: Vec<_> = names.iter().map(|name| file_ref(format!("/f/{name}"))).collect();
+        text::with_files(words, &files, |file| file.path.clone())
+    };
+    let brackets = "cat [photo[1].jpg] [1]";
+    assert_eq!(put(brackets, &["photo[1].jpg", "1"]), "cat /f/photo[1].jpg /f/1");
+    assert_eq!(put("diff [a.txt] [a.txt]", &["a.txt", "a-2.txt"]), "diff /f/a.txt /f/a-2.txt");
+    assert_eq!(put("[a.txt] [a.txt] [x]", &["a.txt"]), "/f/a.txt /f/a.txt [x]");
 }

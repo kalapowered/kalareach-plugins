@@ -5,6 +5,7 @@
 use crate::api::CUT;
 use crate::api::talk::FileRef;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 /// The first line, at most this many characters, with "…" where something is left out.
 pub fn line(text: &str, most: usize) -> String {
@@ -65,18 +66,29 @@ pub fn unnamed(text: &str, files: &[FileRef]) -> bool {
 
 /// The words with each file that they name written as the program reads it.
 pub fn with_files(text: &str, files: &[FileRef], write: impl Fn(&FileRef) -> String) -> String {
-    let mut text = text.to_owned();
-    for (at, file) in files.iter().enumerate() {
-        let Some(name) = mention(&text, file) else { continue };
+    // What no file has taken yet. A path can have brackets in it too, so none is looked for there.
+    let mut rest = text.to_owned();
+    let mut places = BTreeMap::new();
+    for (i, file) in files.iter().enumerate() {
+        let Some(name) = mention(&rest, file) else { continue };
         // Files that had the same name take one mention each.
-        let mut later = files[at + 1..].iter();
-        let shared = later.any(|next| mention(&text, next).as_ref() == Some(&name));
-        text = match shared {
-            true => text.replacen(&name, &write(file), 1),
-            false => text.replace(&name, &write(file)),
-        };
+        let shared = files[i + 1..].iter().any(|next| mention(&rest, next).as_ref() == Some(&name));
+        let written = write(file);
+        let most = if shared { 1 } else { usize::MAX };
+        let found: Vec<usize> = rest.match_indices(&name).map(|(at, _)| at).take(most).collect();
+        for at in found {
+            rest.replace_range(at..at + name.len(), &"\0".repeat(name.len()));
+            places.insert(at, (name.len(), written.clone()));
+        }
     }
-    text
+    let (mut whole, mut next) = (String::new(), 0);
+    for (at, (length, written)) in places {
+        whole.push_str(&text[next..at]);
+        whole.push_str(&written);
+        next = at + length;
+    }
+    whole.push_str(&text[next..]);
+    whole
 }
 
 /// The text as it reads, without what tells a terminal how to show it.
