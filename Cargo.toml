@@ -10,7 +10,6 @@ members = [
     "cmd",
     "codex",
     "fish",
-    "hostile",
     "powershell",
     "sdk",
     "sh",
