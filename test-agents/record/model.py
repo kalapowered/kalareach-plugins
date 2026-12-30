@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A model that does what the last message says, for recordings of the real agents without an
+"""A model that does what the last message says, for recordings of the real Codex without an
 account. It takes the same steps as the test agents, see `../src/script.rs`."""
 
 import http.server
@@ -37,7 +37,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
-        said = [words(item) for item in asked.get("input") or asked.get("messages") or []
+        said = [words(item) for item in asked.get("input") or []
                 if item.get("role") == "user"]
         if said and steps(said[-1])[0] == "fail":
             return self.send_error(500)
@@ -47,7 +47,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         try:
-            (self.for_opencode if self.path.endswith("chat/completions") else self.for_codex)(asked)
+            self.answer(asked)
         except OSError:
             pass  # stopped by the person
 
@@ -62,9 +62,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         due = steps(said)
         return due[done] if done < len(due) else None
 
-    # ------------------------------------------------------------------ Codex
-
-    def for_codex(self, asked):
+    def answer(self, asked):
         said, done, chosen = "", 0, None
         for item in asked.get("input", []):
             if item.get("role") == "user":

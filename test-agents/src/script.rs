@@ -80,7 +80,11 @@ fn english(text: &str) -> Vec<Step> {
         let quoted = after(text, "'").and_then(|rest| rest.split('\'').next());
         steps.push(Step::Question {
             text: quoted.unwrap_or("Which one?").into(),
-            choices: pair(text).unwrap_or_else(|| list("One | Two")),
+            choices: if text.contains("without suggesting") {
+                Vec::new()
+            } else {
+                pair(text).unwrap_or_else(|| list("One | Two"))
+            },
             loud: text.contains("in capitals"),
         });
         return steps;
@@ -108,11 +112,15 @@ fn english(text: &str) -> Vec<Step> {
     if text.starts_with("Write three short paragraphs") {
         steps.push(Step::Long(150));
     }
+    if text.starts_with("Write a long story") {
+        steps.push(Step::Long(2000));
+    }
     if let Some(name) = after(text, "Call the tool ") {
         steps.push(Step::Tool(name.split_whitespace().next().unwrap_or_default().into()));
     }
     let mut rest = text;
-    if let Some(words) = after(text, "Run ").or_else(|| after(text, " run "))
+    if !text.starts_with("Do not run")
+        && let Some(words) = after(text, "Run ").or_else(|| after(text, " run "))
         && let Some((_, words)) = words.split_once(':')
     {
         let words = words.trim_start();
@@ -123,7 +131,8 @@ fn english(text: &str) -> Vec<Step> {
         steps.push(if ask { Step::Ask(command.into()) } else { Step::Run(command.into()) });
         rest = &words[command.len()..];
     }
-    if let Some(words) = after(rest, "eply with ").or_else(|| after(rest, "write the word ")) {
+    let mut asks = ["eply with ", "write the word ", "End with the word "].iter();
+    if let Some(words) = asks.find_map(|ask| after(rest, ask)) {
         let before = ["exactly ", "one word: ", "the word "];
         let word =
             before.iter().fold(words, |words, word| words.strip_prefix(word).unwrap_or(words));
@@ -151,12 +160,13 @@ fn pair(text: &str) -> Option<Vec<String>> {
 /// The file that is to be made, and what it holds.
 fn file(text: &str) -> Option<(String, String)> {
     let rest = after(text, "to create ").or_else(|| after(text, "tool to make "))?;
-    let (path, rest) = rest.split_once(' ')?;
+    let (path, rest) = rest.strip_prefix("a file ").unwrap_or(rest).split_once(' ')?;
     let line = if let Some(rest) = after(rest, "two lines '") {
         let mut quoted = rest.split('\'').step_by(2);
         format!("{}\n{}", quoted.next()?, quoted.next()?)
     } else {
-        let rest = after(rest, "single line ").or_else(|| after(rest, "holding the word "))?;
+        let mut before = ["single line ", "holds the line ", "holding the word "].iter();
+        let rest = before.find_map(|words| after(rest, words))?;
         rest.split(['.', ' ']).next()?.into()
     };
     Some((path.into(), line))

@@ -24,6 +24,9 @@ pub enum Fault {
     Half(Duration),
     /// Half of it comes, and the process ends.
     Break,
+    /// Only the connection ends: in the middle of what OpenCode says by itself, and before a
+    /// request reaches it. The others have one connection for all.
+    Cut,
     /// It has so many megabytes more than it needs.
     Big(usize),
     /// The process ends in its place.
@@ -41,6 +44,7 @@ impl Fault {
             "error" => Fault::Error,
             "half" => Fault::Half(wait()?),
             "break" => Fault::Break,
+            "cut" => Fault::Cut,
             "big" => Fault::Big(number.parse().ok()?),
             "die" => Fault::Die,
             _ => return None,
@@ -94,6 +98,12 @@ impl Faults {
     fn list(&self) -> std::sync::MutexGuard<'_, Vec<Entry>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A fault that this message can't have. A test would pass without it.
+pub fn unfit(name: &str, fault: Fault) -> ! {
+    eprintln!("KR_TEST_AGENT_FAULTS: \"{name}\" can't have {fault:?}");
+    std::process::exit(2);
 }
 
 fn entry(word: &str) -> Option<Entry> {

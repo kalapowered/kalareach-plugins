@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod faults;
 mod now;
+pub mod opencode;
 pub mod out;
 pub mod recorded;
 mod run;

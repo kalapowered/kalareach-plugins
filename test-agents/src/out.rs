@@ -2,7 +2,7 @@
 
 //! The one way out of a test agent, where its faults are carried out.
 
-use crate::faults::{Fault, Faults};
+use crate::faults::{Fault, Faults, unfit};
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -21,7 +21,18 @@ impl Out {
     /// Sends a message. `grown` makes it bigger by so many bytes, `error` is what comes in its
     /// place.
     pub fn send(&self, name: &str, text: &str, grown: impl Fn(usize) -> String, error: &str) {
-        match self.faults.take(name) {
+        self.carry_out(name, self.faults.take(name), text, grown, error);
+    }
+
+    pub fn carry_out(
+        &self,
+        name: &str,
+        fault: Option<Fault>,
+        text: &str,
+        grown: impl Fn(usize) -> String,
+        error: &str,
+    ) {
+        match fault {
             None => self.write(&[text], Duration::ZERO),
             Some(Fault::Silent) => {}
             Some(Fault::Twice) => self.write(&[text, text], Duration::ZERO),
@@ -38,6 +49,7 @@ impl Out {
                 std::process::exit(1);
             }
             Some(Fault::Die) => std::process::exit(1),
+            Some(fault @ Fault::Cut) => unfit(name, fault),
             Some(Fault::Late(wait)) => {
                 let (out, text) = (self.clone(), text.to_owned());
                 std::thread::spawn(move || {
@@ -61,7 +73,7 @@ impl Out {
     }
 }
 
-fn halves(text: &str) -> (&str, &str) {
+pub fn halves(text: &str) -> (&str, &str) {
     let mut middle = text.len() / 2;
     while !text.is_char_boundary(middle) {
         middle += 1;

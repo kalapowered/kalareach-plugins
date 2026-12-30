@@ -4,7 +4,7 @@
 
 use super::VERSION;
 use super::shapes::Shapes;
-use crate::faults::{Fault, Faults};
+use crate::faults::{Fault, Faults, unfit};
 use crate::now;
 use crate::recorded::with;
 use serde_json::{Value, json};
@@ -303,5 +303,6 @@ fn append(file: &Path, name: &str, text: &str, faults: &Faults) {
             append(&format!("{}{room}}}\n", &text[..text.len() - 1]));
         }
         Some(Fault::Die) => std::process::exit(1),
+        Some(fault @ Fault::Cut) => unfit(name, fault),
     }
 }
