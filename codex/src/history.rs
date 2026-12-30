@@ -18,7 +18,7 @@ use std::ops::Range;
 
 /// How many items of an earlier conversation are shown: as far as a phone can scroll back.
 const HISTORY: usize = 1000;
-/// How many rows they may be. `kr` takes 1,024 things at once from a plugin, and there is more.
+/// How many rows they may be: one can be a row for each of many files, and `kr` takes some thousand.
 const ROWS: usize = 800;
 /// How long the reading of them may take. What has come by then is shown.
 const READING: Duration = Duration::from_secs(10);
