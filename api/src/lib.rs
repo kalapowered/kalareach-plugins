@@ -369,8 +369,8 @@ pub enum Wish {
     },
     /// Stop. The host has noted the time and holds what waits; what was asked for before it is not
     /// typed any more, what is left of an earlier Stop too: go on with that for this one. If the
-    /// module doesn't say [`Want::Has`] within 300 ms, the host presses the key that the manifest
-    /// names, or Ctrl+C.
+    /// module says neither [`Want::Has`] nor [`Want::Did`] within 300 ms, or says [`Did::Plain`], the
+    /// host presses the key that the manifest names, or Ctrl+C.
     Stop,
     /// Keys on what Conversation shows of a full screen. Only those that the manifest names in
     /// `[screen] takes`; the host types all others itself.
@@ -827,8 +827,8 @@ pub enum On {
 #[serde(default)]
 pub struct Type {
     pub on: On,
-    /// Words: the host takes out what isn't text, and pastes several lines as one if the program
-    /// takes that. They go in pieces of 64 bytes. Otherwise the tail is keys and goes in one write,
+    /// Words: the host takes out what isn't text, but for one Enter (`\r`) at the end, and pastes
+    /// several lines as one if the program takes that. They go in pieces of 64 bytes. Otherwise the tail is keys and goes in one write,
     /// because half of an arrow key is an Esc.
     pub words: bool,
     /// Words, and never as a paste: a line break is typed as Ctrl+J.

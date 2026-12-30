@@ -155,8 +155,9 @@ pub struct Alias {
 /// needs no plugin. What a person has in them never comes to a module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartFile {
-    /// The line goes into the first that is there, because a shell can read only one of them, and out
-    /// of all the others. If none is there, the first is made.
+    /// The line goes into the first that is there, because a shell can read only one of them. If none
+    /// is, the first is made. Uninstall takes it out of all, and nothing else does: `~/.profile` can
+    /// have the line of another shell.
     pub paths: Vec<String>,
     pub line: String,
     /// What else a file needs that we make: `[ -f ~/.bashrc ] && . ~/.bashrc`.

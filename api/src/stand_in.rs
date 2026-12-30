@@ -40,7 +40,7 @@ pub struct StandIn {
     /// host starts it.
     pub program: String,
     pub real: String,
-    /// The socket on which [`Act::Listen`] takes the screen, as an argument for it.
+    /// The path of the socket on which [`Act::Listen`] takes the screen.
     pub screen: String,
     /// The address on which [`Act::Proxy`] listens, "http://127.0.0.1:4711", for as long as this
     /// stand-in lives. Only if the manifest asks for it.
