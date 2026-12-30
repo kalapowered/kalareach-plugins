@@ -6,8 +6,9 @@ mod support;
 
 use kr_plugin::api::talk::{Answer, AskWhat, QuestionReply, SessionState, What};
 use kr_plugin::api::{Desk, Over, Phones, Stands, Taken};
+use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, now};
-use serde_json::json;
+use serde_json::{Value, json};
 use support::Scene;
 
 fn run(command: &str) -> String {
@@ -427,4 +428,43 @@ fn a_question_that_the_desk_answered_while_kr_was_away_is_answered() {
     scene.kr.pass(Duration::from_secs(10));
     assert!(scene.kr.asks.is_empty());
     assert_eq!(scene.in_short(), ["me", "ran", "asked -> Answered at the computer", "claude"]);
+}
+
+/// Claude Code writes down when a command begins to run, and not when a page is fetched.
+#[test]
+fn the_time_of_a_step_begins_with_the_yes_of_a_phone() {
+    const TRANSCRIPT: &str = "/home/me/.claude/projects/w/s.jsonl";
+    const BEGAN: u64 = 1_767_225_600_000;
+    let mut kr =
+        Kr::new(kr_claude::plugin(), program("claude")).on_run(|_, _| (b"{}".to_vec(), 0)).start();
+    let write = |kr: &mut Kr, kind: &str, content: Value| {
+        let ms = now() - BEGAN;
+        let at =
+            format!("2026-01-01T00:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
+        let record = json!({ "type": kind, "uuid": format!("r{ms}"), "timestamp": at,
+                             "message": { "role": kind, "content": content } });
+        kr.append(TRANSCRIPT, format!("{record}\n"));
+    };
+    let input = json!({ "url": "https://example.com/", "prompt": "Read it" });
+    let event = json!({ "tool_name": "WebFetch", "tool_input": input, "cwd": "/home/me",
+                        "transcript_path": TRANSCRIPT, "tool_use_id": "t1", "source": "startup" });
+    kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
+    kr.hook_tells("SessionStart", &event);
+    write(&mut kr, "user", json!("Read that page"));
+    let call = json!([{ "type": "tool_use", "id": "t1", "name": "WebFetch", "input": input }]);
+    write(&mut kr, "assistant", call);
+    kr.hook_tells("PreToolUse", &event);
+    kr.hook("PermissionRequest", &event);
+    kr.pass(Duration::from_secs(45));
+    let ask = kr.asks[0].id.clone();
+    kr.answer(&ask, Answer::Allow { always: None });
+    kr.pass(Duration::from_secs(3));
+    let result = json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "It is there." }]);
+    write(&mut kr, "user", result);
+    kr.pass(Duration::from_secs(3));
+    let took = kr.items.iter().find_map(|(_, what)| match what {
+        What::Ran(ran) => ran.took,
+        _ => None,
+    });
+    assert!(took.is_some_and(|took| (2500..3500).contains(&took)), "{took:?}");
 }

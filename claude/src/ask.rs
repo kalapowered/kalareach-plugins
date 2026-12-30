@@ -119,8 +119,9 @@ pub fn reason(rows: &[String], tool: &str, input: &Value) -> Option<String> {
 
 /// Why this is asked, for the card. `read` is what the desk's dialog said, if it could be read.
 pub fn why(event: &Value, read: Option<&str>) -> Option<String> {
+    // It stands below the command itself, in the same letters.
     if let Some(read) = read.filter(|read| !read.is_empty()) {
-        return Some(read.to_owned());
+        return Some(format!("Claude Code says: {read}"));
     }
     // With an ordinary question come the ways to say "and don't ask again". Without that list, a
     // hook or a rule of the person's wants this asked. An empty one is Claude Code's own caution.
@@ -279,12 +280,36 @@ fn covers(rule: &Value) -> String {
     let shell = matches!(tool, "Bash" | "PowerShell");
     match rule["ruleContent"].as_str() {
         None if shell => "every command".to_owned(),
-        None => tool.to_owned(),
+        None if tool == "WebSearch" => "searching the web".to_owned(),
+        None if tool == "WebFetch" => "opening web pages".to_owned(),
+        None => match tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+            Some((server, name)) => format!("{name} of {server}"),
+            None => tool.to_owned(),
+        },
         Some(start) if shell => match start.strip_suffix(":*").or(start.strip_suffix(" *")) {
             Some(start) => format!("commands that start with `{start}`"),
             None => start.to_owned(),
         },
-        Some(content) => format!("{tool} {content}"),
+        Some(content) => match (tool, content.strip_prefix("domain:")) {
+            ("WebFetch", Some(host)) => format!("pages of {host}"),
+            ("Read", _) => format!("reading {}", files_of(content)),
+            ("Edit", _) => format!("changing {}", files_of(content)),
+            _ => format!("{tool} {content}"),
+        },
+    }
+}
+
+/// The files that a rule names. Two slashes begin a path from the top of the disk, and one begins a
+/// path in the project.
+fn files_of(rule: &str) -> String {
+    let path = match (rule.strip_prefix("//"), rule.strip_prefix('/')) {
+        (Some(path), _) => format!("/{path}"),
+        (None, Some(path)) => path.to_owned(),
+        (None, None) => rule.to_owned(),
+    };
+    match path.strip_suffix("/**") {
+        Some(folder) => format!("all files in {folder}"),
+        None => path,
     }
 }
 
@@ -406,7 +431,8 @@ mod tests {
         let there = Some("The computer shows why it asks.".to_owned());
         assert_eq!(why(&ask(Value::Null), None), there);
         assert_eq!(why(&ask(Value::Null), Some("")), there);
-        assert_eq!(why(&ask(Value::Null), Some("It is live.")).as_deref(), Some("It is live."));
+        let says = why(&ask(Value::Null), Some("It is live."));
+        assert_eq!(says.as_deref(), Some("Claude Code says: It is live."));
         assert_eq!(why(&ask(json!([])), None), there);
         assert_eq!(why(&ask(json!([])), Some("")), None);
         assert_eq!(why(&ask(json!([{ "type": "addRules" }])), None), None);
@@ -427,7 +453,23 @@ mod tests {
             panic!("not a permission")
         };
         assert_eq!(title, "Run a command outside the sandbox");
-        assert_eq!(always[0].name, "Always allow commands that start with `curl`, Read //etc/**");
+        let names = "Always allow commands that start with `curl`, reading all files in /etc";
+        assert_eq!(always[0].name, names);
         assert!(always[1].detail.contains("rm, mv and cp"));
+        for (rule, name) in [
+            (
+                json!({ "toolName": "WebFetch", "ruleContent": "domain:example.com" }),
+                "pages of example.com",
+            ),
+            (json!({ "toolName": "WebSearch" }), "searching the web"),
+            (json!({ "toolName": "mcp__shop__list_orders" }), "list_orders of shop"),
+            (
+                json!({ "toolName": "Edit", "ruleContent": "/docs/**" }),
+                "changing all files in docs",
+            ),
+            (json!({ "toolName": "Skill", "ruleContent": "notes" }), "Skill notes"),
+        ] {
+            assert_eq!(covers(&rule), name);
+        }
     }
 }

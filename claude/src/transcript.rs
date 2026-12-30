@@ -247,11 +247,7 @@ impl Reading {
             Some("call-started") => {
                 if let Some(call) = record["toolUseId"].as_str() {
                     self.started.push(call.to_owned());
-                    // Written when a tool that was asked about begins to run: the wait before it
-                    // was the person's, not the step's.
-                    if let Some(open) = self.open.get_mut(call) {
-                        open.at = open.at.max(at);
-                    }
+                    self.goes_on(call, at);
                 }
             }
             _ => {}
@@ -672,6 +668,14 @@ impl Reading {
                 });
                 out.push(Entry { output_at: more.then_some(place), ..entry(id, at, what) });
             }
+        }
+    }
+
+    /// A tool that was asked about begins to run: the wait before it was the person's, not the
+    /// step's. Claude Code writes that down only for tools that change something.
+    pub fn goes_on(&mut self, call: &str, at: u64) {
+        if let Some(open) = self.open.get_mut(call) {
+            open.at = open.at.max(at);
         }
     }
 

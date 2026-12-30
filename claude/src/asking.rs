@@ -214,7 +214,7 @@ impl Follow {
             None => {}
             // Decided at the computer meanwhile.
             Some(open) if open.news.is_none() => {
-                self.ask_over(old.to_owned(), Some("Answered at the computer".to_owned()));
+                self.ask_over(old.to_owned(), Some("Answered at the computer".to_owned()), false);
             }
             // Not `ask_over`: the call and its row go on to the new card.
             Some(_) => {
@@ -314,9 +314,13 @@ impl Follow {
         asking.filter(|(_, call)| !self.reading.has_ended(call)).chain(open).collect()
     }
 
-    pub fn ask_over(&mut self, ask: String, reply: Option<String>) {
+    /// `phone`: a phone answered it, and Claude Code goes on with that now.
+    pub fn ask_over(&mut self, ask: String, reply: Option<String>, phone: bool) {
         let Some(open) = self.asks.remove(&ask) else { return };
         let Open { call, item, title, detail, .. } = open;
+        if let Some(call) = call.as_ref().filter(|_| phone) {
+            self.reading.goes_on(call, now());
+        }
         // That call was decided, so another one that is the same gets an ask of its own.
         self.calls.retain(|(.., running)| Some(running) != call.as_ref());
         let reply = Some(reply.unwrap_or_else(|| "Not answered".to_owned()));
@@ -708,7 +712,7 @@ async fn wait(
         }
         end => end,
     };
-    let too_late = matches!(end, End::TooLate);
+    let (too_late, phone) = (matches!(end, End::TooLate), matches!(end, End::Taken(_)));
     let reply = match end {
         End::Taken(words) => Some(words),
         End::Unsure(words) => Some(format!("{words}, but it may not have arrived")),
@@ -730,6 +734,6 @@ async fn wait(
         late.refused(if too_late { OLD_ANSWER } else { LATE });
     }
     if let Some(me) = me.upgrade() {
-        let _ = me.send(Msg::AskOver { ask: id, reply });
+        let _ = me.send(Msg::AskOver { ask: id, reply, phone });
     }
 }

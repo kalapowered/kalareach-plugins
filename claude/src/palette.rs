@@ -378,7 +378,7 @@ fn button(id: &str, name: &str, hint: &str, does: Does, order: u32) -> PaletteCo
     }
 }
 
-fn picture(id: &str) -> &'static str {
+fn picture(id: &str) -> &str {
     match id {
         "stop" => "stop",
         "model" => "model",
@@ -388,6 +388,7 @@ fn picture(id: &str) -> &'static str {
         "review" => "review",
         "resume" => "resume",
         "init" => "file",
+        "effort" | "ultracode" | "context" | "usage" => id,
         own if own.starts_with("cmd/") || own.starts_with("skill/") => "run",
         _ => "",
     }

@@ -123,7 +123,8 @@ pub enum Msg {
     /// How things are, for whoever has the keyboard in hand and types next.
     Now(oneshot::Sender<Now>),
     /// An ask is over, with what it came to if that is known.
-    AskOver { ask: String, reply: Option<String> },
+    /// `phone`: a phone answered it, and Claude Code has that.
+    AskOver { ask: String, reply: Option<String>, phone: bool },
     /// What a yes was for reads differently now: `card` takes the place of `old`.
     AskAgain { old: String, asks: Box<Asks> },
     /// The lists of models and commands. None: they can't be had, or not soon.
@@ -666,7 +667,7 @@ impl Follow {
                 self.asking.remove(&from);
                 self.keep();
             }
-            Msg::AskOver { ask, reply } => self.ask_over(ask, reply),
+            Msg::AskOver { ask, reply, phone } => self.ask_over(ask, reply, phone),
             Msg::AskAgain { old, asks } => self.ask_again(&old, *asks),
             Msg::Typing(typed, heard) => {
                 let (conversation, desk) = (self.conversation_now(), self.cx.desk().keys);
