@@ -7,7 +7,7 @@ name = 'sh'
 # Without arguments it is a shell without our lines, or reads what a pipe gives it.
 commands = ['sh', 'dash']
 stays = false
-shows = [{ words = 0 }]
+shows = [{ no = ['-c'], words = 0 }]
 waits = false
 takes_value = ['-c', '-o', '-O']
 scripts = { endings = ['.sh'], code = ['-c', '-n'] }
