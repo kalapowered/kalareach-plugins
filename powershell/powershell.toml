@@ -19,6 +19,7 @@ kinds = [
 ]
 answers_for_others = ['windows']
 joins = true
+launch = ['windows']
 marks = 'commands'
 marks_not_on = ['mac', 'linux']
 sources = ['.']

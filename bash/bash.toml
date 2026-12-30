@@ -14,6 +14,7 @@ offer = false
 # Git Bash goes by it, and Windows doesn't.
 env = ['HOME']
 joins = true
+launch = ['windows']
 marks = 'commands'
 edits = true
 past_alias = 'command '

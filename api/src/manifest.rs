@@ -259,6 +259,9 @@ pub struct Shell {
     pub reads: Vec<String>,
     /// The variables that its questions get, because the others can be keys: `PROMPT`, `ZDOTDIR`.
     pub env: Vec<String>,
+    /// Where its module says how a session starts it ([`crate::call::Call::Launch`]). Elsewhere it
+    /// starts as any program does.
+    pub launch: Vec<Os>,
     /// Variables that often aren't exported, and the arguments with which the shell prints one:
     /// `ZDOTDIR` in `.zshenv`. The host asks if it isn't set, waits 5 seconds, and takes what stands
     /// behind the last zero byte, because the start file can print too. Its questions get it like

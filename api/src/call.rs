@@ -30,8 +30,8 @@ pub enum Call {
     /// The line that goes to this folder.
     GoTo { shell: String, folder: String },
     /// How a session starts it. `env` has only the variables that the manifest names, because the
-    /// others can be keys. [`Answer::Launch`]. If this fails, the shell starts as a plain one,
-    /// without our lines: a new window always gets its prompt.
+    /// others can be keys. [`Answer::Launch`]. Only on the systems in `[shell] launch`. If this
+    /// fails, the shell starts as any program does: a new window always gets its prompt.
     Launch { os: Os, session: String, path: String, login: bool, env: BTreeMap<String, String> },
     /// What it printed says that it took none of the line: the words for the person.
     /// [`Answer::Maybe`].

@@ -10,6 +10,7 @@ offer = false
 kinds = [{ name = 'cmd', title = 'Command Prompt', at = ['{SystemRoot}/System32/cmd.exe'] }]
 # Its marks go around the person's own prompt.
 env = ['PROMPT']
+launch = ['windows']
 marks = 'prompts'
 marks_not_on = ['mac', 'linux']
 answers_with_enter = true
