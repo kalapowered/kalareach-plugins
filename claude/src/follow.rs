@@ -550,6 +550,8 @@ impl Follow {
             let busy = Instant::now() < busy_until;
             let rests = !busy && self.can_rest();
             let stirred = select! {
+                // What a hook told comes before the lines that were written after it.
+                biased;
                 event = events.next() => match event {
                     Some(Event::Ended) | None => break,
                     Some(event) => self.happened(event).await,
@@ -563,6 +565,12 @@ impl Follow {
                     }
                     None => break,
                 },
+                () = sleep_until(next) => {
+                    self.look(busy, looks.wrapping_add(1).is_multiple_of(WATCH)).await;
+                    looks = looks.wrapping_add(1);
+                    next = Instant::now() + if !busy && self.can_rest() { REST } else { LOOK };
+                    false
+                }
                 // While this waits, `kr` looks at the file again and again. At rest a hook or a
                 // picture comes with whatever is written.
                 written = written(&mut self.lines), if !rests => {
@@ -572,12 +580,6 @@ impl Follow {
                         self.lines = None;
                     }
                     true
-                }
-                () = sleep_until(next) => {
-                    self.look(busy, looks.wrapping_add(1).is_multiple_of(WATCH)).await;
-                    looks = looks.wrapping_add(1);
-                    next = Instant::now() + if !busy && self.can_rest() { REST } else { LOOK };
-                    false
                 }
             };
             if stirred {
