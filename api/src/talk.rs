@@ -49,6 +49,7 @@ pub enum What {
     Asked {
         ask: String,
         title: String,
+        /// Empty where the title says enough, or where an item above has it, as for a plan.
         #[serde(default)]
         detail: String,
         #[serde(default)]
@@ -88,6 +89,10 @@ pub struct Ran {
     pub took: Option<Millis>,
     #[serde(default)]
     pub folder: Option<String>,
+    /// The picture of the row, by the names that [`PaletteCommand::icon`] has. Empty for the plain
+    /// one.
+    #[serde(default)]
+    pub icon: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +179,9 @@ pub struct PaletteCommand {
     /// What it is in the terminal: "/model", "^O".
     #[serde(default)]
     pub hint: String,
+    /// One of "clear", "command", "compact", "copy", "edit", "exit", "file", "folder", "help",
+    /// "model", "new", "paste", "plan", "resume", "review", "run", "save", "search", "start", "stop",
+    /// "undo" and "web". A phone shows no picture for a name that it doesn't know.
     #[serde(default)]
     pub icon: String,
     pub does: Does,
@@ -235,6 +243,8 @@ pub enum AskWhat {
         /// Exactly what it wants to do: the command, the path, the address.
         detail: String,
         #[serde(default)]
+        detail_is: DetailIs,
+        #[serde(default)]
         why: Option<String>,
         #[serde(default)]
         diff: Option<String>,
@@ -252,6 +262,22 @@ pub enum AskWhat {
     InTerminal {
         text: String,
     },
+}
+
+/// How `detail` reads, for a phone that shows a command as a command and a plan as a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailIs {
+    /// A command line.
+    Command,
+    /// Files or folders with their full paths, one on each line. One that moves is "old -> new".
+    /// Words may follow after an empty line.
+    Paths,
+    /// Sentences: a plan, or what a yes lets through.
+    Text,
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

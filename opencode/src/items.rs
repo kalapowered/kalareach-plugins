@@ -125,7 +125,8 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
     let said = said(tool);
     let (output, more) = end_of(&said, BYTES, LINES);
     let output = output.to_owned();
-    let ran = Ran { title, detail, state, output, more, exit, took, folder: None };
+    let icon = String::new();
+    let ran = Ran { title, detail, state, output, more, exit, took, folder: None, icon };
     vec![(tool.id.to_owned(), What::Ran(ran))]
 }
 
@@ -236,8 +237,9 @@ pub fn message(message: &Value, folder: &str) -> Vec<Shown> {
                 _ => RunState::Failed,
             };
             let (title, output) = (line(command, 120), output.to_owned());
-            let detail = String::new();
-            let ran = Ran { title, detail, state, output, more, exit, took: None, folder: None };
+            let (detail, icon) = (String::new(), "command".to_owned());
+            let (took, folder) = (None, None);
+            let ran = Ran { title, detail, state, output, more, exit, took, folder, icon };
             vec![(id.to_owned(), What::Ran(ran))]
         }
         "assistant" => assistant(id, message, folder),

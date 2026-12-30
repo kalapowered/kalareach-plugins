@@ -3,7 +3,7 @@
 //! OpenCode's permissions and questions as asks, and the person's answers as what its API takes.
 
 use crate::runs::{self, resolved};
-use kr_plugin::api::talk::{Answer, AskWhat, Choice, Files, Question, QuestionReply};
+use kr_plugin::api::talk::{Answer, AskWhat, Choice, DetailIs, Files, Question, QuestionReply};
 use serde_json::{Map, Number, Value, json};
 
 /// What a request wants, which says how to answer it.
@@ -168,9 +168,15 @@ pub fn permission(
         (changes.more, changes.unshown) = (true, true);
         why = Some(UNSAID.to_owned());
     }
+    let detail_is = match action {
+        "shell" if !partly => DetailIs::Command,
+        "edit" | "read" => DetailIs::Paths,
+        _ => DetailIs::Other,
+    };
     let what = AskWhat::Permission {
         title,
         detail: shown,
+        detail_is,
         why,
         diff: (!diff.is_empty()).then_some(diff),
         always: always(action, &list("save")),

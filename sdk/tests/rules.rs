@@ -3,7 +3,7 @@
 //! What `kr` doesn't allow fails a plugin's own tests, and a late word of a person never counts for
 //! something else.
 
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, What};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, DetailIs, Said, What};
 use kr_plugin::api::{
     Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed, Wish,
 };
@@ -32,6 +32,7 @@ fn permission(detail: &str) -> AskWhat {
     AskWhat::Permission {
         title: "Run a command".to_owned(),
         detail: detail.to_owned(),
+        detail_is: DetailIs::Command,
         why: None,
         diff: None,
         always: Vec::new(),

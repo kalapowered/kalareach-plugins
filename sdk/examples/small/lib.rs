@@ -5,7 +5,7 @@
 //! takes words. `tests/session.rs` runs it.
 
 use kr_plugin::api::stand_in::Act;
-use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, SessionState, What, Why};
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, DetailIs, Said, SessionState, What, Why};
 use kr_plugin::api::{Did, Message, On, Only, Role, Type, Typed, Wish, call};
 use kr_plugin::fs::{Batch, Follow};
 use kr_plugin::sync::mpsc;
@@ -140,6 +140,7 @@ async fn ask(cx: Cx, hook: Hook) {
     let what = AskWhat::Permission {
         title: "Run a command".to_owned(),
         detail,
+        detail_is: DetailIs::Command,
         why: None,
         diff: None,
         always: Vec::new(),
