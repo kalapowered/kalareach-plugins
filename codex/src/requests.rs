@@ -28,8 +28,14 @@ impl Follow {
         let Some((mut what, kind)) = asks::ask(method, params, item, &self.cx.folder()) else {
             return;
         };
-        if let AskWhat::Permission { partly, .. } = &mut what {
-            *partly |= shortened;
+        match &mut what {
+            AskWhat::Permission { partly, .. } => *partly |= shortened,
+            // A question may be missing, or that an answer is a secret.
+            AskWhat::Question { .. } if shortened => {
+                let text = "Answer in the terminal: Codex asks something long.";
+                what = AskWhat::InTerminal { text: text.to_owned() };
+            }
+            _ => {}
         }
         // The screen shows it, and the card shows the screen with its keys.
         if let AskWhat::InTerminal { text } = what {

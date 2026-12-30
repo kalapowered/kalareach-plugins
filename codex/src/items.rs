@@ -246,14 +246,27 @@ pub fn unwrapped(line: &str) -> String {
     in_shell(line).map_or_else(|| line.to_owned(), |(_, script)| script)
 }
 
+/// Where systems and package managers keep shells.
+const SHELLS: [&str; 7] = [
+    "/bin",
+    "/usr/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+    "/opt/local/bin",
+    "/home/linuxbrew/.linuxbrew/bin",
+    "/run/current-system/sw/bin",
+];
+
 /// The name of the shell that such a line starts, and the command inside.
 pub fn in_shell(line: &str) -> Option<(String, String)> {
     // Codex writes the words of the command as a POSIX shell would read them.
     let words = shlex::split(line)?;
     let [shell, between @ .., flag, script] = words.as_slice() else { return None };
-    let posix_name = shell.rsplit('/').next().unwrap_or_default();
+    // A program of the same name in some other folder is one that a person has to see.
+    let (place, posix_name) = shell.rsplit_once('/').unwrap_or(("", shell));
     let name = shell.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
     if matches!(posix_name, "sh" | "bash" | "zsh" | "fish")
+        && (place.is_empty() || SHELLS.contains(&place))
         && between.is_empty()
         && matches!(flag.as_str(), "-c" | "-lc")
     {

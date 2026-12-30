@@ -39,9 +39,12 @@ pub fn ask(
         "item/permissions/requestApproval" => {
             let permissions = params["permissions"].clone();
             let mut files = Files::default();
+            let Some(detail) = access(&permissions, &mut files.names) else {
+                return Some((in_terminal(MORE_ACCESS), Kind::Terminal));
+            };
             let what = AskWhat::Permission {
                 title: "Give Codex more access".into(),
-                detail: access(&permissions, &mut files.names),
+                detail,
                 detail_is: DetailIs::Other,
                 why,
                 diff: None,
@@ -70,6 +73,9 @@ pub fn ask(
         _ => return None,
     })
 }
+
+/// For access of a kind that we don't know: a yes would give it, and the card wouldn't say so.
+const MORE_ACCESS: &str = "Answer in the terminal: Codex wants more access.";
 
 fn in_terminal(text: impl Into<String>) -> AskWhat {
     AskWhat::InTerminal { text: text.into() }
@@ -158,20 +164,29 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
         always.push(choice("session", name, ""));
         sends.push(("session".to_owned(), json!("acceptForSession")));
     }
-    if let Some(prefix) = params["proposedExecpolicyAmendment"].as_array()
-        && offers("acceptWithExecpolicyAmendment")
+    // What it offers is what a yes sends, so that is also what the card says.
+    let offer =
+        |name: &'static str| offered.into_iter().flatten().filter_map(move |one| one.get(name));
+    let rule = "acceptWithExecpolicyAmendment";
+    let prefix = offer(rule).map(|one| &one["execpolicy_amendment"]).next();
+    if let Some(prefix) = prefix.unwrap_or(&params["proposedExecpolicyAmendment"]).as_array()
+        && offers(rule)
     {
         // Words as a shell reads them, so that one with a space doesn't read as two.
         let words: Vec<&str> = prefix.iter().filter_map(Value::as_str).collect();
         let words = shlex::try_join(words.iter().copied()).unwrap_or_else(|_| words.join(" "));
         let name = format!("Yes, and don't ask again for commands that start with `{words}`");
         always.push(choice("prefix", &name, EVERYWHERE));
-        let amendment = json!({ "execpolicy_amendment": prefix });
-        sends.push(("prefix".to_owned(), json!({ "acceptWithExecpolicyAmendment": amendment })));
+        sends.push(("prefix".to_owned(), json!({ rule: { "execpolicy_amendment": prefix } })));
     }
-    let amendments = params["proposedNetworkPolicyAmendments"].as_array();
-    let amendments = amendments.filter(|_| offers("applyNetworkPolicyAmendment"));
-    for (number, amendment) in amendments.into_iter().flatten().enumerate() {
+    let hosts = "applyNetworkPolicyAmendment";
+    let mut amendments: Vec<&Value> =
+        offer(hosts).map(|one| &one["network_policy_amendment"]).collect();
+    if amendments.is_empty() && offers(hosts) {
+        let proposed = params["proposedNetworkPolicyAmendments"].as_array();
+        amendments.extend(proposed.into_iter().flatten());
+    }
+    for (number, amendment) in amendments.into_iter().enumerate() {
         let (Some(host), Some("allow")) =
             (amendment["host"].as_str(), amendment["action"].as_str())
         else {
@@ -179,8 +194,7 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
         };
         let id = format!("host-{number}");
         always.push(choice(&id, &format!("Yes, and always allow {host}"), EVERYWHERE));
-        let apply = json!({ "network_policy_amendment": amendment });
-        sends.push((id, json!({ "applyNetworkPolicyAmendment": apply })));
+        sends.push((id, json!({ hosts: { "network_policy_amendment": amendment } })));
     }
     let line = params["command"].as_str().map(items::unwrapped);
     let line = line.filter(|line| !line.trim().is_empty());
@@ -209,7 +223,9 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
     }
     let extra = &params["additionalPermissions"];
     if !extra.is_null() {
-        let access = access(extra, &mut files.names);
+        let Some(access) = access(extra, &mut files.names) else {
+            return (in_terminal(MORE_ACCESS), Kind::Terminal);
+        };
         detail.push_str(&format!("\nwith more access:\n{access}"));
     }
     let detail_is = match title {
@@ -231,25 +247,51 @@ fn command(params: &Value, why: Option<String>, folder: &str) -> (AskWhat, Kind)
 /// Where Codex keeps a rule that isn't for one conversation.
 const EVERYWHERE: &str = "In every project, from now on";
 
-/// The extra access in words, and the files and folders that it names.
-fn access(permissions: &Value, names: &mut Vec<(String, String)>) -> String {
-    let mut wanted = Vec::new();
-    if permissions["network"]["enabled"] == true {
-        wanted.push("Use the network".to_owned());
+/// The extra access in words, and the files and folders that it names. None if there is something in
+/// it that we have no words for.
+fn access(permissions: &Value, names: &mut Vec<(String, String)>) -> Option<String> {
+    let only = |value: &Value, known: &[&str]| match value {
+        Value::Null => true,
+        Value::Object(all) => {
+            all.iter().all(|(key, value)| value.is_null() || known.contains(&key.as_str()))
+        }
+        _ => false,
+    };
+    let (network, files) = (&permissions["network"], &permissions["fileSystem"]);
+    let known = permissions.is_object()
+        && only(permissions, &["network", "fileSystem"])
+        && only(network, &["enabled"])
+        && only(files, &["read", "write", "entries"]);
+    if !known {
+        return None;
     }
-    let files = &permissions["fileSystem"];
+    let mut wanted = Vec::new();
+    match &network["enabled"] {
+        Value::Null | Value::Bool(false) => {}
+        Value::Bool(true) => wanted.push("Use the network".to_owned()),
+        _ => return None,
+    }
+    let list = |key: &str| match &files[key] {
+        Value::Null => Some(&[][..]),
+        list => list.as_array().map(Vec::as_slice),
+    };
     for (key, verb) in [("read", "Read"), ("write", "Write to")] {
-        for path in files[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        for path in list(key)? {
+            let path = path.as_str()?;
             wanted.push(format!("{verb} {path}"));
             names.push((path.to_owned(), path.to_owned()));
         }
     }
-    for entry in files["entries"].as_array().into_iter().flatten() {
-        let verb = match entry["access"].as_str() {
-            Some("read") => "Read",
-            Some("write") => "Write to",
-            _ => "No access to",
+    for entry in list("entries")? {
+        let verb = match entry["access"].as_str()? {
+            "read" => "Read",
+            "write" => "Write to",
+            "none" | "deny" => "No access to",
+            _ => return None,
         };
+        if !only(entry, &["access", "path"]) {
+            return None;
+        }
         if let Some(path) = entry["path"]["path"].as_str() {
             names.push((path.to_owned(), path.to_owned()));
         }
@@ -258,7 +300,7 @@ fn access(permissions: &Value, names: &mut Vec<(String, String)>) -> String {
             wanted.push(line);
         }
     }
-    if wanted.is_empty() { permissions.to_string() } else { wanted.join("\n") }
+    Some(if wanted.is_empty() { permissions.to_string() } else { wanted.join("\n") })
 }
 
 /// Which files an entry of extra access is about, in words that don't make one look like another.
@@ -342,15 +384,17 @@ fn elicitation(params: &Value) -> (AskWhat, Kind) {
 }
 
 /// What a tool would be called with: what Codex's screen shows, in its order, and after that
-/// whatever it sends and leaves out there.
+/// whatever it sends and leaves out there. Always with the value that the tool gets.
 fn tool_parameters(meta: &Value) -> Vec<(&str, &Value)> {
     let shown = meta["tool_params_display"].as_array().map(Vec::as_slice).unwrap_or_default();
     let has = |name: &str| shown.iter().any(|param| param["name"] == name);
-    let left = meta["tool_params"].as_object().into_iter().flatten();
+    let sent = &meta["tool_params"];
+    let left = sent.as_object().into_iter().flatten();
     let left = left.filter(|(name, _)| !has(name));
     let shown = shown.iter().filter_map(|param| {
         let name = param["display_name"].as_str().or_else(|| param["name"].as_str())?;
-        Some((name, &param["value"]))
+        let sent = param["name"].as_str().and_then(|name| sent.get(name));
+        Some((name, sent.unwrap_or(&param["value"])))
     });
     shown.chain(left.map(|(name, value)| (name.as_str(), value))).collect()
 }
