@@ -3,7 +3,7 @@
 //! Whether OpenCode works, and what waits for the person. This goes for every conversation of the
 //! server, also a helper's or one in another tab, because each of them can stop to ask.
 
-use crate::api::Api;
+use crate::api::{Api, Refused};
 use crate::asks::{self, Wanted};
 use crate::items;
 use crate::shared::Shared;
@@ -12,10 +12,13 @@ use kr_plugin::Cx;
 use kr_plugin::api::talk::SessionState;
 use kr_plugin::sync::oneshot;
 use kr_plugin::task::JoinSet;
-use kr_plugin::time::now;
+use kr_plugin::time::{Duration, now, sleep};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// When to ask again for what couldn't be read.
+const AGAIN: Duration = Duration::from_secs(3);
 
 /// What the server says it waits for, read after we were away. A part that couldn't be read says
 /// nothing, rather than that there is nothing.
@@ -194,12 +197,19 @@ impl Turns {
 
     /// Reads what waits now, for what the events didn't tell us.
     pub fn reload(&mut self, api: Api) {
+        self.reload_in(api, Duration::ZERO);
+    }
+
+    fn reload_in(&mut self, api: Api, wait: Duration) {
         self.known = false;
         // The lists are for one folder. A conversation from another one is asked by itself.
         let shown = self.shared.session();
         let known = self.asks.keys().cloned().collect();
         let at = self.events;
+        // One that is still under way, or that waits to try again, has nothing newer to say.
+        self.reloads = JoinSet::new();
         self.reloads.spawn(async move {
+            sleep(wait).await;
             let (permissions, forms, active) = kr_plugin::join!(
                 api.list("/api/permission/request"),
                 api.list("/api/form"),
@@ -207,7 +217,12 @@ impl Turns {
             );
             let active: Option<Vec<String>> =
                 active.ok().and_then(|active| Some(active.as_object()?.keys().cloned().collect()));
-            let (mut permissions, mut forms) = (permissions.ok(), forms.ok());
+            // A server that has no such list has nothing on it either.
+            let listed = |answer: Result<Vec<Value>, Refused>| match answer {
+                Err(refused) if refused.missing => Some(Vec::new()),
+                answer => answer.ok(),
+            };
+            let (mut permissions, mut forms) = (listed(permissions), listed(forms));
             let sessions: HashSet<String> =
                 shown.into_iter().chain(active.iter().flatten().cloned()).collect();
             for session in sessions {
@@ -264,6 +279,9 @@ impl Turns {
             }
         }
         self.known = reload.permissions.is_some() && reload.forms.is_some();
+        if let Some(api) = self.shared.api().filter(|_| !self.known) {
+            self.reload_in(api, AGAIN);
+        }
         if let Some(active) = reload.active {
             self.since = (!active.is_empty()).then(|| self.since.unwrap_or_else(now));
             self.shared.state().busy = active.into_iter().collect();
