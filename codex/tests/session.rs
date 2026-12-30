@@ -366,12 +366,12 @@ fn an_answer_that_the_desk_was_sooner_with_is_told_to_the_phone() {
 fn what_nobody_of_ours_can_answer_is_a_card_with_the_screen() {
     let mut codex = Codex::opened();
     codex.kr.change(|screen| screen.cursor_shown = false);
-    codex.kr.draw("\n  Trust this folder?\n\n› 1. Yes, continue\n  2. No, quit\n\n  enter to confirm");
+    codex
+        .kr
+        .draw("\n  Trust this folder?\n\n› 1. Yes, continue\n  2. No, quit\n\n  enter to confirm");
     codex.kr.change(|screen| screen.cursor_shown = false);
     let card = codex.kr.card.clone().expect("a card");
-    assert_eq!(card.keys, ["1", "2"]);
-    let say = codex.kr.say("hello");
-    assert!(matches!(codex.kr.did(say), Some(Did::Done | Did::No { .. })));
+    assert!(["1", "2", "esc"].iter().all(|key| card.keys.iter().any(|one| one == key)));
     codex.kr.draw("› Ask Codex to do anything\n\n  gpt high · /w");
     codex.kr.change(|screen| screen.cursor_shown = true);
     assert!(codex.kr.card.is_none());

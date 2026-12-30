@@ -9,13 +9,54 @@ commands = ["codex"]
 agent = true
 packages = ["@openai/codex"]
 checkouts = [".codex/worktrees"]
-leaves = [{ has = ["exec"] }]
 slow = true
+
+# These are used like any other command. `agents` has a screen of its own, so it isn't one of them.
+[[program.leaves]]
+first = [
+    "tcp-tunnel",
+    "e",
+    "review",
+    "login",
+    "git-credential",
+    "logout",
+    "mcp",
+    "plugin",
+    "app-server",
+    "remote-control",
+    "app",
+    "completion",
+    "update",
+    "doctor",
+    "sandbox",
+    "debug",
+    "execpolicy",
+    "queue",
+    "archive",
+    "delete",
+    "migrate-rollouts",
+    "migrate-nfs-db",
+    "unarchive",
+    "responses-api-proxy",
+    "exec-server",
+    "features",
+    "help",
+    "--help",
+    "-h",
+    "--version",
+    "-V",
+]
+
+# Also behind options, as in `codex -m gpt-6 exec`.
+[[program.leaves]]
+has = ["exec"]
 
 [screen]
 events = true
 # For a Codex that isn't followed. Ctrl+C at its empty box closes it.
 stop = "esc"
+# A reset that is used up by it, and an app's terms that installing it accepts.
+buys = ["use this reset", "subject to the app's terms"]
 
 [stand_in]
 command = "codex"
