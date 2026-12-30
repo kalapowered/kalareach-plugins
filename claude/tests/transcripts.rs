@@ -7,8 +7,13 @@ mod support;
 
 use kr_plugin::api::Did;
 use kr_plugin::api::talk::{RunState, SessionState, What};
-use kr_plugin::time::Duration;
+use kr_plugin::testing::{Kr, program};
+use kr_plugin::time::{Duration, now};
+use serde_json::{Value, json};
 use support::Scene;
+
+/// When the time of a test begins: with the year 2026.
+const BEGAN: u64 = 1_767_225_600_000;
 
 fn is_working(scene: &Scene) -> bool {
     matches!(scene.kr.shows.state, Some(SessionState::Working { .. }))
@@ -222,4 +227,56 @@ fn commands_that_fail_say_so() {
         [("false", RunState::Failed, Some(1)), ("ls nothing-there .", RunState::Failed, Some(2))]
     );
     scene.finish();
+}
+
+/// On a busy computer the transcript has a short answer before we hear of the message that it is to,
+/// and its own hook comes last.
+#[test]
+fn an_answer_that_is_written_before_its_hooks_come_shows_once() {
+    const TRANSCRIPT: &str = "/home/me/.claude/projects/w/s.jsonl";
+    // `open`: whether we follow the transcript by then, or read it only with that hook.
+    for open in [false, true] {
+        let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+            .on_run(|_, _| (b"{}".to_vec(), 0))
+            .start();
+        let hook = |kr: &mut Kr, name: &str, mut event: Value| {
+            event["hook_event_name"] = name.into();
+            event["session_id"] = "s".into();
+            event["cwd"] = "/home/me".into();
+            event["transcript_path"] = TRANSCRIPT.into();
+            kr.hook_tells(name, &event);
+        };
+        kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
+        if open {
+            hook(&mut kr, "SessionStart", json!({ "source": "startup" }));
+            kr.pass(Duration::from_secs(5));
+        }
+        for turn in 1..3 {
+            let at = |ms: u64| format!("2026-01-01T00:0{turn}:00.{ms:03}Z");
+            let content = json!([{ "type": "text", "text": "OK" }]);
+            let records = [
+                json!({ "type": "user", "uuid": format!("u{turn}"), "timestamp": at(100),
+                        "message": { "role": "user", "content": format!("Q{turn}") } }),
+                json!({ "type": "assistant", "uuid": format!("a{turn}"), "timestamp": at(900),
+                        "message": { "role": "assistant", "content": content } }),
+            ];
+            let records: String = records.iter().map(|record| format!("{record}\n")).collect();
+            let minute = Duration::from_secs(turn * 60).as_millis() as u64;
+            kr.pass(Duration::from_millis(BEGAN + minute - now()));
+            // Nobody has looked at it yet as the hook comes.
+            kr.files.get_mut(TRANSCRIPT).unwrap().extend(records.as_bytes());
+            hook(&mut kr, "UserPromptSubmit", json!({ "prompt": format!("Q{turn}") }));
+            let message = format!("m{turn}");
+            let piece = json!({ "message_id": message, "index": 0, "delta": "OK", "final": true });
+            hook(&mut kr, "MessageDisplay", piece);
+            hook(&mut kr, "Stop", json!({ "last_assistant_message": "OK" }));
+            kr.pass(Duration::from_secs(5));
+        }
+        let texts = kr.items.iter().filter_map(|(_, what)| match what {
+            What::Said(said) => Some(said.text.as_str()),
+            What::Wrote { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(texts.collect::<Vec<_>>(), ["Q1", "OK", "Q2", "OK"], "open: {open}");
+    }
 }

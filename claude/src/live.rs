@@ -66,19 +66,27 @@ impl Message {
     }
 }
 
+/// What the transcript said before any piece of it came.
+struct Told {
+    text: String,
+    /// When Claude Code wrote it.
+    at: u64,
+    /// When the next turn began.
+    until: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct Live {
     messages: Vec<Message>,
-    /// What the transcript said before any piece of it came, and when the next turn began.
-    told: Vec<(String, Option<u64>)>,
+    told: Vec<Told>,
 }
 
 impl Live {
     /// Whether the transcript has said this message already. On a busy computer its hook can come
     /// when the next turn has begun, which may say the same again.
-    fn is_told(told: &[(String, Option<u64>)], message: &Message) -> bool {
-        told.iter().any(|(text, until)| {
-            until.is_none_or(|until| message.since < until) && message.fits(text)
+    fn is_told(told: &[Told], message: &Message) -> bool {
+        told.iter().any(|told| {
+            told.until.is_none_or(|until| message.since < until) && message.fits(&told.text)
         })
     }
 
@@ -113,13 +121,14 @@ impl Live {
         (!message.done && !told && !text.is_empty()).then(|| message.item())
     }
 
-    /// The transcript has a message with this text. Gives the id of the item that shows it.
-    pub fn taken(&mut self, text: &str) -> Option<String> {
+    /// The transcript has a message with this text, written `at`. Gives the id of the item that shows
+    /// it.
+    pub fn taken(&mut self, text: &str, at: u64) -> Option<String> {
         // One whose words the transcript said in an earlier turn is that one, also while pieces of it
         // are still missing.
         let earlier = |one: &Message| {
-            let mut told = self.told.iter();
-            told.any(|(text, until)| until.is_some_and(|until| one.since < until) && one.fits(text))
+            let before = |told: &Told| told.until.is_some_and(|until| one.since < until);
+            self.told.iter().any(|told| before(told) && one.fits(&told.text))
         };
         let which = |all: bool| {
             let fits = |one: &Message| {
@@ -134,7 +143,7 @@ impl Live {
                 Some(message.item().0)
             }
             None => {
-                self.told.push((text.to_owned(), None));
+                self.told.push(Told { text: text.to_owned(), at, until: None });
                 if self.told.len() > KEPT {
                     self.told.remove(0);
                 }
@@ -183,9 +192,10 @@ impl Live {
     }
 
     /// A new turn may say again what an earlier one said. `at`: when the hook that begins it started.
+    /// The transcript may have an answer of this turn by the time that we hear of that hook.
     pub fn new_turn(&mut self, at: u64) {
-        for (_, until) in &mut self.told {
-            until.get_or_insert(at);
+        for told in self.told.iter_mut().filter(|told| told.at < at) {
+            told.until.get_or_insert(at);
         }
     }
 }
@@ -201,7 +211,7 @@ mod tests {
         let mut live = Live::default();
         live.piece(&json!({ "message_id": "m", "index": 0, "delta": "Done.", "final": false }), 1);
         live.stop();
-        assert_eq!(live.taken("Done. All is well."), Some("live:m".to_owned()));
+        assert_eq!(live.taken("Done. All is well.", 0), Some("live:m".to_owned()));
     }
 
     /// Each piece comes from a process of its own, and the first one is often the slowest.
@@ -224,7 +234,7 @@ mod tests {
                     shown.extend(live.stop());
                 }
                 if step == taken {
-                    id = live.taken(all);
+                    id = live.taken(all, 0);
                 }
                 if let Some(at) = order.get(step) {
                     let item = live.piece(&piece(*at), 1);
@@ -247,7 +257,7 @@ mod tests {
             live.new_turn(2);
             let next = json!({ "message_id": "n", "index": 0, "delta": all, "final": true });
             assert!(live.piece(&next, 3).is_some(), "{case}");
-            assert_eq!(live.taken(all).as_deref(), Some("live:n"), "{case}");
+            assert_eq!(live.taken(all, 0).as_deref(), Some("live:n"), "{case}");
         }
     }
 
@@ -257,15 +267,15 @@ mod tests {
         for written_first in [true, false] {
             let mut live = Live::default();
             if written_first {
-                assert_eq!(live.taken("First."), None);
+                assert_eq!(live.taken("First.", 0), None);
             }
             assert!(live.piece(&piece("b", 1, ".", true), 1).is_none());
             assert_eq!(live.piece(&piece("a", 0, "First.", true), 1).is_none(), written_first);
             if !written_first {
-                assert_eq!(live.taken("First.").as_deref(), Some("live:a"));
+                assert_eq!(live.taken("First.", 0).as_deref(), Some("live:a"));
             }
             assert!(live.piece(&piece("b", 0, "Second", false), 1).is_some());
-            assert_eq!(live.taken("Second.").as_deref(), Some("live:b"));
+            assert_eq!(live.taken("Second.", 0).as_deref(), Some("live:b"));
         }
     }
 
@@ -276,7 +286,7 @@ mod tests {
             let mut before = Live::default();
             before.piece(&piece(1, "world"), 1);
             if written {
-                assert_eq!(before.taken("Hello world").as_deref(), Some("live:m"));
+                assert_eq!(before.taken("Hello world", 0).as_deref(), Some("live:m"));
             }
             let mut live = Live::default();
             // It came before what the last main process had was read.
@@ -298,14 +308,29 @@ mod tests {
             let mut live = Live::default();
             let piece = |id: &str, last: bool| json!({ "message_id": id, "index": 0, "delta": "It is there.", "final": last });
             live.new_turn(0);
-            assert_eq!(live.taken("It is there."), None);
+            assert_eq!(live.taken("It is there.", 0), None);
             assert!(live.piece(&piece("m1", last), 1).is_none());
             assert!(live.stop().is_empty());
             live.new_turn(2);
             let shown = live.piece(&piece("m2", true), 3).map(|(id, _)| id);
             assert_eq!(shown.as_deref(), Some("live:m2"));
-            assert_eq!(live.taken("It is there."), shown);
+            assert_eq!(live.taken("It is there.", 0), shown);
         }
+    }
+
+    /// On a busy computer we hear of the hook that begins a turn when its answer is written already.
+    #[test]
+    fn an_answer_that_is_read_before_its_turn_is_known_shows_once() {
+        let piece =
+            |id: &str| json!({ "message_id": id, "index": 0, "delta": "OK", "final": true });
+        let mut live = Live::default();
+        assert_eq!(live.taken("OK", 12), None);
+        live.new_turn(10);
+        assert!(live.piece(&piece("m1"), 11).is_none());
+        // The same words of the next turn are another answer.
+        live.new_turn(20);
+        assert!(live.piece(&piece("m2"), 21).is_some());
+        assert_eq!(live.taken("OK", 22), Some("live:m2".to_owned()));
     }
 
     /// The first piece of the earlier one comes when the next turn has begun, and its last one never.
@@ -314,11 +339,11 @@ mod tests {
         let piece = |id: &str, text: &str, last: bool| json!({ "message_id": id, "index": 0, "delta": text, "final": last });
         let mut live = Live::default();
         live.new_turn(1);
-        assert_eq!(live.taken("OK"), None);
+        assert_eq!(live.taken("OK", 0), None);
         live.new_turn(5);
         assert!(live.piece(&piece("m1", "O", false), 3).is_none());
         // The transcript is the faster one again.
-        assert_eq!(live.taken("OK"), None);
+        assert_eq!(live.taken("OK", 0), None);
         assert!(live.piece(&piece("m2", "OK", true), 7).is_none());
     }
     /// A busy computer passes on the hook of the first reply only when the next turn has begun.
@@ -328,12 +353,12 @@ mod tests {
             |id: &str| json!({ "message_id": id, "index": 0, "delta": "OK", "final": true });
         let mut live = Live::default();
         live.new_turn(1);
-        assert_eq!(live.taken("OK"), None);
+        assert_eq!(live.taken("OK", 0), None);
         live.new_turn(5);
         assert!(live.piece(&piece("m1"), 3).is_none());
         let shown = live.piece(&piece("m2"), 7).map(|(id, _)| id);
         assert_eq!(shown.as_deref(), Some("live:m2"));
-        assert_eq!(live.taken("OK"), shown);
+        assert_eq!(live.taken("OK", 0), shown);
         assert!(live.unwritten().is_empty());
     }
 }

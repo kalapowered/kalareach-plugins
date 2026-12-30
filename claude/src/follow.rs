@@ -1459,6 +1459,8 @@ impl Follow {
 
     /// Reads a transcript from the start of its end. Lines before `shown` have their items already.
     async fn load(&mut self, path: String, shown: u64) {
+        // What is written from here on is new, also if it is read below.
+        let opened = now();
         let length = fs::look(&path).await.ok().flatten().map_or(0, |file| file.size);
         // A conversation that is opened anew is read back until there is enough to scroll
         // through: pictures and large results make a few entries of many bytes.
@@ -1507,7 +1509,7 @@ impl Follow {
         // That was another time, and maybe another Claude Code.
         self.reading.ultracode = None;
         self.read = end;
-        self.opened = now();
+        self.opened = opened;
         self.keep();
     }
 
@@ -1518,7 +1520,7 @@ impl Follow {
             // have had the same words.
             for entry in entries {
                 if let What::Wrote { text, .. } = &entry.what
-                    && let Some(id) = self.live.taken(text)
+                    && let Some(id) = self.live.taken(text, entry.at)
                 {
                     entry.id = id;
                 }
@@ -1535,6 +1537,16 @@ impl Follow {
             if let What::Wrote { text, .. } = &entry.what
                 && !self.cx.has(&entry.id)
                 && let Some(id) = streamed.get_mut(text).and_then(Vec::pop)
+            {
+                entry.id = id;
+            }
+        }
+        // The hooks of the last turn may still be on their way.
+        let turn = entries.iter().rposition(|entry| matches!(entry.what, What::Said(_)));
+        for entry in &mut entries[turn.unwrap_or(0)..] {
+            if let What::Wrote { text, .. } = &entry.what
+                && let Some(id) = self.live.taken(text, entry.at)
+                && !self.cx.has(&entry.id)
             {
                 entry.id = id;
             }
@@ -1613,7 +1625,7 @@ impl Follow {
                 }
                 if let What::Wrote { text, .. } = &entry.what {
                     self.wrote(text);
-                    if let Some(id) = self.live.taken(text) {
+                    if let Some(id) = self.live.taken(text, entry.at) {
                         // This is all of it, so what is held of it has less.
                         if let Some(early) = &mut self.early {
                             early.pieces.retain(|(piece, _)| *piece != id);
