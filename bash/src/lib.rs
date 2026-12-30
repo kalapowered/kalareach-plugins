@@ -8,7 +8,7 @@ use kr_plugin::api::Os;
 use kr_plugin::api::call::{Answer, Call, Launch};
 use kr_shell::printed::{self, Case};
 use kr_shell::start::Here;
-use kr_shell::{posix, text, words};
+use kr_shell::{posix, words};
 
 kr_plugin::plugin!(
     manifest: "../bash.toml",
