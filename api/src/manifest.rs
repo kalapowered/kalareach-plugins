@@ -244,9 +244,11 @@ pub struct Shell {
     /// behind the last zero byte, because the start file can print too. Its questions get it like
     /// those of `env`.
     pub tells: BTreeMap<String, Vec<String>>,
+    pub check: Option<Check>,
     /// They run in every new window, so they come only with `kr` itself, which was tried with them on
     /// clean computers. A newer version of the plugin in the signed list is taken when its scripts are
-    /// the ones that this `kr` has. Otherwise it waits for the `kr` that brings them.
+    /// the ones that this `kr` has. Otherwise it waits for the `kr` that brings them. The one that
+    /// loads the others comes last, because shells start while an update writes them.
     pub scripts: Vec<OwnFile>,
 }
 
@@ -264,7 +266,6 @@ pub struct Kind {
     pub beside: Option<Beside>,
     /// The person's shell where the system names none: the one with the lowest number that is there.
     pub own: Option<u32>,
-    pub check: Option<Check>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -284,9 +285,9 @@ pub enum Marks {
     Commands,
 }
 
-/// Runs the shell once at setup, before our lines go in: Windows can forbid scripts. The host takes
-/// this only from plugins of our own list, and only for the shell's own program. It gives it 10
-/// seconds and no window.
+/// Runs each kind of the shell once at setup, before our lines go in: Windows can forbid scripts.
+/// The host takes this only from plugins of our own list, and only for the shell's own program. It
+/// gives it 10 seconds and no window.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Check {
@@ -448,8 +449,8 @@ pub struct Session {
 /// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. Which shell
 /// that is says the ending of [`OwnFile::path`], if it is one of the plugin's kinds (`start.sh`), else
 /// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. `{kr}` is the
-/// program, `{root}` is `~/.kalareach`, and `{hides}` are the commands and variables of
-/// [`Session::hide`] of all plugins.
+/// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands and
+/// variables of [`Session::hide`] of all plugins.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OwnFile {
     /// Below `~/.kalareach`.

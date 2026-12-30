@@ -42,9 +42,9 @@ pub enum Call {
     Open { shell: String, text: String },
     /// The commands of a line, each as its words. [`Answer::Split`].
     Split { shell: String, line: String },
-    /// The person's aliases, from what the shell's own command prints (the tail) and the last
-    /// megabyte of its history (behind it, from byte `history` on). [`Answer::Aliases`].
-    Aliases { shell: String, history: u32 },
+    /// The person's aliases, from what the shell's own command prints and the last megabyte of its
+    /// history. [`Answer::Aliases`].
+    Aliases { shell: String, printed: String, history: String },
     /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
     /// have moved it), `root`. [`Answer::StartFiles`].
     StartFiles {
@@ -129,12 +129,24 @@ pub struct Words {
     pub program: Option<u16>,
 }
 
+impl Words {
+    /// The program's name, as it is written.
+    pub fn name(&self) -> Option<&str> {
+        self.command().first().map(String::as_str)
+    }
+
+    /// The program and what it is told.
+    pub fn command(&self) -> &[String] {
+        self.program.and_then(|at| self.words.get(at.into()..)).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Alias {
     pub name: String,
     pub means: String,
     pub used: u32,
-    /// The first words of the commands in it.
+    /// The words of its first command, from the program on: `claude --model opus`.
     #[serde(default)]
     pub starts: Vec<String>,
 }
@@ -153,7 +165,7 @@ pub struct StartFile {
     /// Not if the file says one of these, because it loads another one that has our line.
     #[serde(default)]
     pub unless: Vec<String>,
-    /// The line goes after what has to be first: `#!`, `using`.
+    /// The line goes after what has to be first: a byte order mark, `#!`, `using `.
     #[serde(default)]
     pub after: Vec<String>,
     /// "\r\n" for PowerShell.
