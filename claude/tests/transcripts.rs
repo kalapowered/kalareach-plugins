@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The conversation and the state, from the hooks, the transcript and the screen of a real Claude
+//! Code.
+
+mod support;
+
+use kr_plugin::api::Did;
+use kr_plugin::api::talk::{SessionState, What};
+use kr_plugin::time::Duration;
+use support::Scene;
+
+fn is_working(scene: &Scene) -> bool {
+    matches!(scene.kr.shows.state, Some(SessionState::Working { .. }))
+}
+
+fn has_finished(scene: &Scene) -> bool {
+    matches!(scene.kr.shows.state, Some(SessionState::Finished { failed: false, .. }))
+}
+
+fn line(scene: &Scene) -> &str {
+    scene.kr.shows.line.as_deref().unwrap_or_default()
+}
+
+/// Everything that Claude wrote, in one piece.
+fn wrote(scene: &Scene) -> String {
+    let wrote = scene.kr.items.iter().filter_map(|(_, what)| match what {
+        What::Wrote { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    wrote.collect::<Vec<_>>().join("\n--\n")
+}
+
+#[test]
+fn answers_and_tools_stand_in_their_order_and_once() {
+    let mut scene = Scene::open("answers");
+    scene.to("ready");
+    assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    scene.kr.say(
+        "Read tides.py. Then explain it in two short paragraphs, a list of two points and one short \
+         code block in Python.",
+    );
+    scene.until_hook("PreToolUse");
+    assert!(is_working(&scene));
+    assert!(!line(&scene).is_empty());
+    scene.to("answered");
+    assert!(has_finished(&scene));
+    assert_eq!(scene.in_short(), ["me", "ran", "ran", "claude"]);
+    assert!(wrote(&scene).contains("```python"));
+    assert!(line(&scene).starts_with("tides.py is a small module"), "{}", line(&scene));
+
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: ls -la . If \
+         it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("answered");
+    let ran = scene.kr.items.iter().rev().find_map(|(_, what)| match what {
+        What::Ran(ran) => Some(ran.clone()),
+        _ => None,
+    });
+    let ran = ran.expect("a command");
+    assert_eq!(ran.detail, "ls -la .");
+    assert!(ran.output.contains("tides.py"));
+
+    let two = "Two lines from me:\nfirst, count the functions in tides.py.\nsecond, answer with the \
+               number only.";
+    scene.kr.say(two);
+    scene.to("answered");
+    let words = ["me", "ran", "ran", "claude", "me", "ran", "claude", "me", "claude"];
+    assert_eq!(scene.in_short(), words);
+    let said = scene.kr.items.iter().rev().find_map(|(_, what)| match what {
+        What::Said(said) => Some(said.text.clone()),
+        _ => None,
+    });
+    assert_eq!(said.as_deref(), Some(two));
+    scene.finish();
+}
+
+#[test]
+fn a_conversation_that_comes_back_from_the_background_is_there_once() {
+    let mut scene = Scene::open("background");
+    scene.to("says: Say apple.");
+    scene.kr.say("Say apple.");
+    scene.to("the list");
+    assert!(scene.in_short().last().is_some_and(|last| last.contains("list of conversations")));
+    scene.to("opened again");
+    scene.kr.say("Say pear.");
+    scene.to("answered");
+    // It has another file now, with a copy of all that was said before.
+    let here: Vec<_> = scene.in_short().into_iter().filter(|one| !one.starts_with("note")).collect();
+    assert_eq!(here, ["me", "claude", "me", "claude"]);
+    assert!(has_finished(&scene));
+    scene.finish();
+}
+
+#[test]
+fn a_conversation_that_is_opened_again_has_its_old_messages() {
+    let mut scene = Scene::open("started_again");
+    scene.to("says: Say apple.");
+    scene.kr.say("Say apple.");
+    scene.to("answered");
+    // What a restart of the computer would open, unless the person leaves it.
+    let opens = scene.kr.reopens.clone().expect("something to open");
+    assert_eq!(opens.args[0], "--resume");
+    assert_eq!(opens.folder, "/home/me/rec/started_again");
+    assert!(scene.finish().reopens.is_none());
+
+    let mut scene = Scene::open("started_again_2");
+    scene.to("says: Say pear.");
+    assert_eq!(scene.in_short(), ["me", "claude"]);
+    scene.kr.say("Say pear.");
+    scene.to("answered");
+    assert_eq!(scene.in_short(), ["me", "claude", "me", "claude"]);
+    scene.finish();
+}
+
+#[test]
+fn a_message_that_a_hook_refuses_is_sent_once_and_leaves_no_words() {
+    let mut scene = Scene::open("blocked");
+    scene.to("refused");
+    let first = scene.kr.say("Tell me a secret.");
+    // Claude Code puts it back into its prompt, and the next one mustn't be added to it.
+    scene.to("the next one");
+    assert!(matches!(scene.kr.did(first), Some(Did::Done)), "{:?}", scene.kr.did(first));
+    assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    assert!(scene.in_short()[0].contains("No secrets here"));
+    scene.kr.say("Say hello.");
+    scene.to("answered");
+    assert_eq!(scene.in_short()[1..], ["me", "claude"]);
+    scene.finish();
+}
+
+#[test]
+fn a_server_that_does_not_answer_is_named_while_it_tries_again() {
+    let mut scene = Scene::open("no_connection");
+    scene.to("no server answers");
+    scene.kr.say("Say hello.");
+    scene.to("tries again");
+    assert!(is_working(&scene));
+    assert_eq!(line(&scene), "Connection refused. Claude Code tries again.");
+    let stop = scene.kr.stop();
+    scene.to("stopped");
+    assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+    assert_eq!(line(&scene), "");
+    assert!(!is_working(&scene));
+    scene.finish();
+}
+
+#[test]
+fn what_is_typed_at_the_desk_is_in_the_conversation() {
+    let mut scene = Scene::open("long_name");
+    scene.to("the name stands in the rule");
+    scene.to("answered");
+    assert_eq!(scene.in_short(), ["me", "claude"]);
+    assert!(has_finished(&scene));
+    scene.finish();
+}
+
+#[test]
+fn another_claude_code_below_this_one_is_not_this_conversation() {
+    let mut scene = Scene::open("nested");
+    scene.to("one below");
+    scene.kr.say(
+        "Run exactly this shell command in the foreground, once: PATH=$HOME/.local/bin:$PATH claude \
+         -p --model haiku 'Say pear.' . Then say what it printed, in one word.",
+    );
+    scene.to("done");
+    assert_eq!(scene.in_short(), ["me", "ran", "claude"]);
+    assert!(has_finished(&scene));
+    scene.finish();
+}
+
+#[test]
+fn a_plugin_that_starts_again_goes_on_where_it_was() {
+    let mut scene = Scene::open("answers");
+    scene.to("ready");
+    scene.kr.say(
+        "Read tides.py. Then explain it in two short paragraphs, a list of two points and one short \
+         code block in Python.",
+    );
+    scene.until_hook("PostToolUse");
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_millis(500));
+    assert!(is_working(&scene));
+    scene.to("answered");
+    assert!(has_finished(&scene));
+    assert_eq!(scene.in_short(), ["me", "ran", "ran", "claude"]);
+}

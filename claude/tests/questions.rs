@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What Claude Code asks, and who answers it: a phone or somebody at the desk.
+
+mod support;
+
+use kr_plugin::api::talk::{Answer, AskWhat, Kind, QuestionReply, What};
+use kr_plugin::api::{Desk, Over, Taken};
+use kr_plugin::time::{Duration, now};
+use support::Scene;
+
+fn run(command: &str) -> String {
+    format!(
+        "Run exactly this shell command, once and in the foreground, and nothing else: {command} . \
+         If it is refused, stop and say so. Then answer with one word."
+    )
+}
+
+#[test]
+fn a_phone_allows_denies_and_says_always() {
+    let mut scene = Scene::open("permission_by_phone");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt && echo made"));
+    scene.to("the dialog stands");
+    let ask = scene.asked();
+    let AskWhat::Permission { kind, detail, .. } = &ask.what else { panic!("{ask:?}") };
+    assert_eq!(*kind, Kind::Command);
+    assert!(detail.starts_with("touch one.txt && echo made"), "{detail}");
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+
+    scene.to("denied with words");
+    scene.kr.say(&run("touch two.txt"));
+    let ask = scene.until_answer();
+    let say = Some("Not now. Say why you wanted it.".to_owned());
+    scene.kr.answer(&ask.id, Answer::Deny { say });
+
+    scene.to("always");
+    scene.kr.say(&run("touch three.txt"));
+    let ask = scene.until_answer();
+    let AskWhat::Permission { always, .. } = &ask.what else { panic!("{ask:?}") };
+    let first = Some(always[0].id.clone());
+    scene.kr.answer(&ask.id, Answer::Allow { always: first });
+
+    scene.to("answered");
+    assert_eq!(
+        scene.in_short(),
+        [
+            "me",
+            "ran",
+            "asked -> Allowed",
+            "claude",
+            "me",
+            "ran, stopped",
+            "asked -> Denied: Not now. Say why you wanted it.",
+            "claude",
+            "me",
+            "ran",
+            "asked -> Always allowed",
+            "claude",
+        ]
+    );
+    let kr = scene.finish();
+    assert!(kr.asks.is_empty());
+    assert_eq!(kr.answered.len(), 3);
+    assert!(kr.answered.iter().all(|(_, how)| matches!(how, Taken::Taken)), "{:?}", kr.answered);
+}
+
+#[test]
+fn the_desk_answers_and_the_phones_hear_how() {
+    let mut scene = Scene::open("permission_at_desk");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt"));
+    scene.to("Enter at the desk");
+    scene.asked();
+    scene.to("asks again");
+    scene.kr.say(&run("touch two.txt"));
+    scene.to("Esc at the desk");
+    scene.asked();
+    scene.to("stopped");
+    assert_eq!(
+        scene.in_short(),
+        ["me", "ran", "asked -> Allowed", "claude", "me", "ran, stopped", "asked -> Denied at the computer", "note: Stopped."]
+    );
+    let kr = scene.finish();
+    let how: Vec<_> = kr.unasked.iter().map(|(_, how)| format!("{how:?}")).collect();
+    let here = |reply: &str| format!("{:?}", Over::Here { reply: reply.to_owned() });
+    assert_eq!(how, [here("Allowed"), here("Denied")]);
+}
+
+#[test]
+fn an_edit_and_a_new_file_show_what_they_change() {
+    let mut scene = Scene::open("edits");
+    scene.to("edits");
+    scene.kr.say(
+        "In tides.py change 'tides' to 'sea tides' with the Edit tool, then write a new file \
+         notes.md with the one line \"High water\". Then say done.",
+    );
+    let edit = scene.until_answer();
+    let AskWhat::Permission { kind, detail, .. } = &edit.what else { panic!("{edit:?}") };
+    assert_eq!(*kind, Kind::Change);
+    assert_eq!(detail, "/home/me/rec/edits/tides.py");
+    // The host makes the diff itself, with the whole lines of the file.
+    let files = edit.files.clone().unwrap();
+    assert_eq!(files.edits.len(), 1);
+    assert_eq!(files.edits[0].path, "/home/me/rec/edits/tides.py");
+    assert!(files.edits[0].new.contains("sea tides") && !files.edits[0].old.contains("sea"));
+    scene.kr.answer(&edit.id, Answer::Allow { always: None });
+
+    let new = scene.until_answer();
+    let AskWhat::Permission { diff, .. } = &new.what else { panic!("{new:?}") };
+    assert!(diff.as_ref().is_some_and(|diff| diff.contains("+High water")), "{diff:?}");
+    scene.kr.answer(&new.id, Answer::Allow { always: None });
+    scene.to("done");
+    assert_eq!(
+        scene.in_short(),
+        [
+            "me",
+            "ran",
+            "asked -> Allowed",
+            "edited tides.py +1 -1",
+            "edited notes.md +1 -0",
+            "asked -> Allowed",
+            "claude",
+        ]
+    );
+    scene.finish();
+}
+
+#[test]
+fn a_cell_of_a_notebook_is_a_change_too() {
+    let mut scene = Scene::open("notebook");
+    scene.to("a cell is to change");
+    scene.kr.say(
+        "Read tides.ipynb. Then with the NotebookEdit tool replace the source of its only cell by \
+         print('high'). Then say done.",
+    );
+    let ask = scene.until_answer();
+    let AskWhat::Permission { kind, diff, .. } = &ask.what else { panic!("{ask:?}") };
+    assert_eq!(*kind, Kind::Change);
+    assert!(diff.as_ref().is_some_and(|diff| diff.contains("print('high')")), "{diff:?}");
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+    scene.finish();
+}
+
+fn replies(to: &AskWhat, given: &[(&[&str], Option<&str>)]) -> Answer {
+    let AskWhat::Question { questions } = to else { panic!("{to:?}") };
+    assert_eq!(questions.len(), given.len());
+    let replies = questions.iter().zip(given).map(|(question, (names, text))| {
+        let named = |name: &&str| question.choices.iter().find(|choice| choice.name == *name);
+        QuestionReply {
+            question: question.id.clone(),
+            choices: names.iter().map(|name| named(name).expect("a choice").id.clone()).collect(),
+            text: text.map(str::to_owned),
+        }
+    });
+    Answer::Replies { replies: replies.collect() }
+}
+
+#[test]
+fn a_question_is_answered_by_a_phone_and_the_next_at_the_desk() {
+    let mut scene = Scene::open("question");
+    scene.to("asks a question");
+    scene.kr.say(
+        "Ask me with AskUserQuestion which colour I like: red, green or blue. One question, one \
+         choice. Then name it in one word.",
+    );
+    let ask = scene.until_answer();
+    let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
+    assert_eq!(questions[0].text, "Which colour do you like?");
+    assert!(!questions[0].many);
+    scene.kr.answer(&ask.id, replies(&ask.what, &[(&["Green"], None)]));
+
+    scene.to("asks for several");
+    scene.kr.say(
+        "Ask me with AskUserQuestion which fruits I like: apple, pear or plum. One question, \
+         multiSelect true. Then name them.",
+    );
+    scene.to("answered at the desk");
+    let ask = scene.asked();
+    let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
+    assert!(questions[0].many);
+    scene.to("done");
+    assert!(scene.kr.asks.is_empty());
+    let over = format!("{:?}", scene.kr.unasked);
+    assert!(over.contains("Pear"), "{over}");
+    scene.finish();
+}
+
+#[test]
+fn several_questions_and_an_answer_in_own_words() {
+    let mut scene = Scene::open("questions");
+    scene.to("two at once");
+    scene.kr.say(
+        "Call AskUserQuestion once with two questions in it: which colour I like (red, green or \
+         blue; one choice) and which fruits I like (apple, pear or plum; multiSelect true). Then \
+         name all of them.",
+    );
+    let ask = scene.until_answer();
+    let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
+    let own = (&[][..], Some("a dark violet"));
+    let several = (&["Apple", "Pear"][..], None);
+    let given: Vec<_> = questions.iter().map(|one| if one.many { several } else { own }).collect();
+    scene.kr.answer(&ask.id, replies(&ask.what, &given));
+
+    scene.to("dismissed at the desk");
+    scene.kr.say(
+        "Ask me with AskUserQuestion which day suits me: Monday or Friday. One question, one \
+         choice.",
+    );
+    scene.to("closed");
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.kr.unasked.len(), 1);
+    let kr = scene.finish();
+    assert_eq!(kr.answered.len(), 1);
+}
+
+#[test]
+fn a_plan_is_sent_back_with_words_and_the_next_one_goes_ahead() {
+    let mut scene = Scene::open("plan");
+    scene.to("plans");
+    scene.kr.say(
+        "Plan to add a function low() to tides.py that returns 2. Keep the plan to three lines, \
+         look at nothing else, then ask me to approve it. After that only change the file: run \
+         nothing, check nothing.",
+    );
+    let plan = scene.until_answer();
+    let AskWhat::Permission { kind, always, .. } = &plan.what else { panic!("{plan:?}") };
+    assert_eq!(*kind, Kind::Plan);
+    assert!(!always.is_empty());
+    let say = Some("Call it ebb() instead.".to_owned());
+    scene.kr.answer(&plan.id, Answer::Deny { say });
+
+    let plan = scene.until_answer();
+    let AskWhat::Permission { detail, always, .. } = &plan.what else { panic!("{plan:?}") };
+    assert!(detail.contains("ebb()"), "{detail}");
+    scene.kr.answer(&plan.id, Answer::Allow { always: Some(always[0].id.clone()) });
+    scene.to("done");
+    let plans = scene.kr.items.iter().filter(|(_, what)| matches!(what, What::Plan { .. })).count();
+    assert_eq!(plans, 2);
+    scene.finish();
+}
+
+fn agent(task: &str) -> String {
+    format!(
+        "Start one general-purpose subagent with the Agent tool, in the background if you can. Its \
+         task: run the shell command `{task}` once and report. Then say that it runs."
+    )
+}
+
+#[test]
+fn a_subagent_asks_the_phones_at_once_while_nobody_is_at_the_desk() {
+    let mut scene = Scene::open("subagent");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    let ask = scene.until_answer();
+    let AskWhat::Permission { detail, .. } = &ask.what else { panic!("{ask:?}") };
+    assert!(detail.starts_with("touch from-agent.txt"), "{detail}");
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+    scene.finish();
+}
+
+#[test]
+fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
+    let mut scene = Scene::open("subagent_at_desk");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    scene.kr.desk(Desk { window: true, keys: 7, last: Some(now()) });
+    scene.until_hook("PermissionRequest");
+    assert!(scene.kr.asks.is_empty());
+    scene.to("the hook says nothing");
+    // Their key is there first: the hook ends without a word, and Claude Code asks at the desk.
+    scene.kr.typed_at_the_desk();
+    scene.kr.pass(Duration::from_millis(300));
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
+    scene.finish();
+}
+
+#[test]
+fn a_folder_is_trusted_from_a_phone() {
+    let mut scene = Scene::open("trust");
+    scene.to("asks whether to trust the folder");
+    let ask = scene.asked();
+    let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
+    let ids: Vec<_> = questions[0].choices.iter().map(|choice| choice.id.as_str()).collect();
+    assert_eq!(ids, ["yes", "no"]);
+    let yes = Answer::Allow { always: None };
+    scene.kr.answer(&ask.id, yes);
+    scene.to("ready");
+    scene.kr.say("Say hello in five words.");
+    scene.to("answered");
+    assert_eq!(scene.kr.answered.len(), 1);
+    scene.finish();
+}

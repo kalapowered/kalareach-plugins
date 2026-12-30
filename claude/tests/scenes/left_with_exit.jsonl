@@ -1,0 +1,14 @@
+{"at":0,"start":{"version":"2.1.358","args":["--model","haiku"],"cols":100,"lines":40,"folder":"/home/me/rec/left_with_exit","pid":10792}}
+{"at":252,"screen":{"rows":[],"cols":100,"lines":40,"cursor":[0,0],"cursor_shown":true,"full":false,"app_cursor":false,"paste":false,"mouse":false,"title":""}}
+{"at":316,"screen":{"rows":[[0,{"text":" ▐▛███▛█   Claude Code v2.1.358"}],[1,{"text":"▝▜██████▀  Haiku 5.5 · API Usage Billing"}],[2,{"text":" ▝▝   ▝▝   ~/rec/left_with_exit"}],[5,{"text":"────────────────────────────────────────────────────────────────────────────────────────────────────"}],[6,{"text":"❯"}],[7,{"text":"────────────────────────────────────────────────────────────────────────────────────────────────────"}],[8,{"text":"  ⏸ manual mode on · ? for shortcuts · ← for agents                             ◐ medium · /effort"}]],"cursor":[6,2],"cursor_shown":false,"paste":true}}
+{"at":344,"process":{"path":"/home/me/.claude/sessions/10792.json","text":"{\"pid\": 10792, \"sessionId\": \"3910be45-c02e-4697-b98d-8ea30285894e\", \"cwd\": \"/home/me/rec/left_with_exit\", \"startedAt\": 1767225600344, \"version\": \"2.1.358\", \"kind\": \"interactive\", \"name\": \"left-with-exit-6f\", \"nameSource\": \"derived\"}"}}
+{"at":375,"process":{"path":"/home/me/.claude/sessions/10792.json","text":"{\"pid\": 10792, \"sessionId\": \"3910be45-c02e-4697-b98d-8ea30285894e\", \"cwd\": \"/home/me/rec/left_with_exit\", \"startedAt\": 1767225600344, \"version\": \"2.1.358\", \"kind\": \"interactive\", \"status\": \"idle\", \"name\": \"left-with-exit-6f\", \"nameSource\": \"derived\"}"}}
+{"at":384,"hook":{"id":"ac671fa72d1c4553bf78ee079dca3858","name":"SessionStart","pid":10792,"event":{"session_id":"3910be45-c02e-4697-b98d-8ea30285894e","transcript_path":"/home/me/.claude/projects/-home-me-rec-left-with-exit/3910be45-c02e-4697-b98d-8ea30285894e.jsonl","cwd":"/home/me/rec/left_with_exit","hook_event_name":"SessionStart","source":"startup","model":"claude-haiku-5-5"}}}
+{"at":384,"over":{"id":"ac671fa72d1c4553bf78ee079dca3858","printed":true}}
+{"at":999,"mark":"ready"}
+{"at":999,"mark":"/exit"}
+{"at":999,"keys":"/exit","by":"phone"}
+{"at":1012,"screen":{"rows":[[6,{"text":"❯ /exit"}],[8,{"text":"  ❯ /exit                       Exit the CLI"}],[9,{"text":"    /context                    Show what fills the context"}]],"cursor":[6,7]}}
+{"at":1190,"keys":"\r","by":"phone"}
+{"at":1239,"hook":{"id":"ec5f56f158f74b7cb91c1dc88dbbf45a","name":"SessionEnd","pid":10792,"event":{"session_id":"3910be45-c02e-4697-b98d-8ea30285894e","transcript_path":"/home/me/.claude/projects/-home-me-rec-left-with-exit/3910be45-c02e-4697-b98d-8ea30285894e.jsonl","cwd":"/home/me/rec/left_with_exit","prompt_id":"34a147c0-ade0-421e-afb8-4c074d2a38ab","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}}}
+{"at":1441,"end":0}

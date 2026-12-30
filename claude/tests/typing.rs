@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What is typed into a real Claude Code: messages, also while it works and beside a line of
+//! somebody's, and the keys of a Stop.
+
+mod support;
+
+use kr_plugin::api::talk::{SessionState, What};
+use kr_plugin::api::{Did, Phones, Stands, Wish};
+use kr_plugin::file_ref;
+use kr_plugin::time::Duration;
+use serde_json::json;
+use support::Scene;
+
+fn waits(scene: &Scene) -> Vec<(String, Stands)> {
+    scene.kr.waits.iter().map(|one| (one.message.said.text.clone(), one.stands)).collect()
+}
+
+fn slow(seconds: u32) -> String {
+    format!("Run exactly this shell command in the foreground: sleep {seconds} . Then say done.")
+}
+
+#[test]
+fn messages_wait_while_a_turn_runs_and_are_taken_after_it() {
+    let mut scene = Scene::open("queue");
+    scene.to("a turn that takes time");
+    scene.kr.say(&slow(6));
+    scene.to("two messages wait");
+    let first = scene.kr.say("And then say apple.");
+    let second = scene.kr.say("And then say pear.");
+    scene.to("they stand below");
+    for wish in [first, second] {
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+    let both = ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Sent));
+    assert_eq!(waits(&scene), both);
+    scene.to("done");
+    assert_eq!(waits(&scene), []);
+    let said: Vec<_> = scene.said();
+    assert_eq!(said[1..], ["And then say apple.", "And then say pear."]);
+    scene.finish();
+}
+
+#[test]
+fn stop_while_it_writes_is_one_key() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    scene.kr.say("Write 400 words about tides. No tools.");
+    scene.to("Stop");
+    let stop = scene.kr.stop();
+    scene.to("at rest");
+    assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+    assert_eq!(scene.kr.has, [stop]);
+    assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    scene.kr.say("Say hello.");
+    scene.to("answered");
+    assert_eq!(scene.in_short(), ["me", "claude", "note: Stopped.", "me", "claude"]);
+    scene.finish();
+}
+
+#[test]
+fn stop_holds_what_waits() {
+    let mut scene = Scene::open("stop_with_queue");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.to("a turn that takes time");
+    scene.kr.say(&slow(30));
+    scene.until_keys("And then say apple.");
+    scene.kr.say("And then say apple.");
+    scene.kr.say("And then say pear.");
+    scene.to("Stop: the waiting ones come back");
+    assert_eq!(waits(&scene).len(), 2);
+    let stop = scene.kr.stop();
+    scene.to("at rest");
+    assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+    let both = ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Held));
+    assert_eq!(waits(&scene), both);
+    scene.kr.say("Say hello.");
+    scene.to("answered");
+    assert_eq!(waits(&scene), both);
+    scene.finish();
+}
+
+#[test]
+fn half_a_line_of_somebody_at_the_desk_is_put_aside_and_comes_back() {
+    let mut scene = Scene::open("draft");
+    scene.to("says: Say hello.");
+    scene.kr.say("Say hello.");
+    // One that the person put aside is brought back first, or it would be lost.
+    scene.to("the person put one aside");
+    scene.until_keys("\u{13}");
+    scene.kr.say("Say goodbye.");
+    scene.to("answered");
+    assert_eq!(scene.said(), ["Say hello.", "Say goodbye."]);
+    scene.finish();
+}
+
+#[test]
+fn a_command_of_the_shell_at_the_desk_is_in_the_conversation() {
+    let mut scene = Scene::open("shell_mode");
+    scene.to("in shell mode");
+    // A message now would be a command of their shell.
+    let wish = scene.kr.say("rm everything");
+    scene.kr.until("an answer", |kr| kr.did(wish).is_some());
+    assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+    assert!(scene.kr.typed.is_empty());
+    scene.to("it ran");
+    let ran = scene.kr.items.iter().find_map(|(_, what)| match what {
+        What::Ran(ran) => Some(ran.clone()),
+        _ => None,
+    });
+    let ran = ran.unwrap_or_else(|| panic!("{:?}", scene.kr.items));
+    assert!(ran.output.contains("hello from the shell"), "{ran:?}");
+    scene.finish();
+}
+
+#[test]
+fn a_picture_and_a_file_go_in_before_the_words() {
+    let mut scene = Scene::open("files");
+    scene.to("a picture and a file");
+    let folder = "/home/me/rec/files";
+    let files = ["dot.png", "notes one.txt"].map(|name| file_ref(format!("{folder}/{name}")));
+    scene.kr.wish(Wish::Say {
+        text: "What colour is the picture, and what does the text file say? Answer in one line."
+            .to_owned(),
+        files: files.to_vec(),
+        now: false,
+    });
+    scene.to("answered");
+    let said = scene.said();
+    assert_eq!(said.len(), 1);
+    scene.finish();
+}
+
+/// A stop has held two messages, and Claude Code rests.
+fn held() -> (Scene, String) {
+    let mut scene = Scene::open("stop_with_queue");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.to("a turn that takes time");
+    scene.kr.say(&slow(30));
+    scene.until_keys("And then say apple.");
+    scene.kr.say("And then say apple.");
+    scene.kr.say("And then say pear.");
+    scene.to("Stop: the waiting ones come back");
+    scene.kr.stop();
+    scene.to("at rest");
+    scene.typed_now(Duration::ZERO);
+    let item = scene.kr.waits[0].item.clone();
+    (scene, item)
+}
+
+fn stands(scene: &Scene, item: &str) -> Option<Stands> {
+    scene.kr.waits.iter().find(|one| one.item == item).map(|one| one.stands)
+}
+
+#[test]
+fn a_held_message_is_sent_and_is_on_its_way_from_the_first_letter() {
+    let (mut scene, item) = held();
+    let wish = scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+    assert_eq!(stands(&scene, &item), Some(Stands::Sent));
+    scene.in_the_prompt("And then say apple.");
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.pass(Duration::from_secs(1));
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+}
+
+#[test]
+fn a_held_message_whose_words_were_all_typed_is_sent_by_the_next_instance() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+    scene.in_the_prompt("And then say apple.");
+    scene.kr.restart();
+    assert_eq!(scene.typed_now(Duration::from_secs(2)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.pass(Duration::from_secs(1));
+    assert_eq!(stands(&scene, &item), Some(Stands::Sent));
+    assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+}
+
+#[test]
+fn half_a_message_is_taken_out_again_by_the_next_instance() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_the_prompt("And then s");
+    scene.kr.restart();
+    assert_eq!(scene.typed_now(Duration::from_secs(2)), "\u{3}");
+    scene.in_the_prompt("");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+}
+
+#[test]
+fn a_message_that_claude_code_took_before_the_restart_is_not_sent_again() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_the_prompt("And then say apple.");
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.restart();
+    let said = json!({
+        "type": "user", "uuid": "b7c1", "timestamp": "2026-01-01T00:00:12.500Z",
+        "message": { "role": "user", "content": "And then say apple." },
+    });
+    let transcript = scene.transcript.clone();
+    scene.kr.append(&transcript, format!("{said}\n"));
+    assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+    assert_eq!(stands(&scene, &item), None);
+    assert_eq!(scene.said().last().map(String::as_str), Some("And then say apple."));
+}
