@@ -842,7 +842,9 @@ pub struct Card {
     /// The one in which its rows read as they should.
     pub picture: u64,
     /// Those that belong to it, without pictures, empty ones and advertising, and without one in
-    /// which something turns or counts: a key would never fit it.
+    /// which something turns or counts: a key would never fit it. The one that shows which entry is
+    /// marked has to be here: once somebody types at the computer, no key goes in until one of these
+    /// rows changes.
     pub rows: Vec<u16>,
     /// What the person reads in place of these rows, where the program's own words don't say what the
     /// keys do here. At most as many. Only `rows` are compared before a key goes in.
@@ -875,7 +877,8 @@ pub enum On {
     /// This message, until it was taken, is held or forgotten. Its words are typed once: when it was
     /// on its way already, only keys go in for it.
     Message { item: String },
-    /// The answer to what the request `of` asked, until its [`Want::Answered`].
+    /// The answer to what the request `of` asked, until its [`Want::Answered`], 14
+    /// seconds at most.
     Answer { ask: String, of: u64 },
     /// The person's last Stop, for as long as nobody has wished or typed anything since: an agent can
     /// go on by itself later, once a command in the background has ended. Only the key that stops it.
