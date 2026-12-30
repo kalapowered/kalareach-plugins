@@ -10,7 +10,7 @@ use crate::recorded::with;
 use crate::script::{self, Step};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -214,7 +214,7 @@ impl Work {
         }
         if silent {
             match self.chosen.take() {
-                Some(chosen) => self.say(&format!("You chose: {chosen}.")),
+                Some(chosen) => self.say(&format!("You chose: {}.", chosen.to_uppercase())),
                 None => self.say("Done."),
             }
             self.used();
@@ -228,6 +228,15 @@ impl Work {
             Step::Run(command) => self.command(&command, false)?,
             Step::Ask(command) => self.command(&command, true)?,
             Step::Edit { path, line } => self.edit(&path, &line)?,
+            // The real one changes files with a patch, and nobody recorded that.
+            Step::Change { .. } => self.say("I have no tool for this."),
+            Step::Long(words) => {
+                for paragraph in script::long(words) {
+                    self.say(&paragraph);
+                    self.wait(Some(Duration::from_millis(500)))?;
+                }
+            }
+            Step::Tool(name) => self.say(&format!("There is no {name}.")),
             Step::Question { text, choices } => self.question(&text, &choices)?,
             Step::Plan(steps) => self.plan(&steps),
             Step::Wait(time) => self.wait(Some(time))?,
@@ -299,14 +308,14 @@ impl Work {
     }
 
     fn edit(&mut self, path: &str, line: &str) -> Result<(), Stop> {
-        let (folder, ask) = self.server.with(&self.thread, |thread| {
+        let ask = self.server.with(&self.thread, |thread| {
             let settings = &thread.settings;
             let free = settings["approvalPolicy"] == "never"
                 || settings["sandboxPolicy"]["type"] != "readOnly"
                     && settings["approvalPolicy"] != "untrusted";
-            (settings["cwd"].as_str().unwrap_or(".").to_owned(), !free)
+            !free
         });
-        let file = Path::new(&folder).join(path);
+        let file = self.folder().join(path);
         let text = format!("{line}\n");
         let mut item = self.item("fileChange");
         item.value =
@@ -340,6 +349,11 @@ impl Work {
         self.server.say("turn/diff/updated", changed.clone());
         self.changed = Some(changed);
         Ok(())
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.server
+            .with(&self.thread, |thread| thread.settings["cwd"].as_str().unwrap_or(".").into())
     }
 
     fn question(&mut self, text: &str, choices: &[String]) -> Result<(), Stop> {
