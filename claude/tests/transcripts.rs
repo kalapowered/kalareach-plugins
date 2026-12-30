@@ -6,7 +6,7 @@
 mod support;
 
 use kr_plugin::api::Did;
-use kr_plugin::api::talk::{SessionState, What};
+use kr_plugin::api::talk::{RunState, SessionState, What};
 use kr_plugin::time::Duration;
 use support::Scene;
 
@@ -199,5 +199,27 @@ fn an_error_of_the_server_ends_the_turn_and_stands_there_once() {
     assert_eq!(scene.kr.shows.line.as_deref(), Some(said));
     let state = scene.kr.shows.state;
     assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
+    scene.finish();
+}
+
+#[test]
+fn commands_that_fail_say_so() {
+    let mut scene = Scene::open("command_fails");
+    scene.to("ready");
+    scene.kr.say(
+        "Run exactly these two shell commands, each in a call of its own and one after the other: \
+         false and then ls nothing-there . Then say done.",
+    );
+    scene.to("done");
+    assert!(has_finished(&scene));
+    let ran = scene.kr.items.iter().filter_map(|(_, what)| match what {
+        What::Ran(ran) => Some((ran.detail.as_str(), ran.state, ran.exit)),
+        _ => None,
+    });
+    let ran: Vec<_> = ran.collect();
+    assert_eq!(
+        ran,
+        [("false", RunState::Failed, Some(1)), ("ls nothing-there .", RunState::Failed, Some(2))]
+    );
     scene.finish();
 }
