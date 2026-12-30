@@ -245,6 +245,8 @@ pub struct Kept {
     working: Option<u64>,
     /// Messages that were shown while they were written and aren't in the transcript yet.
     unwritten: Vec<live::Message>,
+    /// Those that the transcript had before they were shown.
+    told: Vec<live::Told>,
     /// When this Claude Code started, for what the transcript says waited before.
     began: u64,
     /// The messages that were typed and aren't written down, and the rows of held ones that were
@@ -1836,6 +1838,7 @@ impl Follow {
             working: self.working,
             behind: self.behind.clone(),
             unwritten: self.live.unwritten(),
+            told: self.live.told.clone(),
             typed: self.reading.typed.clone(),
             rows: self.reading.rows.clone(),
             ours: self.reading.ours_waiting(),
@@ -1904,6 +1907,7 @@ impl Follow {
         self.halted = kept.halted;
         self.stopping = kept.stopping;
         self.live.restore(kept.unwritten);
+        self.live.told = kept.told;
         self.before_plan = kept.before_plan;
         self.yes_no_id = kept.yes_no;
         self.asking = kept.asked;

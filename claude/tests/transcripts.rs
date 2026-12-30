@@ -280,3 +280,76 @@ fn an_answer_that_is_written_before_its_hooks_come_shows_once() {
         assert_eq!(texts.collect::<Vec<_>>(), ["Q1", "OK", "Q2", "OK"], "open: {open}");
     }
 }
+
+/// `kr` can be killed in any moment, and goes on with what it had saved some time before that: the
+/// rows, and the plugin's own. All turns get the same answer.
+#[test]
+fn the_same_answer_shows_once_in_each_turn_when_kr_is_killed() {
+    const TRANSCRIPT: &str = "/home/me/.claude/projects/w/s.jsonl";
+    let hook = |kr: &mut Kr, name: &str, mut event: Value| {
+        event["cwd"] = "/home/me".into();
+        event["transcript_path"] = TRANSCRIPT.into();
+        kr.hook_tells(name, &event);
+    };
+    let write = |kr: &mut Kr, turn: u32, kind: &str, content: &Value| {
+        let ms = now() - BEGAN;
+        let at =
+            format!("2026-01-01T00:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
+        let record = json!({ "type": kind, "uuid": format!("{kind}-{turn}"), "timestamp": at,
+                             "message": { "role": kind, "content": content } });
+        kr.append(TRANSCRIPT, format!("{record}\n"));
+    };
+    let step = |kr: &mut Kr, turn: u32, what: &str| match what {
+        "asks" => {
+            hook(kr, "UserPromptSubmit", json!({ "prompt": format!("Q{turn}") }));
+            write(kr, turn, "user", &json!(format!("Q{turn}")));
+        }
+        "shows" => {
+            let id = format!("m{turn}");
+            let piece = json!({ "message_id": id, "index": 0, "delta": "OK", "final": true });
+            hook(kr, "MessageDisplay", piece);
+        }
+        "writes" => write(kr, turn, "assistant", &json!([{ "type": "text", "text": "OK" }])),
+        _ => hook(kr, "Stop", json!({ "last_assistant_message": "OK" })),
+    };
+    let orders = [["asks", "shows", "writes", "ends"], ["asks", "writes", "shows", "ends"]];
+    let mut wrong = Vec::new();
+    for (order, killed) in orders.iter().flat_map(|order| (0..=4).map(move |at| (order, at))) {
+        for (older, pause) in (0..=killed).flat_map(|older| [20, 1500].map(|ms| (older, ms))) {
+            let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+                .on_run(|_, _| (b"{}".to_vec(), 0))
+                .start();
+            kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
+            hook(&mut kr, "SessionStart", json!({ "source": "startup" }));
+            kr.pass(Duration::from_secs(5));
+            for turn in 1..4 {
+                let mut saved = vec![(kr.saved.clone(), kr.items.clone())];
+                for at in 0..=4 {
+                    if turn == 2 && at == killed {
+                        (kr.saved, kr.items) = saved[at - older].clone();
+                        kr.restart();
+                        kr.pass(Duration::from_millis(pause));
+                    }
+                    if let Some(what) = order.get(at) {
+                        step(&mut kr, turn, what);
+                        kr.pass(Duration::from_millis(pause));
+                        saved.push((kr.saved.clone(), kr.items.clone()));
+                    }
+                }
+                kr.pass(Duration::from_secs(5));
+            }
+            let texts = kr.items.iter().filter_map(|(_, what)| match what {
+                What::Said(said) => Some(said.text.as_str()),
+                What::Wrote { text, .. } => Some(text.as_str()),
+                _ => None,
+            });
+            let texts = texts.collect::<Vec<_>>();
+            if texts != ["Q1", "OK", "Q2", "OK", "Q3", "OK"] {
+                wrong.push(format!(
+                    "{order:?} {pause} ms, killed at {killed}, saved {older} before: {texts:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

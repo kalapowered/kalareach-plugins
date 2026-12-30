@@ -67,7 +67,8 @@ impl Message {
 }
 
 /// What the transcript said before any piece of it came.
-struct Told {
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Told {
     text: String,
     /// When Claude Code wrote it.
     at: u64,
@@ -78,7 +79,8 @@ struct Told {
 #[derive(Default)]
 pub struct Live {
     messages: Vec<Message>,
-    told: Vec<Told>,
+    /// The next instance needs them too: the pieces may come only there.
+    pub told: Vec<Told>,
 }
 
 impl Live {
