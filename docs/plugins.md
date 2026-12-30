@@ -1,6 +1,6 @@
 # Plugins
 
-Each [KalaReach](https://github.com/kalapowered/kalareach) plugin tells it about a program: how it is called, how to run it, its buttons, how to show its conversation and answer its questions. `kr`, the program on your machine, does not know the names of agents, shells or editors. This repository contains all our plugins. They are shipped with `kr`, and `kr` checks for updates to them every six hours or so, so that new buttons don't have to wait for a new version.
+Each [KalaReach](https://github.com/kalapowered/kalareach) plugin tells it about a program: how it is called, how to run it, its buttons, how to show its conversation and answer its questions. `kr`, the program on your machine, knows about agents, shells and editors only what their plugins say. This repository contains all our plugins. They are shipped with `kr`, and `kr` checks for updates to them every six hours or so, so that new buttons don't have to wait for a new version.
 
 There are two types of plugin, and most programs just need the first.
 
