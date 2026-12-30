@@ -30,6 +30,8 @@ struct Here {
     events: Events,
     /// The message whose file waits for the open one to be saved.
     held: watch::Sender<Option<Held>>,
+    /// It draws in another program's process.
+    drawn: bool,
     /// It runs on another computer, over ssh.
     away: bool,
     /// So long the phone waits for what is being done.
@@ -45,7 +47,7 @@ async fn start(started: Started) {
     let (held, waits) = watch::channel(files::kept(&saved));
     cx.takes_files(!away);
     spawn(show(cx.clone(), Rc::clone(&reader), waits));
-    let mut here = Here { cx, reader, events, held, away, by: Instant::now(), over: false };
+    let mut here = Here { cx, reader, events, held, drawn, away, by: Instant::now(), over: false };
     if let Some(parcel) = parcel {
         here.arrives(parcel).await;
     }
@@ -99,11 +101,14 @@ impl Here {
             && button == "forget"
         {
             // The message that waited with its file was deleted on a phone.
-            self.holds(None).await;
-            return Some(Did::Done);
+            return Some(self.forgets().await);
         }
         let view = self.cx.screen();
-        let Some(nano) = self.reader.read(&view) else { return Some(Did::Plain) };
+        let Some(nano) = self.reader.read(&view) else {
+            // Something else draws in that program now, such as a shell, and this was for nano.
+            let not_its = self.drawn && !matches!(wish, Wish::Stop);
+            return Some(if not_its { something_else() } else { Did::Plain });
+        };
         Some(match wish {
             Wish::Say { text, files, .. } => return self.says(id, &nano, text, files).await,
             Wish::Open { files } => return self.says(id, &nano, String::new(), files).await,
@@ -124,8 +129,6 @@ impl Here {
                 did(self.press(id, nano.prompt, keys).await)
             }
             Wish::MoveTo { row, col, .. } if nano.prompt == Prompt::Text => {
-                // While nano draws its last rows, the cursor is there and not in the text.
-                self.sees(PICTURE, |nano| nano.cursor).await;
                 did(self.press(id, nano.prompt, |nano, view| moves::to(nano, view, row, col)).await)
             }
             Wish::MoveTo { .. } => no(Why::NotNow, "Answer nano or close its help first."),
@@ -161,17 +164,18 @@ impl Here {
             }
             Prompt::Text => {
                 for file in &files {
-                    if let Some(name) = text::mention(&words, file) {
-                        words = words.replacen(&name, "", 1);
-                    }
+                    words = files::without(words, file);
                     if let Err(did) = self.open_beside(person, file).await {
                         return Some(did);
                     }
                 }
-                let words = if files.is_empty() { &words } else { words.trim() };
-                self.types(person, words).await
+                self.types(person, &words).await
             }
             Prompt::Help => no(Why::NotNow, "Close the help first."),
+            // The shell would run the words.
+            Prompt::Command => {
+                no(Why::NotNow, "nano asks for a command to run. Type it in the terminal.")
+            }
             _ if text::unnamed(&words, &files) => {
                 no(Why::NotNow, "Answer nano first, then send the file.")
             }
@@ -257,6 +261,12 @@ impl Here {
             let view = screens.borrow_and_update().clone();
             let nano = self.reader.read(&view).filter(|nano| nano.prompt == at);
             let Some(nano) = nano else { break };
+            // While nano draws its last rows, or tells something before it asks, the cursor isn't in the
+            // text, and what is typed then may answer the question.
+            if at == Prompt::Text && nano.cursor.is_none() {
+                let _ = timeout(PICTURE, screens.changed()).await;
+                continue;
+            }
             // Not into another one of its files.
             if *file.get_or_insert_with(|| nano.title.clone()) != nano.title {
                 break;

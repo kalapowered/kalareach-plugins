@@ -1,0 +1,43 @@
+== after Ctrl+T
+title "notes.txt", status "Command to execute:", cursor None, top 1, Command
+|milk
+|^G is a key
+== after Ctrl+R
+title "notes.txt", status "File to insert [from ./]:", cursor None, top 1, Line
+|milk
+|^G is a key
+== after Alt+F
+title "notes.txt", status "File to read into new buffer [from ./]:", cursor None, top 1, Line
+|milk
+|^G is a key
+== after a file that isn't there
+title "nothere.txt", status "New File", cursor Some((0, 0)), top 1, Text
+|
+== after a letter without key rows
+title "notes.txt", status "Read 3 lines", cursor Some((0, 1)), top 1, Text
+|xmilk
+|^G is a key
+== after Ctrl+X without key rows
+title "notes.txt", status "Save modified buffer?", cursor None, top 1, YesNo
+|xmilk
+|^G is a key
+== after another name without key rows
+title "notes.txt", status "Save file under DIFFERENT NAME?", cursor None, top 1, YesNo
+|xmilk
+|^G is a key
+== after a yes to that
+title "notes.txt", status "File \"other.txt\" exists; OVERWRITE?", cursor None, top 1, YesNo
+|xmilk
+|^G is a key
+== after a change on the disk
+title "notes.txt", status "File on disk has changed", cursor None, top 1, Text
+|xmilk
+|^G is a key
+== after a while
+title "notes.txt", status "File was modified since you opened it; continue saving?", cursor None, top 1, YesNo
+|xmilk
+|^G is a key
+== after Ctrl+T without key rows
+title "notes.txt", status "Command to execute:", cursor None, top 1, Command
+|xmilk
+|^G is a key

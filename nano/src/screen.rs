@@ -6,11 +6,22 @@ use kr_plugin::View;
 use kr_plugin::api::{Only, Shown};
 use std::cell::Cell;
 
-/// How its questions with yes and no begin, for one that shows no keys.
-const YES_NO: [&str; 4] =
-    ["Save modified buffer", "Replace this instance", "File exists", "Save file under"];
+/// How its questions with yes and no begin, for one that shows no keys and a screen too narrow for the
+/// question mark.
+const YES_NO: [&str; 6] = [
+    "Save modified buffer",
+    "Replace this instance",
+    "File \"",
+    "File exists",
+    "File was modified",
+    "Save file under",
+];
 /// And those for the name of the file, which stands behind them already.
 const NAMES: [&str; 3] = ["File Name to", "Write to File", "Write Selection"];
+/// And the one for a command of the shell. Only there Meta and a backslash make a pipe, in every
+/// language.
+const COMMAND: &str = "Command to execute";
+const PIPE: &str = "M-\\ ";
 
 /// What nano waits for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,6 +35,8 @@ pub enum Prompt {
     Name,
     /// A search, a line number and the like.
     Line,
+    /// A command for the shell.
+    Command,
     /// It shows its own help.
     Help,
 }
@@ -39,6 +52,10 @@ pub struct Nano {
     pub title: String,
     /// The title says that there are changes to save.
     pub modified: bool,
+    /// Its first row, which tells two open files of one name apart.
+    pub head: String,
+    /// The text has nothing in it, or only the numbers of its lines.
+    pub blank: bool,
     pub status: String,
     /// The rows of the screen with the text.
     pub first: u16,
@@ -64,7 +81,7 @@ impl Reader {
 
     /// Nothing for a screen that neither nano nor pico drew.
     pub fn read(&self, view: &View) -> Option<Nano> {
-        let rows = view.text_rows();
+        let rows = self.own_rows(view);
         let head = rows.first()?.trim();
         let pico = head.starts_with("UW PICO");
         if let Some(help) = help_of(&rows) {
@@ -85,14 +102,38 @@ impl Reader {
                 _ => return None,
             },
         };
-        Some(text(view, &rows, pico, self.old.get().unwrap_or(false), name))
+        let nano = text(view, &rows, pico, self.old.get().unwrap_or(false), name);
+        Some(Nano { head: head.to_owned(), ..nano })
+    }
+
+    /// Without a last row that another program keeps for itself, as tmux does on another computer.
+    fn own_rows(&self, view: &View) -> Vec<String> {
+        let mut rows = view.text_rows();
+        let Some((last, above)) = rows.split_last().filter(|_| !self.own) else { return rows };
+        // Without its key rows, nano has nothing in its last one but a message in brackets, or a
+        // question with the cursor behind it.
+        let nanos = last.is_empty()
+            || last.trim_start().starts_with("[ ")
+            || usize::from(view.cursor().0) == above.len();
+        if !has_keys(&rows) && (has_keys(above) || !nanos) {
+            rows.pop();
+        }
+        rows
     }
 }
 
-/// The two rows at the bottom name keys.
+/// The two rows at the bottom name keys. A row of the file can begin like one of them.
 fn has_keys(rows: &[String]) -> bool {
-    let keys = |row: &String| ["^", "M-"].iter().any(|start| row.trim_start().starts_with(start));
-    rows.len() >= 8 && (rows[rows.len() - 2..].iter().any(keys) || names_letters(rows))
+    let [.., above, last] = rows else { return false };
+    rows.len() >= 8 && (names_key(above) && names_key(last) || names_letters(rows))
+}
+
+/// `^G Help`, `M-D DOS Format`, `F1 Help`
+fn names_key(row: &str) -> bool {
+    let key = row.trim_start().split(' ').next().unwrap_or_default();
+    let is = |start: &str| key.strip_prefix(start).is_some_and(|key| !key.is_empty());
+    let number = key.strip_prefix('F').is_some_and(|number| number.parse::<u8>().is_ok());
+    key.len() <= 6 && (is("^") || is("M-") || number)
 }
 
 /// In every language a question with yes and no has a letter for each in these rows.
@@ -127,26 +168,33 @@ fn text(view: &View, rows: &[String], pico: bool, old: bool, name: &str) -> Nano
     let help = has_keys(rows);
     let bottom = height - if help { 3 } else { 1 };
     let line = rows.get(bottom).map_or("", String::as_str);
-    // A message is centred in brackets. A question starts at the left.
-    let asks = !line.is_empty() && !line.starts_with([' ', '[']);
     let status = line.trim().trim_start_matches("[ ").trim_end_matches(" ]").to_owned();
+    let (row, column) = view.cursor();
+    let begins = |with: &[&str]| with.iter().any(|ask| status.starts_with(ask));
+    let pipes = || rows[bottom + 1..].iter().any(|row| row.contains(PIPE));
     let prompt = match () {
-        () if !asks => Prompt::Text,
-        () if help && names_letters(rows) || YES_NO.iter().any(|ask| status.starts_with(ask)) => {
-            Prompt::YesNo
-        }
-        () if NAMES.iter().any(|ask| status.starts_with(ask)) => Prompt::Name,
+        () if help && names_letters(rows) => Prompt::YesNo,
+        // A question begins at the left, and the cursor waits behind it. A message is centred in
+        // brackets, or a long one begins at the left too.
+        () if line.is_empty() || line.starts_with([' ', '[']) => Prompt::Text,
+        () if usize::from(row) != bottom => Prompt::Text,
+        () if begins(&NAMES) => Prompt::Name,
+        () if begins(&[COMMAND]) || help && pipes() => Prompt::Command,
+        () if begins(&YES_NO) || !help && status.ends_with(['?', '？']) => Prompt::YesNo,
         () => Prompt::Line,
     };
 
-    let (row, column) = view.cursor();
     let cursor = (first..bottom).contains(&row.into()).then_some((row, column));
     let used = (first..bottom).rev().find(|&row| view.row_end(row as u16) > 0).unwrap_or(first);
     let last = used.max(cursor.map_or(0, |(row, _)| row.into()));
     let title = name.rsplit('/').find(|part| !part.is_empty()).unwrap_or_default().to_owned();
     let (first, last) = (first as u16, last as u16);
     let bottom = bottom.min(height - 1) as u16;
-    Nano { pico, menu: !old, prompt, title, modified, status, first, last, cursor, bottom }
+    let nothing = |row: &String| row.chars().all(|c| c.is_whitespace() || c.is_ascii_digit());
+    let blank = rows[usize::from(first)..=usize::from(last)].iter().all(nothing);
+    let head = String::new();
+    let menu = !old;
+    Nano { pico, menu, prompt, title, modified, head, blank, status, first, last, cursor, bottom }
 }
 
 /// nano's help has a title of its own, pico's keeps the title of the file. Both say at the bottom

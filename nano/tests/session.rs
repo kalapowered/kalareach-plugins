@@ -18,6 +18,7 @@ fn open(editor: &Shared, typed: Option<&str>) -> Kr {
     let reads = editor.clone();
     let kr = Kr::new(kr_nano::plugin(), program)
         .file(SENT, "milk")
+        .file("/work/b.txt", "bread")
         .on_type(move |screen, bytes| reads.borrow_mut().reads(screen, bytes));
     let mut kr = kr.start();
     kr.change(|screen| editor.borrow().draw(screen));
@@ -76,20 +77,66 @@ fn words_and_files_go_into_nano() {
         (GERMAN, true, false),
         (editor::ENGLISH, false, true),
     ] {
-        let editor = Editor { words, new_buffer, no_keys, ..Editor::nano("a.txt") }.shared();
+        let disk = vec![(SENT, "milk"), ("/work/b.txt", "bread")];
+        let editor = Editor { words, new_buffer, no_keys, disk, ..Editor::nano("a.txt") }.shared();
         let mut kr = open(&editor, None);
         let said = kr.say("hello\nyou");
         done(&mut kr, said);
         assert_eq!(editor.borrow().text(), "hello\ryou");
-        let said = say(&mut kr, "[todo.txt] buy", &[SENT, "/work/b.txt"]);
+        // What a person wrote stays as it is, down to the spaces in front.
+        let said = say(&mut kr, "[todo.txt]   and\n", &[SENT, "/work/b.txt"]);
         done(&mut kr, said);
         assert_eq!(editor.borrow().files(), ["a.txt", SENT, "/work/b.txt"]);
-        assert_eq!(editor.borrow().text(), "buy");
+        assert_eq!(editor.borrow().text(), "bread  and\r");
         let Some(Shown::Rows { first: 1, cursor: true, title, .. }) = &kr.shows.screen else {
             panic!("{:?}", kr.shows.screen)
         };
         assert_eq!(title, "b.txt");
     }
+}
+
+/// As under a program that nobody knows to lead to another computer.
+#[test]
+fn a_file_that_nano_does_not_find_takes_no_words() {
+    // The open one has the same name.
+    for name in ["a.txt", "/other/todo.txt"] {
+        let editor = Editor { new_buffer: true, ..Editor::nano(name) }.shared();
+        let mut kr = open(&editor, None);
+        let said = say(&mut kr, "[todo.txt] buy", &[SENT]);
+        let why = refused(&mut kr, said).1;
+        assert_eq!(why, "nano didn't find the file. It may run on another computer.");
+        assert_eq!((editor.borrow().text(), editor.borrow().files()), ("", vec![name]));
+    }
+}
+
+/// The shell would run them.
+#[test]
+fn words_are_no_command() {
+    let editor = Editor::nano("a.txt").shared();
+    let mut kr = open(&editor, None);
+    editor.borrow_mut().asks = editor::Asks::Command;
+    kr.change(|screen| editor.borrow().draw(screen));
+    let said = kr.say("date");
+    assert_eq!(refused(&mut kr, said).0, Why::NotNow);
+    kr.pass(Duration::from_millis(100));
+    assert_eq!(buttons(&kr), ["cancel"]);
+}
+
+/// The program that nano was started in would run what is for nano.
+#[test]
+fn nothing_goes_to_the_program_around_nano() {
+    let editor = Editor::nano("a.txt").shared();
+    let mut program = program("ssh");
+    (program.drawn, program.away) = (true, true);
+    let mut kr = Kr::new(kr_nano::plugin(), program).start();
+    kr.change(|screen| editor.borrow().draw(screen));
+    kr.pass(Duration::from_millis(100));
+    kr.draw("me@host:~$ ");
+    let said = kr.say("rm notes");
+    assert_eq!(refused(&mut kr, said).0, Why::NotNow);
+    kr.pass(Duration::from_millis(100));
+    assert!(matches!(kr.shows.screen, Some(Shown::Plain)));
+    assert_eq!(kr.all_typed(), "");
 }
 
 /// It would put the file into the one that is open.
@@ -160,10 +207,13 @@ fn a_file_for_a_pico_starts_it_again() {
     assert!(editor.borrow().gone);
     assert_eq!(kr.did(said).map(|_| ()), None, "answered before the file is open");
     assert_eq!(kr.starts_again().as_deref(), Some(SENT));
-    *editor.borrow_mut() = Editor::pico("");
-    kr.change(|screen| editor.borrow().draw(screen));
-    kr.pass(Duration::from_millis(100));
-    assert_eq!(editor.borrow().text(), "", "typed before the file was there");
+    // The second one is another pico, which the person has started.
+    for name in ["", "b.txt"] {
+        *editor.borrow_mut() = Editor::pico(name);
+        kr.change(|screen| editor.borrow().draw(screen));
+        kr.pass(Duration::from_millis(100));
+        assert_eq!(editor.borrow().text(), "", "typed before the file was there");
+    }
     *editor.borrow_mut() = Editor::pico(SENT);
     kr.change(|screen| editor.borrow().draw(screen));
     done(&mut kr, said);
@@ -200,6 +250,21 @@ fn a_pico_with_changes_is_saved_only_when_a_person_says_so() {
     done(&mut kr, opens);
     assert_eq!(editor.borrow().text(), "buy");
     assert_eq!(buttons(&kr)[0], "save");
+}
+
+/// The person deletes the message while pico is being left for it.
+#[test]
+fn nothing_starts_for_a_message_that_was_deleted() {
+    let editor = Editor { modified: true, ..Editor::pico("a.txt") }.shared();
+    let mut kr = open(&editor, Some("nano"));
+    let said = say(&mut kr, "[todo.txt] buy", &[SENT]);
+    refused(&mut kr, said);
+    editor.borrow_mut().slow = true;
+    let opens = kr.run("save-open", None);
+    let deleted = kr.run("forget", None);
+    done(&mut kr, deleted);
+    assert_eq!(refused(&mut kr, opens).0, Why::NotNow);
+    assert!(kr.at_prompt.is_none());
 }
 
 #[test]

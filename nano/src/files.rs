@@ -25,6 +25,9 @@ const FORMAT: u32 = 1;
 
 const ONE_FILE: &str = "This nano can't open a second file.";
 const NOT_OPENED: &str = "nano didn't open the file. Look at what it says.";
+const NOT_THERE: &str = "nano didn't find the file. It may run on another computer.";
+const NOT_KEPT: &str = "KalaReach couldn't save that. Try again.";
+const STOPPED: &str = "It was stopped before the file was open.";
 
 /// Words and a file that wait until the open file is saved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,23 +44,67 @@ pub fn kept(saved: &[u8]) -> Option<Held> {
 /// Whether what nano asks for the name of goes into a buffer of its own. None: it asks in a language
 /// that isn't known here.
 fn in_new_buffer(asks: &str) -> Option<bool> {
-    let known = asks.starts_with("File to ");
-    known.then(|| asks.contains("new buffer"))
+    // The folder stands behind it, and can be called anything.
+    let asks = asks.split(" [").next().unwrap_or_default();
+    asks.starts_with("File to ").then(|| asks.contains("new buffer"))
+}
+
+/// The words without the name of the file, and without the space that kept the two apart.
+pub fn without(words: String, file: &FileRef) -> String {
+    let Some(name) = text::mention(&words, file) else { return words };
+    let [before, after] = [format!("{name} "), format!(" {name}")];
+    let found = [before, after, name].into_iter().find(|one| words.contains(one));
+    let words = found.map_or(words.clone(), |found| words.replacen(&found, "", 1));
+    if words.trim().is_empty() { String::new() } else { words }
+}
+
+/// Whether this title is the file's. A long one is cut off.
+fn is_title(title: &str, path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let part = title.trim_matches('.');
+    !part.is_empty() && (title == name || name.starts_with(part) || name.ends_with(part))
+}
+
+/// The beginning of a text file. Any other would fill the screen with noise.
+async fn starts_of(file: &FileRef) -> Result<Vec<u8>, Did> {
+    match fs::read_part(&file.path, 0, START).await {
+        Ok((_, start)) if !start.contains(&0) => Ok(start),
+        Ok(_) => Err(no(Why::Unsupported, "nano can only open text files.")),
+        Err(_) => Err(no(Why::NotNow, "The computer can't read that file.")),
+    }
 }
 
 impl Here {
-    /// Kept before a phone hears of it, so that a new `kr` neither loses it nor brings it back.
-    pub async fn holds(&self, held: Option<Held>) {
+    /// Kept before a phone hears of it, so that a new `kr` neither loses it nor brings it back. False:
+    /// it couldn't be kept, and all is as before.
+    async fn holds(&self, held: Option<Held>) -> bool {
         let kept = serde_json::to_vec(&held).unwrap_or_default();
-        self.cx.saved(FORMAT, &kept).await;
-        self.held.send_replace(held);
+        let saved = self.cx.saved(FORMAT, &kept).await;
+        if saved {
+            self.held.send_replace(held);
+        }
+        saved
+    }
+
+    pub async fn forgets(&self) -> Did {
+        if self.holds(None).await { Did::Done } else { no(Why::Other, NOT_KEPT) }
+    }
+
+    /// The open file has changes, and the message waits until the person says that they are saved.
+    async fn waits_with(&self, held: Held) -> Did {
+        match self.holds(Some(held)).await {
+            true => no(Why::Held, "The open file has unsaved changes."),
+            false => no(Why::NotNow, "Save the open file first."),
+        }
     }
 
     /// GNU nano opens a file in a buffer of its own if it is told so, which M-F switches on and off
     /// for all files after it. What it asks says which of the two it is.
     pub async fn open_beside(&self, person: u64, file: &FileRef) -> Result<(), Did> {
         let ok = |typed: Typed| if typed == Typed::Read { Ok(()) } else { Err(did(typed)) };
-        let before = self.reader.read(&self.cx.screen()).unwrap_or_default().title;
+        let start = starts_of(file).await?;
+        let shows = !start.iter().all(|byte| byte.is_ascii_whitespace() || byte.is_ascii_digit());
+        let before = self.reader.read(&self.cx.screen()).unwrap_or_default();
         ok(self.press(person, Prompt::Text, |_, _| Some(vec![0x12])).await)?;
         let asks = |nano: Nano| (nano.prompt == Prompt::Line).then_some(nano.status);
         // One that is restricted, or shows a file without changing it, doesn't ask.
@@ -80,7 +127,7 @@ impl Here {
                 Some(second) if right(&second) => true,
                 Some(second) => {
                     switch().await?;
-                    other(&second).await.is_some()
+                    other(&second).await.is_some_and(|third| third == first)
                 }
                 // It has only one, and would put the file into it.
                 None => false,
@@ -92,13 +139,22 @@ impl Here {
         }
         let path = format!("{}\r", file.path);
         ok(self.type_at(person, Prompt::Line, true, |_, _| Some(path.clone().into())).await)?;
-        // After an error the old one is still there, and the words aren't for that.
-        let name = file.path.rsplit('/').next().unwrap_or_default();
-        let there = |nano: Nano| {
-            let shows = nano.title != before || nano.title == name;
-            (nano.prompt == Prompt::Text && shows).then_some(())
+        // After an error the old one is still there, and the words aren't for that. A new one has no
+        // changes yet.
+        let is_new = |nano: &Nano| {
+            let another = nano.title != before.title || nano.head != before.head;
+            nano.prompt == Prompt::Text && another && !nano.modified
         };
-        self.sees(ASKS, there).await.ok_or_else(|| no(Why::NotNow, NOT_OPENED))
+        let there = |nano: Nano| (is_new(&nano) && (!shows || !nano.blank)).then_some(());
+        if self.sees(ASKS, there).await.is_some() {
+            return Ok(());
+        }
+        if !self.reader.read(&self.cx.screen()).is_some_and(|nano| is_new(&nano)) {
+            return Err(no(Why::NotNow, NOT_OPENED));
+        }
+        // It began a new file of that name, which goes again.
+        let _ = self.press(person, Prompt::Text, |nano, _| is_new(nano).then(|| vec![0x18])).await;
+        Err(no(Why::NotNow, NOT_THERE))
     }
 
     /// Only for pico.
@@ -112,22 +168,10 @@ impl Here {
         let [file] = &files[..] else {
             return Some(no(Why::Unsupported, "This nano opens one file at a time."));
         };
-        // pico shows any bytes as they are, so a picture would fill the screen with noise.
-        match fs::read_part(&file.path, 0, START).await {
-            Ok((_, start)) if !start.contains(&0) => {}
-            Ok(_) => return Some(no(Why::Unsupported, "nano can only open text files.")),
-            Err(_) => return Some(no(Why::NotNow, "The computer can't read that file.")),
+        if let Err(did) = starts_of(file).await {
+            return Some(did);
         }
-        // The name goes, with the space after it, and the words stay as they were written.
-        let words = match text::mention(&words, file) {
-            Some(name) if words.contains(&format!("{name} ")) => {
-                words.replacen(&format!("{name} "), "", 1)
-            }
-            Some(name) => words.replacen(&name, "", 1),
-            None => words,
-        };
-        let words = if words.trim().is_empty() { String::new() } else { words };
-        let held = Held { file: file.path.clone(), words };
+        let held = Held { file: file.path.clone(), words: without(words, file) };
         if !nano.modified {
             return self.starts_with(person, held, false).await;
         }
@@ -139,8 +183,7 @@ impl Here {
             return Some(no(Why::Unsupported, ONE_FILE));
         }
         self.cx.stays();
-        self.holds(Some(held)).await;
-        Some(has_changes())
+        Some(self.waits_with(held).await)
     }
 
     /// The button. Answered once the new pico has the file and the words: the phone keeps the message
@@ -188,8 +231,7 @@ impl Here {
                 // It has changes that its title didn't show. Ctrl+C takes the question back.
                 (Prompt::Text, Prompt::YesNo) => {
                     let _ = self.press(person, Prompt::YesNo, |_, _| Some(vec![0x03])).await;
-                    self.holds(Some(held.clone())).await;
-                    return Some(has_changes());
+                    return Some(self.waits_with(held.clone()).await);
                 }
                 (Prompt::Name, Prompt::Text)
                     if now.1.starts_with("Cannot") || now.1.contains("rror") =>
@@ -215,13 +257,14 @@ impl Here {
                     Some(Event::Person { wish: Wish::Stop, done, .. }) => {
                         // The host presses Ctrl+C, which takes back what pico asks.
                         done.send(Did::Plain);
-                        return Some(no(Why::NotNow, "It was stopped before the file was open."));
+                        return Some(no(Why::NotNow, STOPPED));
                     }
                     Some(Event::Person { wish: Wish::Run { button, .. }, done, .. })
                         if button == "forget" =>
                     {
-                        self.holds(None).await;
-                        done.send(Did::Done);
+                        // The message is gone, so nothing is to start for it.
+                        done.send(self.forgets().await);
+                        return Some(no(Why::NotNow, STOPPED));
                     }
                     Some(Event::Person { done, .. }) => {
                         let why = "nano is opening the file. Try again in a moment.";
@@ -237,10 +280,12 @@ impl Here {
     }
 
     /// The words that came with the file that this pico was started for.
-    pub async fn arrives(&self, Parcel { text: words, id, done }: Parcel) {
+    pub async fn arrives(&self, Parcel { text, id, done }: Parcel) {
+        let Some(Held { file, words }) = kept(text.as_bytes()) else { return };
         // A Mac's nano starts with an empty "New Buffer": the file is there once its name is.
-        let there =
-            |nano: Nano| (nano.prompt == Prompt::Text && !nano.title.is_empty()).then_some(());
+        let there = |nano: Nano| {
+            (nano.prompt == Prompt::Text && is_title(&nano.title, &file)).then_some(())
+        };
         let did = match self.sees(OPENS, there).await {
             Some(()) => self.types(id, &words).await,
             None => no(Why::NotNow, "nano hasn't opened the file yet."),
@@ -250,9 +295,6 @@ impl Here {
 }
 
 fn starts(person: u64, held: &Held) -> AtPrompt {
-    AtPrompt { file: Some(held.file.clone()), parcel: held.words.clone(), person }
-}
-
-fn has_changes() -> Did {
-    no(Why::Held, "The open file has unsaved changes.")
+    let parcel = serde_json::to_string(held).unwrap_or_default();
+    AtPrompt { file: Some(held.file.clone()), parcel, person }
 }

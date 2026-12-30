@@ -50,6 +50,7 @@ pub fn of(nano: &Nano, waits: bool) -> Vec<PaletteCommand> {
             button("page-down", "Page down", "^V", ""),
         ],
         Prompt::Line => vec![button("ok", "OK", "Enter", ""), cancel],
+        Prompt::Command => vec![cancel],
     })
 }
 

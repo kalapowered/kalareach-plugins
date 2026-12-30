@@ -1,0 +1,20 @@
+== after a start in tmux
+title "notes.txt", status "Read 3 lines", cursor Some((0, 0)), top 1, Text
+|milk
+|^G is a key
+== after Ctrl+X in tmux
+title "notes.txt", status "Save modified buffer?", cursor None, top 1, YesNo
+|milk
+|^G is a key
+== after Ctrl+W in tmux
+title "notes.txt", status "Search:", cursor None, top 1, Line
+|xmilk
+|^G is a key
+== after a start in tmux without key rows
+title "notes.txt", status "Read 3 lines", cursor Some((0, 0)), top 1, Text
+|milk
+|^G is a key
+== after Ctrl+X in tmux without key rows
+title "notes.txt", status "Save modified buffer?", cursor None, top 1, YesNo
+|milk
+|^G is a key

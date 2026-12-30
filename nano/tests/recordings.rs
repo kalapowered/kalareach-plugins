@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What is read from recordings of nano and of macOS's pico. `<name>.screens` has the screen after so
-//! many bytes, `<name>.txt` what phones show of it. Run with `KR_BLESS=1` to write that again.
+//! many bytes or a key, `<name>.txt` what phones show of it. Run with `KR_BLESS=1` to write that
+//! again.
 
 use kr_nano::screen::Reader;
 use kr_plugin::View;
@@ -10,13 +11,14 @@ use std::fmt::Write as _;
 
 #[test]
 fn reads_recordings() {
-    for name in ["nano", "pico", "pico-help"] {
+    // The last one is on another computer, where tmux keeps the last row for itself.
+    for name in ["nano", "nano-asks", "pico", "pico-help", "nano-in-tmux"] {
         let folder = format!("{}/tests/recordings", env!("CARGO_MANIFEST_DIR"));
         let screens = std::fs::read_to_string(format!("{folder}/{name}.screens")).unwrap();
         let mut text = String::new();
         for screen in screens.split("== after ").skip(1) {
             let (head, rows) = screen.split_once('\n').unwrap();
-            let (after, cursor) = head.split_once(" bytes, cursor ").unwrap();
+            let (after, cursor) = head.split_once(", cursor ").unwrap();
             let (row, column) = cursor.split_once(' ').unwrap();
             let rows = rows.lines().map(|row| row[1..].to_owned());
             let rows = rows.map(|text| Row { text, ..Row::default() });
@@ -27,8 +29,8 @@ fn reads_recordings() {
                 cursor: (row.parse().unwrap(), column.parse().unwrap()),
                 ..Screen::default()
             };
-            writeln!(text, "== after {after} bytes").unwrap();
-            shows(&mut text, &View::of(screen));
+            writeln!(text, "== after {after}").unwrap();
+            shows(&mut text, &View::of(screen), name != "nano-in-tmux");
         }
         let expected = format!("{folder}/{name}.txt");
         if std::env::var_os("KR_BLESS").is_some() {
@@ -38,8 +40,8 @@ fn reads_recordings() {
     }
 }
 
-fn shows(text: &mut String, view: &View) {
-    let Some(nano) = Reader::new(true).read(view) else { return text.push_str("not nano\n") };
+fn shows(text: &mut String, view: &View, own: bool) {
+    let Some(nano) = Reader::new(own).read(view) else { return text.push_str("not nano\n") };
     let cursor = nano.cursor.map(|(row, column)| (row - nano.first, column));
     let (title, status) = (&nano.title, &nano.status);
     let (first, prompt) = (nano.first, nano.prompt);

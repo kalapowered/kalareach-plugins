@@ -16,6 +16,7 @@ pub const GERMAN: [&str; 2] =
 pub enum Asks {
     Nothing,
     Read,
+    Command,
     Save,
     Name,
 }
@@ -40,6 +41,8 @@ pub struct Editor {
     pub modified: bool,
     /// Each file that it has open, with its text. The last one shows.
     pub open: Vec<(String, String)>,
+    /// The files on its computer.
+    pub disk: Vec<(&'static str, &'static str)>,
     pub asks: Asks,
     pub typed: String,
     pub message: &'static str,
@@ -62,6 +65,7 @@ impl Editor {
             discarded: false,
             modified: false,
             open: vec![(file.to_owned(), String::new())],
+            disk: Vec::new(),
             asks: Asks::Nothing,
             typed: String::new(),
             message: "",
@@ -103,6 +107,8 @@ impl Editor {
     fn key(&mut self, key: &str) {
         match (self.asks, key) {
             (Asks::Nothing, "\x12") => self.asks = Asks::Read,
+            (Asks::Nothing, "\x14") => self.asks = Asks::Command,
+            (Asks::Nothing, "\x18") if self.open.len() > 1 => drop(self.open.pop()),
             (Asks::Nothing, "\x18") if self.slow => {}
             (Asks::Nothing, "\x18") if self.modified => self.asks = Asks::Save,
             (Asks::Nothing, "\x18") => self.gone = true,
@@ -111,12 +117,15 @@ impl Editor {
                 self.open.last_mut().unwrap().1.push_str(key);
             }
             (_, "\x03") => self.asks = Asks::Nothing,
+            (Asks::Command, key) => panic!("{key} went to the shell"),
             (Asks::Read, "\x1bf") if self.one_file => {}
             (Asks::Read, "\x1bf") => self.new_buffer = !self.new_buffer,
             (Asks::Read, "\r") => {
                 let file = std::mem::take(&mut self.typed);
                 assert!(self.new_buffer, "{file} went into the open file");
-                self.open.push((file, String::new()));
+                let there = self.disk.iter().find(|(name, _)| *name == file);
+                self.message = if there.is_some() { "Read 1 line" } else { "New File" };
+                self.open.push((file, there.map_or("", |(_, text)| *text).to_owned()));
                 self.several = true;
                 (self.asks, self.modified) = (Asks::Nothing, false);
             }
@@ -169,6 +178,7 @@ impl Editor {
                 Asks::Read => {
                     format!("{} {}", self.words[usize::from(self.new_buffer)], self.typed)
                 }
+                Asks::Command => "Command to execute: ".to_owned(),
                 Asks::Save => {
                     "Save modified buffer (ANSWERING \"No\" WILL DESTROY CHANGES) ?".to_owned()
                 }

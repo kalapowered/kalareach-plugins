@@ -1,0 +1,125 @@
+== after a start in tmux, cursor 1 0
+|  GNU nano 8.7.1                       notes.txt
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                                [ Read 3 lines ]
+|^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+|^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+|[0] 0:tmux*                                             "laptop" 22:29 30-Dec-26
+== after Ctrl+X in tmux, cursor 20 22
+|  GNU nano 8.7.1                       notes.txt *
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Save modified buffer?
+| Y Yes
+| N No           ^C Cancel
+|[0] 0:nano*                                             "laptop" 22:29 30-Dec-26
+== after Ctrl+W in tmux, cursor 20 8
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Search:
+|^G Help         M-C Case Sens   M-B Backwards   ^P Older        ^T Go To Line
+|^C Cancel       M-R Reg.exp.    ^R Replace      ^N Newer
+|[0] 0:nano*                                             "laptop" 22:29 30-Dec-26
+== after a start in tmux without key rows, cursor 1 0
+|  GNU nano 8.7.1                       notes.txt
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                                [ Read 3 lines ]
+|[0] 0:tmux*                                             "laptop" 22:29 30-Dec-26
+== after Ctrl+X in tmux without key rows, cursor 22 22
+|  GNU nano 8.7.1                       notes.txt *
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Save modified buffer?
+|[0] 0:nano*                                             "laptop" 22:29 30-Dec-26

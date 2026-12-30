@@ -1,0 +1,275 @@
+== after Ctrl+T, cursor 21 20
+|  GNU nano 8.7.1                       notes.txt
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Command to execute:
+|^G Help      ^P Older     M-F New Buffe^S Spell Chec^J Full Justi^V Cut Till End
+|^C Cancel    ^N Newer     M-\ Pipe Text^Y Linter    ^O Formatter ^Z Suspend
+== after Ctrl+R, cursor 21 26
+|  GNU nano 8.7.1                       notes.txt
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|File to insert [from ./]:
+|^G Help                   M-F New Buffer            ^X Execute Command
+|^C Cancel                 M-N No Conversion         ^T Browse
+== after Alt+F, cursor 21 40
+|  GNU nano 8.7.1                       notes.txt
+|milk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|File to read into new buffer [from ./]:
+|^G Help                   M-F New Buffer            ^X Execute Command
+|^C Cancel                 M-N No Conversion         ^T Browse
+== after a file that isn't there, cursor 1 0
+|  [2/2]                   /tmp/kr-notes/nothere.txt
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                                  [ New File ]
+|^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+|^X Close     ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+== after a letter without key rows, cursor 1 1
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                                [ Read 3 lines ]
+== after Ctrl+X without key rows, cursor 23 22
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Save modified buffer?
+== after another name without key rows, cursor 23 32
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Save file under DIFFERENT NAME?
+== after a yes to that, cursor 23 36
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|File "other.txt" exists; OVERWRITE?
+== after a change on the disk, cursor 23 54
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|                          [ File on disk has changed ]
+== after a while, cursor 23 56
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|File was modified since you opened it; continue saving?
+== after Ctrl+T without key rows, cursor 23 20
+|  GNU nano 8.7.1                       notes.txt *
+|xmilk
+|^G is a key
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|Command to execute:
