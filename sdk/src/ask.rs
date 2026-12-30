@@ -2,10 +2,10 @@
 
 //! Questions to the person, on all their phones.
 
-use crate::api::talk::{Answer, Ask, AskWhat};
-use crate::api::{Over, Taken, Want};
+use crate::api::talk::{Answer, Ask, AskWhat, Files};
+use crate::api::{On, Over, Taken, Want};
 use crate::host;
-use crate::instance::HERE;
+use crate::instance::{HERE, OpenAsk};
 use tokio::sync::oneshot;
 
 /// An open question, held by whoever asked. Dropping it takes the question back from every phone.
@@ -20,7 +20,8 @@ pub struct AskTicket {
 impl AskTicket {
     pub(crate) fn new(ask: Ask) -> AskTicket {
         let (answers, answer) = oneshot::channel();
-        HERE.with(|here| here.asks.borrow_mut().insert(ask.id.clone(), answers));
+        let open = OpenAsk { answers, changing: None };
+        HERE.with(|here| here.asks.borrow_mut().insert(ask.id.clone(), open));
         host::tell(Want::Ask(ask.clone()), &[]);
         AskTicket { ask, answer: Some(answer), over: false }
     }
@@ -38,12 +39,18 @@ impl AskTicket {
         answer.map(|answer| Reply { answer, ask: self.ask.id.clone(), told: false })
     }
 
-    /// Shows something else under the same number.
-    pub fn show(&mut self, what: AskWhat) {
-        if !self.over {
-            self.ask.what = what;
-            host::tell(Want::Ask(self.ask.clone()), &[]);
+    /// Asks something else in its place. An answer to what was there before doesn't count.
+    pub fn show(&mut self, what: AskWhat, files: Option<Files>) {
+        if self.over || (&self.ask.what, &self.ask.files) == (&what, &files) {
+            return;
         }
+        (self.ask.what, self.ask.files) = (what, files);
+        let changing = Some(host::tell(Want::Ask(self.ask.clone()), &[]));
+        HERE.with(|here| {
+            if let Some(open) = here.asks.borrow_mut().get_mut(&self.ask.id) {
+                open.changing = changing;
+            }
+        });
     }
 
     /// The person answered in the program itself.
@@ -63,7 +70,7 @@ impl AskTicket {
             return;
         }
         // One of the same number may have taken its place.
-        let ours = |answers: &mut oneshot::Sender<Answer>| answers.is_closed();
+        let ours = |open: &mut OpenAsk| open.answers.is_closed();
         let _ = HERE.try_with(|here| {
             let mut asks = here.asks.borrow_mut();
             if asks.get_mut(&self.ask.id).is_some_and(ours) {
@@ -90,6 +97,20 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// For what is typed or sent because of this answer, before you say what became of it.
+    pub fn on(&self) -> On {
+        On::Answer { ask: self.ask.clone() }
+    }
+
+    /// What came of it at a hook, see [`crate::HookReply::send`].
+    pub fn printed(self, printed: Option<bool>, or_else: impl Into<String>) {
+        match printed {
+            Some(true) => self.taken(),
+            Some(false) => self.refused(or_else),
+            None => self.unsure(),
+        }
+    }
+
     /// The program really has it.
     pub fn taken(self) {
         self.tell(Taken::Taken);

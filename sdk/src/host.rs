@@ -148,6 +148,10 @@ pub struct Asked {
 }
 
 impl Asked {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     /// It is to be done, and nobody waits for the answer any more.
     pub fn let_be(mut self) {
         self.reply = None;

@@ -5,7 +5,7 @@
 
 use crate::api::{self, Want};
 use crate::host;
-use crate::instance::HERE;
+use crate::instance::{HERE, Over};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -39,48 +39,52 @@ pub struct HookReply {
     hook: String,
     /// Something is still to be said.
     open: bool,
-    /// Whether it printed the answer, once it is gone.
-    over: watch::Receiver<Option<bool>>,
+    over: watch::Receiver<Over>,
 }
 
 impl HookReply {
     pub(crate) fn new(about: &api::Hook) -> HookReply {
-        let (over, heard) = watch::channel(None);
+        let (over, heard) = watch::channel(Over::NotYet);
         if about.waits {
             HERE.with(|here| here.hooks.borrow_mut().insert(about.id.clone(), over));
         }
         HookReply { hook: about.id.clone(), open: about.waits, over: heard }
     }
 
-    /// Gives the hook what to print, as JSON. True once it has printed it, so the program has it.
-    pub async fn send(self, value: impl Serialize) -> bool {
+    /// Gives the hook what to print, as JSON. Only after a person has answered the question of this
+    /// hook ([`crate::api::talk::Ask::hook`]). Whether it has printed that, so that the program has
+    /// it: None where nobody can say.
+    pub async fn send(self, value: impl Serialize) -> Option<bool> {
         match serde_json::to_vec(&value) {
             Ok(words) => self.print(&words).await,
-            Err(_) => false,
+            Err(_) => Some(false),
         }
     }
 
     /// The same for something that isn't JSON.
-    pub async fn print(mut self, words: &[u8]) -> bool {
+    pub async fn print(mut self, words: &[u8]) -> Option<bool> {
         if !self.open {
-            return false;
+            return Some(false);
         }
         self.open = false;
         host::tell(Want::Print { hook: self.hook.clone() }, words);
-        matches!(self.over.wait_for(Option::is_some).await.map(|over| *over), Ok(Some(true)))
+        match *self.over.wait_for(|over| *over != Over::NotYet).await.ok()? {
+            Over::Now(printed) => printed,
+            Over::NotYet => None,
+        }
     }
 
     /// Ends when the hook is gone, for example because the person answered at the computer. One that
     /// doesn't wait is gone already.
     pub async fn gone(&mut self) {
-        let _ = self.over.wait_for(Option::is_some).await;
+        let _ = self.over.wait_for(|over| *over != Over::NotYet).await;
         self.open = false;
     }
 }
 
 impl Drop for HookReply {
     fn drop(&mut self) {
-        if self.open && self.over.borrow().is_none() {
+        if self.open && *self.over.borrow() == Over::NotYet {
             host::tell(Want::Print { hook: self.hook.clone() }, &[]);
         }
     }

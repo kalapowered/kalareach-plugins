@@ -12,7 +12,7 @@ use crate::api::{
     Want, Wish,
 };
 use crate::hook::{Hook, HookReply};
-use crate::host;
+use crate::host::{self, Asked};
 use crate::screen::View;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -93,6 +93,22 @@ thread_local! {
     pub(crate) static HERE: Here = Here::default();
 }
 
+/// A question that is on the phones.
+pub(crate) struct OpenAsk {
+    pub answers: oneshot::Sender<Answer>,
+    /// The request that changed it, until `kr` has done it. An answer that comes before that was
+    /// given to what was there before.
+    pub changing: Option<u64>,
+}
+
+/// How a hook ended: whether it printed the answer. None where nobody can say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Over {
+    #[default]
+    NotYet,
+    Now(Option<bool>),
+}
+
 #[derive(Default)]
 pub(crate) struct Here {
     host: RefCell<Option<Rc<Host>>>,
@@ -107,8 +123,8 @@ pub(crate) struct Here {
     pub phones: watch::Sender<Phones>,
     /// The keyboard has one writer, also among our own tasks.
     pub keyboard: Arc<tokio::sync::Mutex<()>>,
-    pub asks: RefCell<HashMap<String, oneshot::Sender<Answer>>>,
-    pub hooks: RefCell<HashMap<String, watch::Sender<Option<bool>>>>,
+    pub asks: RefCell<HashMap<String, OpenAsk>>,
+    pub hooks: RefCell<HashMap<String, watch::Sender<Over>>>,
     events: RefCell<Option<mpsc::UnboundedSender<Event>>>,
     /// The plugin hasn't heard of the last change of the screen yet.
     drawn: Cell<bool>,
@@ -121,18 +137,28 @@ impl Here {
     }
 
     /// Changes one of them, here and there.
-    pub fn change(&self, new: Waits, want: Want) {
-        self.make(Change::Is(new), want);
+    pub fn change(&self, new: Waits, want: Want) -> Asked {
+        self.make(Change::Is(new), want)
     }
 
-    pub fn gone(&self, id: &str, want: Want) {
-        self.make(Change::Gone(id.to_owned()), want);
+    pub fn gone(&self, id: &str, want: Want) -> Asked {
+        self.make(Change::Gone(id.to_owned()), want)
     }
 
-    fn make(&self, change: Change, want: Want) {
+    fn make(&self, change: Change, want: Want) -> Asked {
         change.make(&mut self.waits.borrow_mut());
-        let id = host::tell(want, &[]);
-        self.changes.borrow_mut().push((id, change));
+        let asked = host::ask(want, &[]);
+        self.changes.borrow_mut().push((asked.id(), change));
+        asked
+    }
+
+    /// `kr` didn't send this one off after all, unless something else has become of it since.
+    pub fn back(&self, old: Waits) {
+        let mut waits = self.waits.borrow_mut();
+        let one = waits.iter_mut().find(|one| one.item == old.item);
+        if let Some(one) = one.filter(|one| one.stands == api::Stands::Sent) {
+            *one = old;
+        }
     }
 
     pub fn host(&self) -> Rc<Host> {
@@ -154,7 +180,12 @@ impl Here {
 
 /// `kr` has done the request with this number.
 pub(crate) fn settled(id: u64) {
-    HERE.with(|here| here.changes.borrow_mut().retain(|(of, _)| *of != id));
+    HERE.with(|here| {
+        here.changes.borrow_mut().retain(|(of, _)| *of != id);
+        for ask in here.asks.borrow_mut().values_mut() {
+            ask.changing.take_if(|changing| *changing == id);
+        }
+    });
 }
 
 pub(crate) fn begin(start: &Start) -> Events {
@@ -225,12 +256,20 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
         }
         Told::HookOver { hook, printed } => {
             if let Some(over) = here.hooks.borrow_mut().remove(&hook) {
-                over.send_replace(Some(printed));
+                over.send_replace(Over::Now(printed));
             }
         }
         Told::Answer { ask, answer } => {
-            let waits = here.asks.borrow_mut().remove(&ask);
-            if waits.is_none_or(|waits| waits.send(answer).is_err()) {
+            let mut asks = here.asks.borrow_mut();
+            if asks.get(&ask).is_some_and(|open| open.changing.is_some()) {
+                let text = "The question changed. Look again.".to_owned();
+                let how = Taken::Refused { text, over: false };
+                host::tell(Want::Answered { ask, how }, &[]);
+                return;
+            }
+            let waits = asks.remove(&ask);
+            drop(asks);
+            if waits.is_none_or(|waits| waits.answers.send(answer).is_err()) {
                 let text = "That question isn't open any more.".to_owned();
                 let how = Taken::Refused { text, over: true };
                 host::tell(Want::Answered { ask, how }, &[]);

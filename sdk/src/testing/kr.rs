@@ -6,27 +6,29 @@
 
 use super::streams::{From, Next, Stream};
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
-use crate::api::talk::{Answer, Ask, What};
+use crate::api::talk::{Answer, Ask, AskWhat, What, Why};
 use crate::api::{
     self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
-    Not, Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run, Screen,
-    Show, Stands, Start, Taken, Type, Typed, Waits, Want, Wish,
+    Not, On, Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run,
+    Screen, Show, Stands, Start, Taken, Type, Typed, Waits, Want, Wish,
 };
 use crate::http::Response;
 use crate::native::Native;
 use crate::plugin::Plugin;
 use crate::time::{Duration, Instant, now};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// So many messages without a rest are a plugin that goes round in circles.
 const CIRCLE: usize = 100_000;
+/// A wish that is older is over: the phone has heard that nobody knows.
+const LONGEST: Duration = Duration::from_secs(40);
 
 /// Something that the plugin typed.
 #[derive(Clone, Debug)]
 pub struct Typing {
     /// As the program reads it: several lines of words as one paste, if it takes that.
     pub bytes: Vec<u8>,
-    pub person: Option<u64>,
+    pub on: On,
 }
 
 impl Typing {
@@ -99,10 +101,17 @@ pub struct Kr {
     keyboard: bool,
     /// When Stop was pressed last, and when each wish came, in messages.
     stopped: u64,
-    wished: HashMap<u64, u64>,
+    wished: HashMap<u64, Instant>,
+    /// The same for the messages that wait.
+    waited: HashMap<String, u64>,
+    /// The questions whose answer the plugin has, and has said nothing about.
+    answering: HashSet<String>,
+    /// The hooks that may print words, because a person has answered.
+    may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
     joined: Option<u64>,
-    hooks: Vec<String>,
+    /// Those that wait, with what the program gave them.
+    hooks: Vec<(Hook, Vec<u8>)>,
     next_typed: VecDeque<Typed>,
     on_type: OnType,
     on_run: OnRun,
@@ -204,6 +213,9 @@ impl Kr {
             keyboard: false,
             stopped: 0,
             wished: HashMap::new(),
+            waited: HashMap::new(),
+            answering: HashSet::new(),
+            may_print: HashSet::new(),
             streams: BTreeMap::new(),
             joined: None,
             hooks: Vec::new(),
@@ -288,10 +300,31 @@ impl Kr {
         self.alarms.clear();
         self.todo.clear();
         self.streams.clear();
+        // `kr` answers what was open. The hooks join again, and their questions stay.
+        let open: Vec<_> = self.wished.keys().filter(|id| !self.did.contains_key(id)).collect();
+        for id in open.into_iter().copied().collect::<Vec<_>>() {
+            let text = "KalaReach was updated in that moment. Try again.".to_owned();
+            self.did.insert(id, Did::No { why: Why::NotNow, text });
+        }
+        self.answering.clear();
         self.begin();
+        for (hook, event) in self.hooks.clone() {
+            self.event(Event::Hook(hook), &event);
+        }
     }
 
     // ---------------------------------------------------------------------------- what happens
+
+    /// All of this arrives in one go, before the plugin has said a word to any of it.
+    pub fn at_once(&mut self, events: Vec<Event>) {
+        for event in &events {
+            if let Event::Answer { ask, .. } = event {
+                self.answering.insert(ask.clone());
+            }
+        }
+        self.todo.extend(events.into_iter().map(|event| (event, Vec::new())));
+        self.settle();
+    }
 
     /// Something that has no function of its own here.
     pub fn event(&mut self, event: Event, tail: &[u8]) {
@@ -344,7 +377,7 @@ impl Kr {
     pub fn wish(&mut self, wish: Wish) -> u64 {
         self.count += 1;
         let id = self.count;
-        self.wished.insert(id, id);
+        self.wished.insert(id, Instant::now());
         self.event(Event::Person { id, wish }, &[]);
         id
     }
@@ -364,6 +397,7 @@ impl Kr {
             any |= std::mem::replace(&mut one.stands, Stands::Held) != Stands::Held;
         }
         self.stopped = self.count + 1;
+        self.at_prompt = None;
         if any {
             self.tell(Event::Waits { waits: self.waits.clone() });
         }
@@ -388,19 +422,20 @@ impl Kr {
     fn hook_with(&mut self, name: &str, event: &serde_json::Value, waits: bool) -> String {
         self.count += 1;
         let id = format!("hook-{}", self.count);
-        if waits {
-            self.hooks.push(id.clone());
-        }
         let (name, pid) = (name.to_owned(), self.program.process.pid);
         let hook = Hook { id: id.clone(), name, pid, env: BTreeMap::new(), since: now(), waits };
-        self.event(Event::Hook(hook), event.to_string().as_bytes());
+        let event = event.to_string().into_bytes();
+        if waits {
+            self.hooks.push((hook.clone(), event.clone()));
+        }
+        self.event(Event::Hook(hook), &event);
         id
     }
 
     /// Somebody answered at the computer, so the hook has gone.
     pub fn hook_gone(&mut self, hook: &str) {
-        self.hooks.retain(|one| one != hook);
-        self.event(Event::HookOver { hook: hook.to_owned(), printed: false }, &[]);
+        self.hooks.retain(|(one, _)| one.id != hook);
+        self.event(Event::HookOver { hook: hook.to_owned(), printed: Some(false) }, &[]);
     }
 
     /// What this hook printed. Empty: nothing, and it went.
@@ -408,11 +443,40 @@ impl Kr {
         self.printed.iter().find(|(of, _)| of == hook).map(|(_, words)| words.as_slice())
     }
 
-    /// A phone answers a question.
+    /// "Send" on a message that a Stop held.
+    #[track_caller]
+    pub fn send_held(&mut self, item: &str) -> u64 {
+        let held = self.waits.iter_mut().find(|one| one.item == item);
+        let held = held.filter(|one| one.stands == Stands::Held).expect("a message that is held");
+        held.stands = Stands::Waits;
+        let (item, message) = (held.item.clone(), held.message.clone());
+        self.waits_from_now(&item);
+        self.wish(Wish::SendHeld { item, message })
+    }
+
+    /// A phone answers a question as it is now.
     #[track_caller]
     pub fn answer(&mut self, ask: &str, answer: Answer) {
-        assert!(self.asks.iter().any(|one| one.id == ask), "{ask} isn't open");
-        self.event(Event::Answer { ask: ask.to_owned(), answer }, &[]);
+        let seen = self.asks.iter().find(|one| one.id == ask).cloned();
+        let seen = seen.unwrap_or_else(|| panic!("{ask} isn't open"));
+        assert!(self.answer_to_what_it_saw(&seen, answer), "{ask} has an answer already");
+    }
+
+    /// The same for a phone that may be behind, with what it had on its screen. False: the question
+    /// is another one by now, or has an answer, so the plugin never hears of this one.
+    #[track_caller]
+    pub fn answer_to_what_it_saw(&mut self, seen: &Ask, answer: Answer) -> bool {
+        if let (Answer::Allow { always: Some(id) }, AskWhat::Permission { always, .. }) =
+            (&answer, &seen.what)
+        {
+            assert!(always.iter().any(|one| one.id == *id), "{id} wasn't offered");
+        }
+        if !self.asks.contains(seen) || !self.answering.insert(seen.id.clone()) {
+            return false;
+        }
+        self.may_print.extend(seen.hook.clone());
+        self.event(Event::Answer { ask: seen.id.clone(), answer }, &[]);
+        true
     }
 
     /// Somebody typed at the computer.
@@ -633,6 +697,7 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Wait { item, message, .. } => {
+                self.waits_from_now(&item);
                 self.stands(Waits { item, stands: Stands::Waits, message });
                 self.reply(id, Reply::Done);
             }
@@ -668,6 +733,7 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Answered { ask, how } => {
+                assert!(self.answering.remove(&ask), "nobody has answered {ask}");
                 if !matches!(how, Taken::Refused { over: false, .. }) {
                     self.close_ask(&ask);
                 }
@@ -692,16 +758,20 @@ impl Kr {
                 self.reply(id, Reply::Typed(typed));
             }
             Want::Print { hook } => {
-                let waits = self.hooks.iter().position(|one| *one == hook);
+                assert!(
+                    tail.is_empty() || self.may_print.contains(&hook),
+                    "words for {hook}, and no person has answered its question"
+                );
+                let waits = self.hooks.iter().position(|(one, _)| one.id == hook);
                 if let Some(at) = waits {
                     self.hooks.remove(at);
                     self.printed.push((hook.clone(), tail));
                 }
                 self.reply(id, Reply::Done);
-                self.tell(Event::HookOver { hook, printed: waits.is_some() });
+                self.tell(Event::HookOver { hook, printed: Some(waits.is_some()) });
             }
             Want::PassOn { hook } => {
-                self.hooks.retain(|one| *one != hook);
+                self.hooks.retain(|(one, _)| one.id != hook);
                 self.passed_on.push(hook);
                 self.reply(id, Reply::Done);
             }
@@ -710,6 +780,9 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::AtPrompt { with } => {
+                if let Some(AtPrompt { person, .. }) = &with {
+                    assert!(self.wished.contains_key(person), "nobody wished {person}");
+                }
                 self.at_prompt = with;
                 self.reply(id, Reply::Done);
             }
@@ -795,6 +868,11 @@ impl Kr {
                 self.links.push(text);
                 self.reply(id, Reply::Done);
             }
+            Want::Http(Http { on, .. }) | Want::HttpStream(Http { on, .. })
+                if self.over(&on).is_some() =>
+            {
+                self.fail(id, Error::NotSent, "what this was for is over");
+            }
             Want::Http(http) => match (self.on_http)(&http, &tail) {
                 Some(Response { status, headers, body }) => {
                     self.reply_with(id, Reply::Http { status, headers }, body);
@@ -818,7 +896,10 @@ impl Kr {
                 }
                 None => self.fail(id, Error::Gone, "that stream isn't open"),
             },
-            Want::Tell { to } => match self.streams.contains_key(&to) {
+            Want::Tell { on, .. } if self.over(&on).is_some() => {
+                self.fail(id, Error::NotSent, "what this was for is over");
+            }
+            Want::Tell { to, .. } => match self.streams.contains_key(&to) {
                 true => {
                     self.told.push(tail);
                     self.reply(id, Reply::Done);
@@ -882,6 +963,33 @@ impl Kr {
         }
     }
 
+    fn waits_from_now(&mut self, item: &str) {
+        self.count += 1;
+        self.waited.insert(item.to_owned(), self.count);
+    }
+
+    /// Whether what something is done for has ended, and by what.
+    fn over(&self, on: &On) -> Option<Not> {
+        let (since, lasts) = match on {
+            On::Nobody => return None,
+            On::Person { person } => {
+                let wished = self.wished.get(person);
+                let wished = wished.unwrap_or_else(|| panic!("nobody wished {person}"));
+                (*person, wished.elapsed() < LONGEST && !self.did.contains_key(person))
+            }
+            On::Message { item } => {
+                let one = self.waits.iter().find(|one| one.item == *item);
+                if one.is_some_and(|one| one.stands == Stands::Held) {
+                    return Some(Not::Stopped);
+                }
+                (self.waited.get(item).copied().unwrap_or_default(), one.is_some())
+            }
+            // A Stop takes the program's question away, and its hook says so.
+            On::Answer { ask } => (self.stopped, self.answering.contains(ask)),
+        };
+        if since < self.stopped { Some(Not::Stopped) } else { (!lasts).then_some(Not::Late) }
+    }
+
     fn look(&self, path: &str) -> Option<FileInfo> {
         let path = path.trim_end_matches('/');
         let file = self.files.get(path);
@@ -897,6 +1005,20 @@ impl Kr {
     }
 
     fn types(&mut self, how: &Type, tail: Vec<u8>) -> Typed {
+        let words = String::from_utf8_lossy(&tail);
+        let Only { rows, picture, printed, .. } = &how.only;
+        assert!(how.on != On::Nobody, "nobody wanted {words:?} typed: say what it is `on`");
+        assert!(
+            !rows.is_empty() || picture.is_some() || printed.is_some(),
+            "{words:?} would be typed without a look at the screen: say it in `only`"
+        );
+        if let On::Message { item } = &how.on {
+            let waits = |one: &Waits| one.item == *item && one.stands == Stands::Waits;
+            assert!(
+                !words.contains('\r') || !self.waits.iter().any(waits),
+                "Enter for {item} before `sending` was done: a crash now would send it twice"
+            );
+        }
         if let Some(why) = self.may_not(how) {
             return Typed::No { why };
         }
@@ -910,7 +1032,7 @@ impl Kr {
             false => tail,
         };
         (self.on_type)(&mut self.screen, &bytes);
-        self.typed.push(Typing { bytes, person: how.person });
+        self.typed.push(Typing { bytes, on: how.on.clone() });
         self.send_screen();
         typed
     }
@@ -924,11 +1046,10 @@ impl Kr {
             && cursor.is_none_or(|cursor| cursor == screen.cursor)
             && picture.is_none_or(|picture| picture == screen.picture)
             && printed.is_none_or(|printed| printed == screen.printed);
-        let wished = how.person.and_then(|person| self.wished.get(&person));
         if self.program.front.is_none() {
             Some(Not::Gone)
-        } else if wished.is_some_and(|wished| *wished < self.stopped) {
-            Some(Not::Stopped)
+        } else if let Some(why) = self.over(&how.on) {
+            Some(why)
         } else if !same {
             Some(Not::Screen)
         } else if desk.is_some_and(|desk| desk != self.desk.keys) {

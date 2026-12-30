@@ -4,7 +4,7 @@
 //! stand-in. Nothing comes that nobody asked for. Each can be read in its own pieces
 //! ([`Stream::piece`], [`Stream::line`]) or as `AsyncRead`, one way at a time.
 
-use crate::api::{Piece, Reply, Want};
+use crate::api::{On, Piece, Reply, Want};
 use crate::host::{self, Asked, Failed};
 use std::future::poll_fn;
 use std::io;
@@ -93,8 +93,14 @@ impl Stream {
 
     /// Sends something to the other side. Done when that side has taken it.
     pub async fn send(&mut self, bytes: &[u8]) -> Result<(), Failed> {
+        self.send_on(On::Nobody, bytes).await
+    }
+
+    /// The same for something that is done for a person: a wish, a message, an answer. Once that is
+    /// over it fails with [`crate::api::Error::NotSent`].
+    pub async fn send_on(&mut self, on: On, bytes: &[u8]) -> Result<(), Failed> {
         poll_fn(|cx| self.poll_told(cx)).await?;
-        self.told = Some(host::ask(Want::Tell { to: self.id }, bytes));
+        self.told = Some(host::ask(Want::Tell { to: self.id, on }, bytes));
         poll_fn(|cx| self.poll_told(cx)).await
     }
 
@@ -170,7 +176,7 @@ impl AsyncWrite for Stream {
         let this = self.get_mut();
         ready!(this.poll_told(cx))?;
         let part = &bytes[..bytes.len().min(MOST as usize)];
-        this.told = Some(host::ask(Want::Tell { to: this.id }, part));
+        this.told = Some(host::ask(Want::Tell { to: this.id, on: On::Nobody }, part));
         Poll::Ready(Ok(part.len()))
     }
 

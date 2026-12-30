@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `kr` doesn't allow fails a plugin's own tests, and a late word of a person never counts for
+//! something else.
+
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said};
+use kr_plugin::api::{Desk, Did, Event as Told, Message, Not, On, Taken, Type, Typed, Wish};
+use kr_plugin::testing::{Kr, program};
+use kr_plugin::time::{Duration, sleep};
+use kr_plugin::{Event, Plugin, Started, begin, no_calls};
+use serde_json::json;
+
+macro_rules! kr {
+    ($task:expr) => {{
+        let plugin = Plugin { start: |started| begin($task(started)), call: no_calls };
+        let mut kr = Kr::new(plugin, program("small")).start();
+        kr.draw("> ");
+        kr
+    }};
+}
+
+fn permission(detail: &str) -> AskWhat {
+    AskWhat::Permission {
+        kind: Kind::Command,
+        title: "Run a command".to_owned(),
+        detail: detail.to_owned(),
+        why: None,
+        diff: None,
+        always: Vec::new(),
+        partly: false,
+    }
+}
+
+fn ask(id: &str, hook: Option<String>) -> Ask {
+    let what = permission("make");
+    Ask { id: id.to_owned(), name: None, folder: None, what, files: None, hook }
+}
+
+/// Asks, and asks something else when somebody comes to the computer.
+async fn changes_its_question(mut started: Started) {
+    let mut ticket = started.cx.ask(ask("one", None));
+    loop {
+        kr_plugin::select! {
+            answer = ticket.reply() => return answer.unwrap().taken(),
+            event = started.events.next() => match event {
+                Some(Event::Desk) if started.cx.desk().keys > 0 => {
+                    ticket.show(permission("make install"), None);
+                }
+                Some(_) => {}
+                None => return,
+            },
+        }
+    }
+}
+
+const YES: Answer = Answer::Allow { always: None };
+
+#[test]
+fn a_yes_to_what_was_asked_before_is_none_to_what_is_asked_now() {
+    let mut kr = kr!(changes_its_question);
+    let seen = kr.asks[0].clone();
+    // The answer was on its way as the question changed.
+    let desk = Told::Desk(Desk { keys: 1, ..Desk::default() });
+    kr.at_once(vec![desk, Told::Answer { ask: "one".to_owned(), answer: YES }]);
+    assert!(matches!(&kr.answered[..], [(_, Taken::Refused { over: false, .. })]));
+    // This phone has the old one on its screen.
+    assert_ne!(kr.asks[0], seen);
+    assert!(!kr.answer_to_what_it_saw(&seen, YES));
+    kr.answer("one", YES);
+    assert!(matches!(&kr.answered[..], [_, (_, Taken::Taken)]));
+}
+
+#[test]
+fn typing_ends_with_what_it_is_for() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Person { id, wish, done } = event else { continue };
+            let cx = started.cx.clone();
+            kr_plugin::spawn(async move {
+                let press = async |on: On| {
+                    let how = Type { on, only: cx.screen().only([0]), ..Type::default() };
+                    format!("{:?}", cx.type_if(b"x", how).await)
+                };
+                let Wish::Run { button, .. } = wish else { return };
+                if button == "late" {
+                    sleep(Duration::from_secs(41)).await;
+                } else if button == "slow" {
+                    sleep(Duration::from_secs(5)).await;
+                }
+                let first = press(On::Person { person: id }).await;
+                let _ = done.send(Did::Done);
+                sleep(Duration::from_secs(1)).await;
+                let second = press(On::Person { person: id }).await;
+                cx.line(format!("{first} {second}"));
+            });
+        }
+    }
+    let no = |why| format!("{:?}", Typed::No { why });
+    let mut kr = kr!(task);
+    kr.run("now", None);
+    kr.pass(Duration::from_secs(2));
+    assert_eq!(kr.shows.line, Some(format!("Read {}", no(Not::Late))));
+    kr.run("late", None);
+    kr.pass(Duration::from_secs(45));
+    assert_eq!(kr.shows.line, Some(format!("{0} {0}", no(Not::Late))));
+    kr.run("slow", None);
+    kr.stop();
+    kr.pass(Duration::from_secs(10));
+    assert_eq!(kr.shows.line, Some(format!("{0} {0}", no(Not::Stopped))));
+    assert_eq!(kr.all_typed(), "x");
+}
+
+#[test]
+#[should_panic(expected = "nobody wanted \"x\" typed")]
+fn nothing_is_typed_on_a_plugins_own_account() {
+    async fn task(started: Started) {
+        sleep(Duration::from_secs(1)).await;
+        let only = started.cx.screen().only([0]);
+        started.cx.type_if(b"x", Type { only, ..Type::default() }).await;
+    }
+    kr!(task).pass(Duration::from_secs(2));
+}
+
+#[test]
+#[should_panic(expected = "without a look at the screen")]
+fn nothing_is_typed_without_a_look() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            if let Event::Person { id, .. } = event {
+                let on = On::Person { person: id };
+                started.cx.type_if(b"\r", Type { on, ..Type::default() }).await;
+            }
+        }
+    }
+    kr!(task).run("go", None);
+}
+
+#[test]
+#[should_panic(expected = "before `sending` was done")]
+fn an_enter_waits_until_it_is_kept_that_the_message_goes() {
+    async fn task(started: Started) {
+        sleep(Duration::from_secs(1)).await;
+        let cx = started.cx;
+        let said = Said { text: "hi".to_owned(), files: Vec::new() };
+        cx.queue("one", Message { conversation: String::new(), said, send: String::new() });
+        let (on, only) = (On::Message { item: "one".to_owned() }, cx.screen().only([0]));
+        cx.type_if(b"hi\r", Type { on, only, ..Type::default() }).await;
+    }
+    kr!(task).pass(Duration::from_secs(2));
+}
+
+#[test]
+#[should_panic(expected = "no person has answered")]
+fn a_hook_gets_no_yes_that_nobody_said() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            if let Event::Hook(hook) = event {
+                let _ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
+                hook.reply.send(json!({ "allow": true })).await;
+            }
+        }
+    }
+    kr!(task).hook("May", &json!({}));
+}
+
+#[test]
+fn a_question_goes_on_after_a_restart_with_the_same_hook() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Hook(hook) = event else { continue };
+            let mut ticket = started.cx.ask(ask("one", Some(hook.about.id.clone())));
+            let answer = ticket.reply().await.unwrap();
+            answer.printed(hook.reply.print(b"yes").await, "It has gone on.");
+        }
+    }
+    let mut kr = kr!(task);
+    let hook = kr.hook("May", &json!({}));
+    let wish = kr.run("something", None);
+    kr.restart();
+    assert!(matches!(kr.did(wish), Some(Did::No { .. })));
+    kr.answer("one", YES);
+    assert_eq!(kr.print_of(&hook), Some(b"yes".as_slice()));
+    assert!(matches!(&kr.answered[..], [(_, Taken::Taken)]));
+}

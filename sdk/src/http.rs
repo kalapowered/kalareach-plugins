@@ -19,7 +19,8 @@ impl Response {
     }
 }
 
-/// One request and its whole answer. [`crate::api::Error::NotSent`]: it surely never got there.
+/// One request and its whole answer. [`crate::api::Error::NotSent`]: it surely never got there. One
+/// that does something for a person says so in [`Http::on`].
 pub async fn send(request: Http, body: &[u8]) -> Result<Response, Failed> {
     match host::ask(Want::Http(request), body).await? {
         (Reply::Http { status, headers }, body) => Ok(Response { status, headers, body }),

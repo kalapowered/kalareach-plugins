@@ -110,7 +110,8 @@ impl Cx {
         }
     }
 
-    /// "I am on it, and it takes longer." For a Stop: else `kr` presses its key after 300 ms.
+    /// "I am on it, and it takes longer." For a Stop: else `kr` presses its key after 300 ms. After
+    /// this it presses nothing.
     pub fn on_it(&self, person: u64) {
         host::tell(Want::Has { person }, &[]);
     }
@@ -157,14 +158,16 @@ impl Cx {
 
     // ---- What the person can do after a restart of the computer
 
-    /// The conversation is opened again when these words follow the command.
-    pub fn goes_on(&self, name: &str, words: &str) {
-        self.goes_on_in(&self.folder(), name, words);
+    /// The conversation is opened again when these words follow the command. The shell's plugin quotes
+    /// each of them.
+    pub fn goes_on(&self, name: &str, args: &[&str]) {
+        self.goes_on_in(&self.folder(), name, args);
     }
 
     /// The same for one that isn't where the session is.
-    pub fn goes_on_in(&self, folder: &str, name: &str, words: &str) {
-        let with = Reopens { folder: folder.into(), name: name.into(), words: words.into() };
+    pub fn goes_on_in(&self, folder: &str, name: &str, args: &[&str]) {
+        let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let with = Reopens { folder: folder.into(), name: name.into(), args };
         host::tell(Want::Reopens { with: Some(with) }, &[]);
     }
 
@@ -186,31 +189,40 @@ impl Cx {
         let new = Waits { item: id.into(), stands: Stands::Waits, message: message.clone() };
         HERE.with(|here| {
             here.known.borrow_mut().insert(id.to_owned());
-            here.change(new, Want::Wait { item: id.to_owned(), message, at: None });
+            here.change(new, Want::Wait { item: id.to_owned(), message, at: None }).let_be();
         });
     }
 
-    /// The program may have it from now on. What hands it over comes right behind this.
-    pub fn sending(&self, id: &str) {
-        self.stands(id, Stands::Sent, Want::Sending { item: id.to_owned() });
+    /// The program may have it from now on. Wait for this before the Enter or the request that hands
+    /// it over: true once that is kept, so that no later instance sends it a second time. False: it
+    /// doesn't wait any more, or nobody could keep that, and then it isn't handed over.
+    pub async fn sending(&self, id: &str) -> bool {
+        let Some((before, message)) = self.stands_so(id) else { return false };
+        let new = |stands| Waits { item: id.to_owned(), stands, message: message.clone() };
+        let (sent, old) = (new(Stands::Sent), new(before));
+        let asked = HERE.with(|here| here.change(sent, Want::Sending { item: id.to_owned() }));
+        // A task of its own: whoever gives up here doesn't take it back.
+        let kept = crate::spawn(async move {
+            let kept = asked.await.is_ok();
+            if !kept {
+                HERE.with(|here| here.back(old));
+            }
+            kept
+        });
+        kept.await.unwrap_or(false)
     }
 
     /// A stop holds this message back, and only a person sends it now.
     pub fn hold(&self, id: &str) {
-        self.stands(id, Stands::Held, Want::Hold { item: id.to_owned() });
-    }
-
-    fn stands(&self, id: &str, stands: Stands, want: Want) {
-        HERE.with(|here| {
-            if let Some(message) = self.waiting(id) {
-                here.change(Waits { item: id.to_owned(), stands, message }, want);
-            }
-        });
+        if let Some(message) = self.waiting(id) {
+            let new = Waits { item: id.to_owned(), stands: Stands::Held, message };
+            HERE.with(|here| here.change(new, Want::Hold { item: id.to_owned() }).let_be());
+        }
     }
 
     /// It didn't get to the program after all, and nobody wants it any more.
     pub fn forget(&self, id: &str) {
-        HERE.with(|here| here.gone(id, Want::Forget { item: id.to_owned() }));
+        HERE.with(|here| here.gone(id, Want::Forget { item: id.to_owned() }).let_be());
     }
 
     /// The program has taken this message. False if nothing is known of it, and then the program's
@@ -219,7 +231,7 @@ impl Cx {
         HERE.with(|here| {
             let waits = here.waits(|waits| waits.iter().any(|one| one.item == id));
             if waits {
-                here.gone(id, Want::Took { item: id.to_owned() });
+                here.gone(id, Want::Took { item: id.to_owned() }).let_be();
             }
             waits || here.known.borrow().contains(id)
         })
@@ -309,9 +321,11 @@ impl Cx {
         keyboard.ours.then_some(keyboard)
     }
 
-    /// Types these bytes for the program, if all that `only` asks for is so in that moment.
-    pub async fn type_if(&self, bytes: &[u8], only: Type) -> Typed {
-        match host::ask(Want::Type(only), bytes).await {
+    /// Types these bytes for the program, if all that `how` asks for is so in that moment. It has to
+    /// say what this is for (`on`) and what the screen shows (`only`, see [`View::only`]): without
+    /// that nothing is ever typed.
+    pub async fn type_if(&self, bytes: &[u8], how: Type) -> Typed {
+        match host::ask(Want::Type(how), bytes).await {
             Ok((Reply::Typed(typed), _)) => typed,
             // It surely didn't get to the keyboard.
             Err(Failed { error: api::Error::NotAllowed | api::Error::NotSent, .. }) => {
@@ -320,11 +334,6 @@ impl Cx {
             Err(Failed { error: api::Error::Gone, .. }) => Typed::No { why: api::Not::Gone },
             _ => Typed::Unknown,
         }
-    }
-
-    /// Types these keys for the program. True once it has read all of them.
-    pub async fn type_in(&self, bytes: &[u8]) -> bool {
-        self.type_if(bytes, Type::default()).await == Typed::Read
     }
 
     // ---- What is kept

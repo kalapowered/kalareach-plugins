@@ -3,7 +3,7 @@
 //! The terminal of the session as it is now. `kr` sends the rows that changed, and this keeps the
 //! whole, so that a look at it takes no time and shows one consistent picture.
 
-use crate::api::{Reads, Row, Screen};
+use crate::api::{Only, Reads, Row, Screen};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Debug, Default)]
@@ -38,6 +38,13 @@ impl View {
     /// Everything that was printed before this place is in it, for [`crate::api::Only::printed`].
     pub fn offset(&self) -> u64 {
         self.about.printed
+    }
+
+    /// These rows as they are now, for [`crate::api::Type::only`]: what is typed then goes in only
+    /// while they look like that.
+    pub fn only(&self, rows: impl IntoIterator<Item = u16>) -> Only {
+        let rows = rows.into_iter().map(|at| (at, self.row(at).to_owned())).collect();
+        Only { rows, ..Only::default() }
     }
 
     /// The rows as plain text, without the spaces at their ends.

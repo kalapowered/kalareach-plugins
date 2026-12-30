@@ -6,7 +6,7 @@
 
 use kr_plugin::api::stand_in::Act;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said, SessionState, What, Why};
-use kr_plugin::api::{Did, Message, Only, Role, Type, Typed, Wish, call};
+use kr_plugin::api::{Did, Message, On, Only, Role, Type, Typed, Wish, call};
 use kr_plugin::fs::{Batch, Follow};
 use kr_plugin::sync::mpsc;
 use kr_plugin::time::{Duration, now, sleep, timeout};
@@ -77,7 +77,8 @@ fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
         Wish::Stop => {
             let cx = cx.clone();
             spawn(async move {
-                cx.type_in(b"\x1b").await;
+                let (on, only) = (On::Person { person: id }, cx.screen().only([0]));
+                cx.type_if(b"\x1b", Type { on, only, ..Type::default() }).await;
                 let _ = done.send(Did::Done);
             });
         }
@@ -102,9 +103,12 @@ async fn say(cx: Cx, person: u64, text: String, done: Done) {
         let _ = done.send(no(Why::NotNow, "Small is busy."));
         return;
     }
-    cx.sending(&row);
+    if !cx.sending(&row).await {
+        let _ = done.send(no(Why::NotNow, "That couldn't be sent."));
+        return;
+    }
     let only = Only { rows: [(0, ">".to_owned())].into(), ..Only::default() };
-    let how = Type { words: true, only, person: Some(person), ..Type::default() };
+    let how = Type { on: On::Message { item: row.clone() }, words: true, only, ..Type::default() };
     let did = match cx.type_if(format!("{text}\r").as_bytes(), how).await {
         Typed::Read => {
             cx.took(&row);
@@ -142,10 +146,8 @@ async fn ask(cx: Cx, hook: Hook) {
         answer = ticket.reply() => {
             let Some(answer) = answer else { return };
             let yes = matches!(answer.answer, Answer::Allow { .. });
-            match reply.send(serde_json::json!({ "allow": yes })).await {
-                true => answer.taken(),
-                false => answer.refused("Small has gone on without an answer."),
-            }
+            let printed = reply.send(serde_json::json!({ "allow": yes })).await;
+            answer.printed(printed, "Small has gone on without an answer.");
         }
         () = reply.gone() => ticket.answered_here("Answered at the computer"),
     }
