@@ -4,8 +4,7 @@
 
 mod code;
 
-pub use code::{CODED, files, modules, native};
+pub use code::{CODED, SERIAL, files, modules, native};
 
-// `MANIFESTS` holds the id and the text of each. `SERIAL` is the number of this set: a signed list
-// replaces it only with a higher one. Both are from `build.rs`.
+// `MANIFESTS`, from `build.rs`: the id and the text of each.
 include!(concat!(env!("OUT_DIR"), "/manifests.rs"));

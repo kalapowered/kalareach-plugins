@@ -5,7 +5,8 @@
 
 use kr_plugin::Plugin;
 
-// `MODULES`, from `build.rs`: those in the folder that KR_PLUGINS names.
+// Both from `build.rs`. `MODULES`: those in the folder that KR_PLUGINS names. `SERIAL`: the number of a
+// release's set, which a signed list replaces only with a higher one. What somebody builds has none.
 include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
 macro_rules! plugins {
