@@ -45,8 +45,8 @@ pub enum Call {
     /// The person's aliases, from what the shell's own command prints and the end of its history.
     /// [`Answer::Aliases`].
     Aliases { shell: String, printed: String, history: String },
-    /// The start files to put our line into, and where. `folders`: `home`, `documents` (somebody may
-    /// have moved it), `root`. [`Answer::StartFiles`], or [`Answer::Unknown`] from a shell without any.
+    /// The start files to put our line into, and where. `folders`: `home`, `root`, and `documents` if
+    /// the manifest asks for it. [`Answer::StartFiles`], or [`Answer::Unknown`] from a shell without any.
     /// The file that a window which is open already reads comes last: that is the one to read again.
     StartFiles {
         shell: String,
@@ -149,7 +149,7 @@ pub struct Alias {
 
 /// The host reads and writes these files itself, and notes where, so that taking the line out again
 /// needs no plugin. What a person has in them never comes to a module.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StartFile {
     /// The line goes into the first that is there, because a shell can read only one of them. If none
     /// is, the first is made. Uninstall takes it out of all, and nothing else does: `~/.profile` can
@@ -168,4 +168,8 @@ pub struct StartFile {
     /// "\r\n" for PowerShell.
     #[serde(default)]
     pub ends: Option<String>,
+    /// Where the line can stand from an earlier setup of the person's. Uninstall looks there too, and
+    /// nothing writes there.
+    #[serde(default)]
+    pub before: Vec<String>,
 }

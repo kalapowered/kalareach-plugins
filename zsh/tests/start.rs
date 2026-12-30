@@ -33,10 +33,13 @@ fn it_goes_where_zsh_looks() {
     let script = "\"$HOME/.kalareach/shell/start.zsh\"";
     assert_eq!(files[0].line, format!("[ -r {script} ] && . {script}"));
     assert_eq!(signs, files[0].paths);
+    assert!(files[0].before.is_empty());
     assert_eq!(asked(Os::Mac, &[]).0, files);
     let (files, _) = asked(Os::Mac, &[("ZDOTDIR", "/home/lin/.config/zsh")]);
     assert_eq!(files[0].paths, ["/home/lin/.config/zsh/.zshrc"]);
-    let (files, _) = asked(Os::Mac, &[("ZDOTDIR", "zsh")]);
-    assert_eq!(files[0].paths, ["/home/lin/.zshrc"]);
+    // An earlier setup can have put the line there.
+    assert_eq!(files[0].before, ["/home/lin/.zshrc"]);
+    let (files, _) = asked(Os::Mac, &[("ZDOTDIR", "zsh/")]);
+    assert_eq!(files[0].paths, ["/home/lin/zsh/.zshrc"]);
     assert_eq!(asked(Os::Windows, &[]).0, []);
 }

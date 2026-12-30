@@ -16,20 +16,25 @@ pub fn files(shell: &str, os: Os, here: Here) -> Answer {
     }
     let here = if os == Os::Windows { here.in_git_bash() } else { here };
     let login = || LOGIN.map(|name| here.home(name)).to_vec();
-    let mut files = vec![start::file(vec![here.home(".bashrc")], here.loads("start.bash"))];
+    // The lines of an installation from before 31 December 2026, which has no note of where they are.
+    // Goes when nobody has one of those any more.
+    let before = if os == Os::Linux { login() } else { vec![] };
+    let bashrc = vec![here.home(".bashrc")];
+    let mut files = vec![StartFile { before, ..start::file(bashrc, here.loads("start.bash")) }];
     // Terminal windows on a Mac start login shells. Plain sh reads `.profile` too, so they load what
     // suits both, which comes with the plugin of sh and leads back to `start.bash`.
     if os == Os::Mac {
         files.push(start::file(login(), here.loads("start.sh")));
     }
     // Git Bash opens login shells too. Most people's file for those loads `.bashrc`, as the one does that
-    // Git itself makes.
+    // Git itself makes, so `.bashrc` is the one to read again.
     if os == Os::Windows {
-        files.push(StartFile {
+        let login = StartFile {
             made: Some("[ -f ~/.bashrc ] && . ~/.bashrc".to_owned()),
             unless: vec![".bashrc".to_owned()],
             ..start::file(login(), here.loads("start.bash"))
-        });
+        };
+        files.insert(0, login);
     }
     Answer::StartFiles { files, signs: vec![here.home(".bashrc"), here.home(".bash_profile")] }
 }
@@ -51,17 +56,17 @@ mod tests {
     #[test]
     fn git_bash_has_a_file_for_windows_and_one_for_logins() {
         let files = asked(r"C:\Users\jo\.kalareach", None);
-        assert_eq!(files[0].paths, ["C:/Users/jo/.bashrc"]);
+        assert_eq!(files[1].paths, ["C:/Users/jo/.bashrc"]);
         let line = r#"[ -r "$HOME/.kalareach/shell/start.bash" ] && . "$HOME/.kalareach/shell/start.bash""#;
         assert_eq!((&*files[0].line, &*files[1].line), (line, line));
-        assert_eq!(files[1].paths[0], "C:/Users/jo/.bash_profile");
-        assert_eq!(files[1].unless, [".bashrc"]);
+        assert_eq!(files[0].paths[0], "C:/Users/jo/.bash_profile");
+        assert_eq!(files[0].unless, [".bashrc"]);
     }
 
     #[test]
     fn git_bash_has_its_files_where_home_says() {
         let files = asked(r"C:\Users\jo\.kalareach", Some(r"D:\jo"));
-        assert_eq!(files[0].paths, ["D:/jo/.bashrc"]);
-        assert!(files[0].line.ends_with(". 'C:/Users/jo/.kalareach/shell/start.bash'"));
+        assert_eq!(files[1].paths, ["D:/jo/.bashrc"]);
+        assert!(files[1].line.ends_with(". 'C:/Users/jo/.kalareach/shell/start.bash'"));
     }
 }

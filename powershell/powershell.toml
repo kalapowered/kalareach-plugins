@@ -23,6 +23,7 @@ marks = 'commands'
 marks_not_on = ['mac', 'linux']
 sources = ['.']
 reads = ['*profile.ps1']
+documents = true
 scripts = [
     { path = 'shell/join.ps1', from = 'scripts/join.ps1', not_on = ['mac', 'linux'], bom = true },
     { path = 'shell/marks.ps1', from = 'scripts/marks.ps1', not_on = ['mac', 'linux'], bom = true },

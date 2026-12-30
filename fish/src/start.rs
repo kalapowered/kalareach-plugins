@@ -10,7 +10,7 @@ pub fn files(os: Os, here: &Here) -> Answer {
     if os == Os::Windows {
         return start::none();
     }
-    let settings = match here.named_by("XDG_CONFIG_HOME") {
+    let settings = match here.set("XDG_CONFIG_HOME").filter(|folder| folder.starts_with('/')) {
         Some(folder) => format!("{}/fish", folder.trim_end_matches('/')),
         None => here.home(".config/fish"),
     };

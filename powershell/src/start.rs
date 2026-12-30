@@ -21,10 +21,9 @@ pub fn files(shell: &str, os: Os, folders: &BTreeMap<String, String>) -> Answer 
     let file = StartFile {
         paths: vec![format!(r"{documents}\{own}\Microsoft.PowerShell_profile.ps1")],
         line: line(home, root),
-        made: None,
-        unless: Vec::new(),
         after: ["\u{feff}", "#!", "using "].map(str::to_owned).to_vec(),
         ends: Some("\r\n".to_owned()),
+        ..StartFile::default()
     };
     Answer::StartFiles { files: vec![file], signs: Vec::new() }
 }

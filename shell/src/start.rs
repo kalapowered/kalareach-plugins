@@ -33,9 +33,9 @@ impl Here {
         format!("{}/{name}", self.home.trim_end_matches('/'))
     }
 
-    /// The folder that a variable of the person's names.
-    pub fn named_by(&self, variable: &str) -> Option<&str> {
-        self.env.get(variable).map(String::as_str).filter(|folder| folder.starts_with('/'))
+    /// What a variable of the person's says.
+    pub fn set(&self, variable: &str) -> Option<&str> {
+        self.env.get(variable).map(String::as_str)
     }
 
     /// One of our scripts, as a word that sh, zsh, bash and fish read alike.
@@ -56,7 +56,7 @@ impl Here {
 
 /// The first of these files that is there gets this line.
 pub fn file(paths: Vec<String>, line: String) -> StartFile {
-    StartFile { paths, line, made: None, unless: vec![], after: vec![], ends: None }
+    StartFile { paths, line, ..StartFile::default() }
 }
 
 /// Of a shell that has no lines of ours here.
