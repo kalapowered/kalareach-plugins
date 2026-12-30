@@ -11,7 +11,7 @@ if ("$env:KR_SHELL" -notlike "$($env:KR_SESSION):*") { $env:KR_SHELL = "$($env:K
 
 $global:__kr = @{
     Kr = {kr}; Root = {root}
-    # The programs that some variables are hidden from, and these as `NAME=value`.
+    # Each program that some variables are hidden from, with these behind it as `NAME=value`.
     Hides = @(& { $args } {hides})
     Read = $function:PSConsoleHostReadLine; Prompt = $null; Ran = $false; Folder = ''
     Aside = $null; Stood = $null; Cursor = 0; Back = $false; Kept = $null
@@ -53,9 +53,8 @@ function global:__kr_set([string]$name, [string]$value) {
 # An agent doesn't get the settings of what would ask on the phone what KalaReach asks already.
 # Only for this command: at the next prompt the shell has what it had.
 function global:__kr_quiet([string]$line) {
-    $names = $global:__kr.Hides | Where-Object { $_ -notlike '*=*' } | ForEach-Object { [regex]::Escape($_) }
     # While KalaReach is off, they stay.
-    if (-not $names -or [IO.File]::Exists("$($global:__kr.Root)\off")) { return }
+    if (-not $global:__kr.Hides -or [IO.File]::Exists("$($global:__kr.Root)\off")) { return }
     # An alias or a function of the person's may be what starts it.
     $first = $line.Trim() -split '\s+' | Select-Object -First 1
     # With no name, `Alias:\` would be all of them.
@@ -68,16 +67,19 @@ function global:__kr_quiet([string]$line) {
         }
         $line = "$line $($said -join ' ')"
     }
-    $names = '(^|[\s;&|(\\/"''])(' + ($names -join '|') + ')(\.exe|\.cmd|\.ps1)?($|[\s;&|)"''])'
-    if ($line -notmatch $names) { return }
-    $kept = @{}
-    foreach ($set in $global:__kr.Hides -like '*=*') {
-        $name, $value = $set -split '=', 2
-        if ($kept.ContainsKey($name)) { continue }
+    $before, $after = '(^|[\s;&|(\\/"''])', '(\.exe|\.cmd|\.ps1)?($|[\s;&|)"''])'
+    $found, $kept = $false, @{}
+    foreach ($one in $global:__kr.Hides) {
+        if ($one -notlike '*=*') {
+            $found = $line -match "$before$([regex]::Escape($one))$after"
+            continue
+        }
+        $name, $value = $one -split '=', 2
+        if (-not $found -or $kept.ContainsKey($name)) { continue }
         $kept[$name] = [Environment]::GetEnvironmentVariable($name)
         __kr_set $name $value
     }
-    $global:__kr.Kept = $kept
+    if ($kept.Count) { $global:__kr.Kept = $kept }
 }
 
 function global:__kr_restore {

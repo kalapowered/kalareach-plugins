@@ -501,8 +501,9 @@ pub struct Session {
 /// that is says the ending of [`OwnFile::path`], if it is one of the plugin's kinds (`start.sh`), else
 /// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. The file of a program
 /// that is no shell is JSON, where a placeholder is a whole string: `"{kr}"`. `{kr}` is the
-/// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands and
-/// variables of [`Session::hide`] of all plugins.
+/// program, `{bin}` its folder, `{root}` is `~/.kalareach`, and `{hides}` are the commands of all
+/// plugins with [`Session::hide`], each with its own variables behind it as `NAME=value`:
+/// `'claude' 'A=' 'codex' 'A=' 'B='`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OwnFile {
     /// Below `~/.kalareach`.

@@ -18,7 +18,7 @@ if [[ $__kr_shims == [A-Za-z]:* ]]; then
 fi
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
 __kr_kept=()
-# The programs that some variables are hidden from, and these as `NAME=value`.
+# Each program that some variables are hidden from, with these behind it as `NAME=value`.
 __kr_hides=({hides})
 ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) && __kr_new=1
 
@@ -92,20 +92,28 @@ unset -f __kr_names
 # by its full path. Only for this command: at the next prompt the shell has what it had.
 __kr_quiet() {
   # Patterns, not =~: what that matched it leaves in BASH_REMATCH, which is the person's.
-  local one name found= kept= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
+  local one name found= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
   for one in "${__kr_hides[@]-}"; do
-    [[ -n $one && $one != *=* && " $1 " == *$before"$one"$after* ]] && found=1
+    if [[ $one != *=* ]]; then
+      found=
+      [[ -z $one || " $1 " != *$before"$one"$after* ]] || found=1
+    elif [[ -n $found ]]; then
+      # While KalaReach is off, they stay.
+      [[ ! -e {root}/off ]] || return 0
+      name=${one%%=*}
+      # Saved once: a line that names an agent twice comes through here twice.
+      __kr_keeps "$name" || __kr_kept+=("$name=${!name-}")
+      __kr_set "$one"
+    fi
   done
-  # While KalaReach is off, they stay.
-  [[ -n $found && ! -e {root}/off ]] || return 0
-  # Saved once: a line that names an agent twice comes through here twice.
-  ((${#__kr_kept[@]} == 0)) || kept=1
-  for one in "${__kr_hides[@]}"; do
-    [[ $one == *=* ]] || continue
-    name=${one%%=*}
-    [[ -n $kept ]] || __kr_kept+=("$name=${!name-}")
-    __kr_set "$one"
+}
+
+__kr_keeps() {
+  local one
+  for one in "${__kr_kept[@]-}"; do
+    [[ $one != "$1="* ]] || return 0
   done
+  return 1
 }
 
 # Of `NAME=value`. With nothing for a value it is gone.

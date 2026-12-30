@@ -7,8 +7,8 @@ typeset -g __kr_marks=1 __kr_ran=0 __kr_pwd= __kr_esc_was= __kr_going= __kr_put=
 typeset -g __kr_told= __kr_wiping= __kr_stood= __kr_stood_at=0
 # A shell started inside this one finds it set, and hands nothing over as the session's own.
 [[ ${KR_SHELL-} == $KR_SESSION:* ]] || export KR_SHELL=$KR_SESSION:$$
-typeset -ga __kr_kept=()
-# The programs that some variables are hidden from, and these as `NAME=value`.
+typeset -gA __kr_kept
+# Each program that some variables are hidden from, with these behind it as `NAME=value`.
 typeset -ga __kr_hides=({hides})
 
 # The bytes of $1 as they go into a URL, in REPLY.
@@ -37,16 +37,17 @@ __kr_quiet() {
   # Under our own options.
   emulate -L zsh
   local one name found= before='[[:space:];&|(/]' after='[[:space:];&|)"'\'']'
-  for one in ${__kr_hides:#*=*}; do
-    [[ " $1 " != *${~before}$one${~after}* ]] || found=1
-  done
-  # While KalaReach is off, they stay.
-  [[ -n $found && ! -e {root}/off ]] || return 0
-  __kr_kept=()
-  for one in ${(M)__kr_hides:#*=*}; do
-    name=${one%%=*}
-    __kr_kept+=($name "${(P)name}")
-    __kr_set $name "${one#*=}"
+  for one in $__kr_hides; do
+    if [[ $one != *=* ]]; then
+      found=
+      [[ " $1 " != *${~before}$one${~after}* ]] || found=1
+    elif [[ -n $found ]]; then
+      # While KalaReach is off, they stay.
+      [[ ! -e {root}/off ]] || return 0
+      name=${one%%=*}
+      (( ${+__kr_kept[$name]} )) || __kr_kept[$name]=${(P)name}
+      __kr_set $name "${one#*=}"
+    fi
   done
 }
 
@@ -62,7 +63,7 @@ __kr_set() {
 __kr_restore() {
   emulate -L zsh
   local name value
-  for name value in "${(@)__kr_kept}"; do
+  for name value in "${(@kv)__kr_kept}"; do
     __kr_set $name "$value"
   done
   __kr_kept=()

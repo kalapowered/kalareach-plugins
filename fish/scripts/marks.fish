@@ -7,7 +7,7 @@ if not set -q __kr_marks
     # A shell started inside this one finds it set, and hands nothing over as the session's own.
     string match -q -- "$KR_SESSION:*" "$KR_SHELL"; or set -gx KR_SHELL $KR_SESSION:$fish_pid
 
-    # The programs that some variables are hidden from, and these as `NAME=value`.
+    # Each program that some variables are hidden from, with these behind it as `NAME=value`.
     set -g __kr_hides {hides}
 
     # A coding agent doesn't get the settings of what would ask on the phone what KalaReach asks
@@ -15,25 +15,32 @@ if not set -q __kr_marks
     # is started by its full path. Only for this command, and only with variables of this shell's own,
     # which leave what the person has saved for all shells as it was.
     function __kr_quiet
-        set -l names (string match -v -- '*=*' $__kr_hides | string escape --style=regex | string join '|')
-        test -n "$names"
-        and string match -qr -- '(^|[\s;&|(/])('$names')($|[\s;&|)"\'])' "$argv[1]"
-        or return 0
-        # While KalaReach is off, they stay.
-        test -e {root}/off; and return 0
-        set -g __kr_kept
-        for entry in (string match -- '*=*' $__kr_hides)
-            set -l pair (string split -m1 = -- $entry)
-            set -qg $pair[1]; and set -a __kr_kept $pair[1]=$$pair[1]
-            set -gx $pair[1] "$pair[2]"
+        set -l found
+        for one in $__kr_hides
+            if not string match -q -- '*=*' $one
+                set -l name (string escape --style=regex -- $one)
+                set found
+                string match -qr -- '(^|[\s;&|(/])'$name'($|[\s;&|)"\'])' "$argv[1]"
+                and set found 1
+            else if test -n "$found"
+                # While KalaReach is off, they stay.
+                test -e {root}/off; and return 0
+                set -l pair (string split -m1 = -- $one)
+                if not contains -- $pair[1] $__kr_hidden
+                    set -ga __kr_hidden $pair[1]
+                    set -qg $pair[1]; and set -ga __kr_kept $pair[1]=$$pair[1]
+                end
+                set -gx $pair[1] "$pair[2]"
+            end
         end
     end
 
     function __kr_restore
-        set -q __kr_kept; or return 0
-        for entry in (string match -- '*=*' $__kr_hides)
-            set -eg (string split -m1 = -- $entry)[1]
+        set -q __kr_hidden; or return 0
+        for name in $__kr_hidden
+            set -eg $name
         end
+        set -e __kr_hidden
         for entry in $__kr_kept
             set -l pair (string split -m1 = -- $entry)
             set -gx $pair[1] $pair[2]
