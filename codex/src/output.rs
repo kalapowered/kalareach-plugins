@@ -24,22 +24,81 @@ pub fn end(raw: &str) -> (String, bool) {
     (end.to_owned(), more || from > 0)
 }
 
-/// One place on the screen, and the colours it is drawn in, as an index.
+/// No line that a person reads is longer, and a cursor sent far to the right would fill our memory.
+const WIDE: usize = 4096;
+
+/// One place on the screen, and how it is drawn, as an index.
 type Cell = (char, usize);
+
+/// How letters are drawn: the numbers that a terminal takes for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Look {
+    letters: Option<String>,
+    behind: Option<String>,
+    /// Bold, underlined and the like.
+    marks: Vec<String>,
+}
+
+impl Look {
+    /// Takes in the words of one `ESC [ ... m`.
+    fn takes(&mut self, words: &str) {
+        let mut words = words.split(';');
+        while let Some(word) = words.next() {
+            // "4:3" and "38:2::1:2:3" say it all in one word.
+            let number = word.split(':').next().unwrap_or_default();
+            let mut whole = || match (word.contains(':'), words.clone().next()) {
+                (false, Some("5")) => {
+                    let rest = [words.next(), words.next()];
+                    format!("{word};{}", rest.map(Option::unwrap_or_default).join(";"))
+                }
+                (false, Some("2")) => {
+                    let rest = [words.next(), words.next(), words.next(), words.next()];
+                    format!("{word};{}", rest.map(Option::unwrap_or_default).join(";"))
+                }
+                _ => word.to_owned(),
+            };
+            match number.parse::<u8>().unwrap_or(0) {
+                0 => *self = Look::default(),
+                38 => self.letters = Some(whole()),
+                48 => self.behind = Some(whole()),
+                30..=37 | 90..=97 => self.letters = Some(word.to_owned()),
+                40..=47 | 100..=107 => self.behind = Some(word.to_owned()),
+                39 => self.letters = None,
+                49 => self.behind = None,
+                22 => self.marks.retain(|mark| mark != "1" && mark != "2"),
+                off @ 23..=29 => {
+                    let mark = (off - 20).to_string();
+                    self.marks.retain(|on| on.split(':').next() != Some(&mark));
+                }
+                1..=9 if !self.marks.iter().any(|on| on == word) => {
+                    self.marks.push(word.to_owned());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn sequence(&self) -> String {
+        let all = self.marks.iter().chain(&self.letters).chain(&self.behind);
+        let all: Vec<&str> = all.map(String::as_str).collect();
+        format!("\x1b[{}m", all.join(";"))
+    }
+}
 
 /// Codex takes output from pipes, where a new line begins at the left without being told.
 fn settled(raw: &str) -> String {
     if !raw.contains(['\r', '\x1b', '\x08']) {
         return raw.to_owned();
     }
-    let mut screen = Drawn { rows: vec![Vec::new()], ..Drawn::default() };
+    let looks = vec![Look::default()];
+    let mut screen = Drawn { rows: vec![Vec::new()], looks, ..Drawn::default() };
     let mut rest = raw.chars();
     while let Some(letter) = rest.next() {
         match letter {
             '\n' => screen.down(1),
             '\r' => screen.column = 0,
             '\x08' => screen.column = screen.column.saturating_sub(1),
-            '\t' => screen.column = (screen.column / 8 + 1) * 8,
+            '\t' => screen.right((screen.column / 8 + 1) * 8 - screen.column),
             '\x1b' => match rest.next() {
                 Some('[') => {
                     let mut words = String::new();
@@ -64,6 +123,8 @@ fn settled(raw: &str) -> String {
                 Some('(' | ')') => {
                     rest.next();
                 }
+                // The terminal begins anew.
+                Some('c') => screen.clear(),
                 _ => {}
             },
             letter if letter.is_control() => {}
@@ -78,9 +139,9 @@ struct Drawn {
     rows: Vec<Vec<Cell>>,
     row: usize,
     column: usize,
-    /// All colours that were asked for, each as the sequence that sets it. The first is none.
-    colours: Vec<String>,
-    colour: usize,
+    /// All that were asked for. The first is the plain one.
+    looks: Vec<Look>,
+    look: usize,
 }
 
 impl Drawn {
@@ -90,12 +151,21 @@ impl Drawn {
         self.rows.resize_with(self.rows.len().max(self.row + 1), Vec::new);
     }
 
+    fn right(&mut self, columns: usize) {
+        self.column = (self.column + columns).min(WIDE);
+    }
+
+    fn clear(&mut self) {
+        self.rows = vec![Vec::new()];
+        (self.row, self.column) = (0, 0);
+    }
+
     fn write(&mut self, letter: char) {
         let row = &mut self.rows[self.row];
         if row.len() <= self.column {
             row.resize(self.column + 1, (' ', 0));
         }
-        row[self.column] = (letter, self.colour);
+        row[self.column] = (letter, self.look);
         self.column += 1;
     }
 
@@ -104,43 +174,33 @@ impl Drawn {
         let count = first.unwrap_or(1).clamp(1, 1000);
         let row = &mut self.rows[self.row];
         match end {
-            Some('m') => self.colours(words),
+            Some('m') => self.looks(words),
             Some('K') => match first.unwrap_or(0) {
                 0 => row.truncate(self.column),
                 1 => row.iter_mut().take(self.column + 1).for_each(|cell| *cell = (' ', 0)),
                 _ => row.clear(),
             },
             Some('A') => self.row = self.row.saturating_sub(count),
-            Some('B') => {
-                let column = self.column;
-                self.down(count);
-                self.column = column;
-            }
-            Some('C') => self.column += count,
+            // It stops at the last line, and adds none.
+            Some('B') => self.row = (self.row + count).min(self.rows.len() - 1),
+            Some('C') => self.right(count),
             Some('D') => self.column = self.column.saturating_sub(count),
             Some('G') => self.column = count - 1,
             Some('J') if first.unwrap_or(0) == 0 => {
                 row.truncate(self.column);
                 self.rows.truncate(self.row + 1);
             }
+            Some('J') if matches!(first, Some(2 | 3)) => self.clear(),
             _ => {}
         }
     }
 
-    fn colours(&mut self, words: &str) {
-        if self.colours.is_empty() {
-            self.colours.push(String::new());
-        }
-        let now = match words {
-            "" | "0" => String::new(),
-            _ => match words.strip_prefix("0;") {
-                Some(words) => format!("\x1b[{words}m"),
-                None => format!("{}\x1b[{words}m", self.colours[self.colour]),
-            },
-        };
-        self.colour = self.colours.iter().position(|one| *one == now).unwrap_or_else(|| {
-            self.colours.push(now);
-            self.colours.len() - 1
+    fn looks(&mut self, words: &str) {
+        let mut now = self.looks[self.look].clone();
+        now.takes(words);
+        self.look = self.looks.iter().position(|one| *one == now).unwrap_or_else(|| {
+            self.looks.push(now);
+            self.looks.len() - 1
         });
     }
 
@@ -157,7 +217,9 @@ impl Drawn {
                     if now != 0 {
                         text.push_str("\x1b[0m");
                     }
-                    text.push_str(&self.colours[colour]);
+                    if colour != 0 {
+                        text.push_str(&self.looks[colour].sequence());
+                    }
                     now = colour;
                 }
                 text.push(letter);
@@ -179,8 +241,27 @@ mod tests {
         assert_eq!(settled("one\ntwo\n10%\r100%\n"), "one\ntwo\n100%\n");
         assert_eq!(settled("working\r\x1b[Kdone\r\n"), "done\n");
         assert_eq!(settled("a: 1\nb: 1\n\x1b[2Aa: 2\nb: 2\n"), "a: 2\nb: 2\n");
-        assert_eq!(settled("\x1b[1m\x1b[31mred\x1b[0m plain"), "\x1b[1m\x1b[31mred\x1b[0m plain");
+        assert_eq!(settled("\x1b[1m\x1b[31mred\x1b[0m plain"), "\x1b[1;31mred\x1b[0m plain");
+        // The error before is gone for the person, too.
+        assert_eq!(settled("error\n\x1b[2J\x1b[3J\x1b[Hall good\n"), "all good\n");
         assert_eq!(settled("\x1b]0;a title\x07ls\x08\x08cd"), "cd");
+    }
+
+    #[test]
+    fn colours_that_end_one_by_one_leave_nothing_behind() {
+        let line = "\x1b[1m\x1b[32mok\x1b[39m\x1b[22m \x1b[38;5;8m3 ms\x1b[39m\n";
+        let clean = "\x1b[1;32mok\x1b[0m \x1b[38;5;8m3 ms\x1b[0m\n";
+        assert_eq!(settled(&line.repeat(500)), clean.repeat(500));
+        assert_eq!(
+            settled("\x1b[38;2;1;2;3;44ma\x1b[49mb"),
+            "\x1b[38;2;1;2;3;44ma\x1b[0m\x1b[38;2;1;2;3mb\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn a_cursor_sent_far_away_takes_no_memory() {
+        let far = settled(&format!("a{}b", "\x1b[1000C\x1b[1000B".repeat(3000)));
+        assert!(far.len() < 5000 && !far.contains('\n'));
     }
 
     #[test]
