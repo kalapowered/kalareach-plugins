@@ -9,6 +9,7 @@ use crate::api::{
     Show, Shown, Stands, Type, Typed, Waits, Want,
 };
 use crate::ask::AskTicket;
+use crate::fs;
 use crate::host::{self, Failed};
 use crate::instance::{self, HERE};
 use crate::screen::View;
@@ -371,16 +372,18 @@ impl Cx {
         host::done(Want::Save { format }, state).await.is_ok()
     }
 
-    /// Keeps a small value for this plugin on this computer. None forgets it.
-    pub fn keep(&self, name: &str, value: Option<String>) {
-        host::tell(Want::Keep { name: name.to_owned(), value }, &[]);
+    /// Keeps a small value on this computer, for all instances of this plugin: a file in its own
+    /// folder, see [`crate::fs::own`]. None forgets it.
+    pub fn keep(&self, name: &str, value: Option<&str>) {
+        let name = name.to_owned();
+        match value {
+            Some(value) => host::tell(Want::Write { name }, value.as_bytes()),
+            None => host::tell(Want::Remove { name }, &[]),
+        };
     }
 
     pub async fn kept(&self, name: &str) -> Option<String> {
-        match host::ask(Want::Kept { name: name.to_owned() }, &[]).await {
-            Ok((Reply::Kept { value }, _)) => value,
-            _ => None,
-        }
+        fs::read_to_string(&fs::own(name), 1 << 20).await.ok()
     }
 
     // ---- What `kr` finds out by itself

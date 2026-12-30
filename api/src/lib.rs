@@ -116,6 +116,8 @@ pub struct Host {
     pub home: String,
     /// Where files from phones land.
     pub uploads: String,
+    /// The plugin's own folder, for what it keeps on this computer, see [`Want::Write`].
+    pub own: String,
     /// The folders of the program that the manifest names in `allow.config`, by their variables: as
     /// the variable says in this process, or else the usual one.
     #[serde(default)]
@@ -123,6 +125,19 @@ pub struct Host {
     /// The person has switched KalaReach off.
     #[serde(default)]
     pub off: bool,
+}
+
+/// So much a plugin keeps in its own folder.
+pub const OWN_BYTES: usize = 64 << 20;
+pub const OWN_FILES: usize = 1000;
+
+/// Whether a plugin may call a file of its own so.
+pub fn is_file_name(name: &str) -> bool {
+    let fine = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    (1..=100).contains(&name.len())
+        && name.chars().all(fine)
+        && !name.starts_with('.')
+        && !name.ends_with('.')
 }
 
 /// One module file runs on all systems, so this is asked at run time. Paths follow the rules of
@@ -559,14 +574,6 @@ pub enum Want {
     Save {
         format: u32,
     },
-    /// Keeps a small value for this plugin on this computer, or gives it back ([`Reply::Kept`]).
-    Keep {
-        name: String,
-        value: Option<String>,
-    },
-    Kept {
-        name: String,
-    },
 
     // ---- Files: only those of its program (`[allow] config` in the manifest), of the session's folder,
     // ---- of uploads and of its own folder. Never one on another computer.
@@ -602,7 +609,8 @@ pub enum Want {
     List {
         path: String,
     },
-    /// Into its own folder, `~/.kalareach/plugin-files/<id>/`, whole or not at all.
+    /// Into [`Host::own`], whole or not at all: at most [`OWN_FILES`] with [`OWN_BYTES`] in all. The
+    /// name is that of a file on every system, see [`is_file_name`].
     Write {
         name: String,
     },
@@ -1019,9 +1027,6 @@ pub enum Reply {
         items: Vec<(String, String)>,
     },
     Typed(Typed),
-    Kept {
-        value: Option<String>,
-    },
     /// The tail. `size` is that of the whole file.
     Bytes {
         size: u64,

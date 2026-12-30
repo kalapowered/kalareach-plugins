@@ -8,7 +8,7 @@ use crate::api::{Api, Refused};
 use kr_plugin::api::On;
 use kr_plugin::sync::Mutex;
 use kr_plugin::time::{Duration, Instant, sleep, timeout};
-use kr_plugin::{fs, path, process, spawn};
+use kr_plugin::{fs, process, spawn};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -187,10 +187,9 @@ fn gone(deleted: &Result<serde_json::Value, Refused>) -> bool {
     }
 }
 
-/// Takes back what one of us left behind that was killed. `root`: the folder of `kr`.
-pub async fn clean_up(api: Api, root: String) {
-    let folder = path::here().join(&root, "plugin-files/opencode");
-    for file in fs::list(&folder).await.unwrap_or_default() {
+/// Takes back what one of us left behind that was killed.
+pub async fn clean_up(api: Api) {
+    for file in fs::list(&fs::own("")).await.unwrap_or_default() {
         let Some(name) = file.name.strip_suffix(".told") else { continue };
         let group = name.split('-').next().and_then(|group| group.parse().ok());
         let Some(group) = group else { continue };

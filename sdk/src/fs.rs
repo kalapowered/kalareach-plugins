@@ -5,6 +5,8 @@
 
 use crate::api::{Error, FileInfo, Piece, Reply, Want};
 use crate::host::{self, Failed};
+use crate::instance::HERE;
+use crate::path;
 use crate::stream::Stream;
 use std::time::Duration;
 
@@ -64,7 +66,14 @@ pub async fn list(path: &str) -> Result<Vec<FileInfo>, Failed> {
     }
 }
 
-/// Writes a file into the plugin's own folder, whole or not at all.
+/// The path of a file in the plugin's own folder, to read it. Empty: the folder.
+pub fn own(name: &str) -> String {
+    let own = HERE.with(|here| here.host().own.clone());
+    if name.is_empty() { own } else { path::here().join(&own, name) }
+}
+
+/// Writes a file into the plugin's own folder, whole or not at all. It stays on this computer, for
+/// all instances of the plugin.
 pub async fn write(name: &str, bytes: &[u8]) -> Result<(), Failed> {
     host::done(Want::Write { name: name.to_owned() }, bytes).await
 }

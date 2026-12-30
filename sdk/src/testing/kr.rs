@@ -21,6 +21,7 @@ use crate::time::{Duration, Instant, now};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 const HOME: &str = "/home/me";
+const OWN: &str = "/home/me/.kalareach/plugin-files/this";
 /// So many messages without a rest are a plugin that goes round in circles.
 const CIRCLE: usize = 100_000;
 /// So long a plugin has to say that it is on a Stop.
@@ -85,10 +86,9 @@ pub struct Kr {
 
     // The program and its computer.
     pub typed: Vec<Typing>,
-    /// Paths and what is in each file. Folders are there as far as a file is below them.
+    /// Paths and what is in each file, also what the plugin wrote into its own folder. Folders are
+    /// there as far as a file is below them.
     pub files: BTreeMap<String, Vec<u8>>,
-    /// What the plugin wrote into its own folder.
-    pub written: BTreeMap<String, Vec<u8>>,
     /// What hooks printed, and those that were another instance's.
     pub printed: Vec<(String, Vec<u8>)>,
     pub passed_on: Vec<String>,
@@ -97,7 +97,6 @@ pub struct Kr {
     /// What went to the stand-in, or what a stand-in did.
     pub told: Vec<Vec<u8>>,
     pub acts: Vec<(Act, Vec<u8>)>,
-    pub kept: BTreeMap<String, String>,
     pub saved: Option<(u32, Vec<u8>)>,
     /// Other processes that live.
     pub processes: BTreeMap<u32, Process>,
@@ -270,13 +269,11 @@ impl Kr {
             did: HashMap::new(),
             typed: Vec::new(),
             files: BTreeMap::new(),
-            written: BTreeMap::new(),
             printed: Vec::new(),
             passed_on: Vec::new(),
             made: Vec::new(),
             told: Vec::new(),
             acts: Vec::new(),
-            kept: BTreeMap::new(),
             saved: None,
             processes: BTreeMap::new(),
             links: Vec::new(),
@@ -371,6 +368,7 @@ impl Kr {
             program: format!("{HOME}/.kalareach/bin/kr"),
             home: HOME.to_owned(),
             uploads: format!("{HOME}/.kalareach/uploads"),
+            own: OWN.to_owned(),
             config: self.config.clone(),
             off: false,
         };
@@ -631,6 +629,11 @@ impl Kr {
             self.tell(Event::Waits { waits: self.waits.clone() });
         }
         self.wish(Wish::Stop)
+    }
+
+    /// A file in the plugin's own folder.
+    pub fn own(&self, name: &str) -> Option<&[u8]> {
+        self.files.get(&join(OWN, name)).map(Vec::as_slice)
     }
 
     /// What came of a wish, once the plugin has said it.
@@ -1152,17 +1155,6 @@ impl Kr {
                 self.saved = Some((format, tail));
                 self.reply(id, Reply::Done);
             }
-            Want::Keep { name, value } => {
-                match value {
-                    Some(value) => self.kept.insert(name, value),
-                    None => self.kept.remove(&name),
-                };
-                self.reply(id, Reply::Done);
-            }
-            Want::Kept { name } => {
-                let value = self.kept.get(&name).cloned();
-                self.reply(id, Reply::Kept { value });
-            }
             Want::Read { path, .. }
             | Want::Follow { path, .. }
             | Want::LineBefore { path, .. }
@@ -1215,12 +1207,24 @@ impl Kr {
                     }
                 }
             }
+            Want::Write { name } | Want::Remove { name } if !api::is_file_name(&name) => {
+                self.fail(id, Error::NotAllowed, "that can't be the name of a file");
+            }
             Want::Write { name } => {
-                self.written.insert(name, tail);
+                let (path, own) = (join(OWN, &name), format!("{OWN}/"));
+                let ours = |(one, _): &(&String, _)| one.starts_with(&own) && **one != path;
+                let others = self.files.iter().filter(ours).map(|(_, bytes)| bytes.len());
+                let others: Vec<usize> = others.collect();
+                let full = others.len() >= api::OWN_FILES
+                    || others.iter().sum::<usize>() + tail.len() > api::OWN_BYTES;
+                if full {
+                    return self.fail(id, Error::TooLarge, "its folder is full");
+                }
+                self.files.insert(path, tail);
                 self.reply(id, Reply::Done);
             }
             Want::Remove { name } => {
-                self.written.remove(&name);
+                self.files.remove(&join(OWN, &name));
                 self.reply(id, Reply::Done);
             }
             Want::Made(made) => {
@@ -1425,7 +1429,7 @@ impl Kr {
             let whole = allow.read.is_empty().then(|| folder.clone());
             whole.into_iter().chain(allow.read.iter().map(move |name| join(folder, name)))
         });
-        let ours = ["uploads", "plugin-files"].map(|name| format!("{HOME}/.kalareach/{name}"));
+        let ours = [format!("{HOME}/.kalareach/uploads"), OWN.to_owned()];
         let mut all = above.chain(config).chain(ours).chain([folder.clone()]);
         all.any(|one| {
             path.strip_prefix(&one).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

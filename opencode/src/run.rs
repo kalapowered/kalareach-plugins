@@ -26,7 +26,7 @@ const ARRIVES: Duration = Duration::from_millis(200);
 const HEARS: Duration = Duration::from_secs(2);
 
 pub async fn run(started: Started, place: StandIn) {
-    let Started { events, start, .. } = started;
+    let events = started.events;
     let plan = args::plan(&place.args, &place.folders);
     let (Some(plan), Some(proxy)) = (plan, place.proxy.clone()) else { return plain().await };
     let _ = act(Act::Go, &[]).await;
@@ -56,7 +56,7 @@ pub async fn run(started: Started, place: StandIn) {
         restarted: Vec::new(),
     };
     if run.until_awake().await {
-        spawn(prepare::clean_up(through, start.host.root));
+        spawn(prepare::clean_up(through));
         run.screen().await;
     }
 }

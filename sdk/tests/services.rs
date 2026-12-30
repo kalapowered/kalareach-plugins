@@ -4,7 +4,7 @@
 //! stand-in. Each test is a plugin of its own that writes into its folder what came of it.
 
 use kr_plugin::api::stand_in::{Act, Frames, Happened, Side};
-use kr_plugin::api::{Error, Http, Role, Run, Want};
+use kr_plugin::api::{Error, Http, OWN_FILES, Role, Run, Want};
 use kr_plugin::http::Response;
 use kr_plugin::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use kr_plugin::task::AbortOnDropHandle;
@@ -19,7 +19,7 @@ async fn says(words: impl AsRef<str>) {
 }
 
 fn said(kr: &Kr) -> &str {
-    kr.written.get("said").map_or("", |words| std::str::from_utf8(words).unwrap())
+    kr.own("said").map_or("", |words| std::str::from_utf8(words).unwrap())
 }
 
 const MANIFEST: &str = r#"
@@ -179,7 +179,7 @@ fn files_are_read_looked_at_and_listed() {
     assert_eq!(said(&kr), "a.txt b");
     kr.files.insert("/work/a.txt".into(), b"new\n".to_vec());
     kr.pass(FAST);
-    assert_eq!(kr.written.len(), 0);
+    assert_eq!(kr.own("said"), None);
 }
 
 #[test]
@@ -251,6 +251,35 @@ fn a_stand_in_passes_on_what_its_sides_say() {
     assert!(matches!(&pass.0, Act::Pass { message, to: Side::Server, id: Some(id), .. }
         if *message == hello && id == "1"));
     assert_eq!(tell.1, b"hello");
+}
+
+#[test]
+fn what_a_plugin_keeps_is_there_after_a_restart() {
+    async fn task(started: Started) {
+        let kept = fs::read_to_string(&fs::own("not-now"), 100).await;
+        says(format!("{:?}", kept.ok())).await;
+        fs::write("not-now", b"yes").await.unwrap();
+        let odd = fs::write("../not-now", b"yes").await.unwrap_err();
+        assert_eq!(odd.error, Error::NotAllowed);
+        let cx = &started.cx;
+        cx.keep("small", Some("value"));
+        assert_eq!(cx.kept("small").await.as_deref(), Some("value"));
+        cx.keep("small", None);
+        assert_eq!(cx.kept("small").await, None);
+        // The first file and these are as many as there may be.
+        for one in 1..OWN_FILES {
+            fs::write(&one.to_string(), b"").await.unwrap();
+        }
+        assert_eq!(fs::write("more", b"").await.unwrap_err().error, Error::TooLarge);
+        fs::write("not-now", b"yes").await.unwrap();
+        for one in 1..OWN_FILES {
+            fs::remove(&one.to_string()).await.unwrap();
+        }
+    }
+    let mut kr = plugin!(task).start();
+    assert_eq!(said(&kr), "None");
+    kr.restart();
+    assert_eq!(said(&kr), r#"Some("yes")"#);
 }
 
 #[test]
