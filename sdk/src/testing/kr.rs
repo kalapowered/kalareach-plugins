@@ -113,6 +113,7 @@ pub struct Kr {
     key_by: Option<(u64, Instant)>,
     pressed: Vec<u64>,
     stop_key: Vec<u8>,
+    config: BTreeMap<String, String>,
     /// Until when the phone waits.
     wished: HashMap<u64, Instant>,
     /// The wishes for which `kr` has answered by itself.
@@ -249,6 +250,7 @@ impl Kr {
             key_by: None,
             pressed: Vec::new(),
             stop_key: b"\x03".to_vec(),
+            config: BTreeMap::new(),
             given_up: HashSet::new(),
             later: false,
             serve_is: 0,
@@ -288,6 +290,12 @@ impl Kr {
         self
     }
 
+    /// Where a folder of the program is that the manifest names in `allow.config`.
+    pub fn config(mut self, variable: &str, folder: &str) -> Kr {
+        self.config.insert(variable.to_owned(), folder.to_owned());
+        self
+    }
+
     /// What the program prints when it is run again, and its exit code.
     pub fn on_run(mut self, does: impl FnMut(&Run, &[u8]) -> (Vec<u8>, i32) + 'static) -> Kr {
         self.on_run = Box::new(does);
@@ -323,6 +331,7 @@ impl Kr {
             program: "/home/me/.kalareach/bin/kr".to_owned(),
             home: "/home/me".to_owned(),
             uploads: "/home/me/.kalareach/uploads".to_owned(),
+            config: self.config.clone(),
             off: false,
         };
         let role = match &self.stand_in {

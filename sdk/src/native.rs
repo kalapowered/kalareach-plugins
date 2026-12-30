@@ -84,6 +84,7 @@ mod tests {
             program: String::new(),
             home: String::new(),
             uploads: String::new(),
+            config: Default::default(),
             off: false,
         };
         let role = Role::Program(crate::testing::program("small"));

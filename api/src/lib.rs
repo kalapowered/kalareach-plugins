@@ -116,6 +116,10 @@ pub struct Host {
     pub home: String,
     /// Where files from phones land.
     pub uploads: String,
+    /// The folders of the program that the manifest names in `allow.config`, by their variables: as
+    /// the variable says in this process, or else the usual one.
+    #[serde(default)]
+    pub config: BTreeMap<String, String>,
     /// The person has switched KalaReach off.
     #[serde(default)]
     pub off: bool,
