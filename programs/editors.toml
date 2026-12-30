@@ -15,3 +15,6 @@ inside = [
     'VSAPPIDNAME',
 ]
 parents = ['kate', 'kdevelop']
+
+[start]
+offer = false
