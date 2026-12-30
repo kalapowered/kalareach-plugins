@@ -81,6 +81,21 @@ fn stops_at_the_desk() {
 }
 
 #[test]
+fn gives_the_words_back_when_it_is_stopped_at_once() {
+    let mut desk = Desk::open("at-once", "", ALLOW);
+    desk.say("do wait 1000");
+    desk.wait("the message", |desk| desk.written().contains("do wait 1000"));
+    desk.keys("\x1b");
+    desk.wait("the rest", |desk| desk.events().contains(&"Interrupt".into()));
+    assert_eq!(desk.status(), "idle");
+    assert!(!desk.written().contains("[Request interrupted"));
+    // They stand in the prompt again, so this alone sends them.
+    desk.keys("\r");
+    desk.wait("the end", |desk| desk.events().contains(&"Stop".into()));
+    assert_eq!(desk.written().matches("\"content\":\"do wait 1000\"").count(), 2);
+}
+
+#[test]
 fn writes_half_a_record_and_later_the_rest() {
     let mut desk = Desk::open("half", "record/text=half:1500", ALLOW);
     desk.say("do say One whole sentence.");
