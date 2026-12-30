@@ -36,7 +36,7 @@ Save it as `gitui.toml` in the folder `~/.kalareach/plugins` (on Windows `%USERP
 kr plugins check ~/.kalareach/plugins
 ```
 
-A file with a mistake in it isn't used, and `kr plugins` says why. One that is right wins over ours for the commands that it names, so you can try a change before you send it in. If a program's plugin has code, your file can change only its name, its picture and how it is started.
+A file with a mistake in it isn't used, and `kr plugins` says why. One that is right takes the place of ours for the commands that it names. So if you want to change one of [ours](../programs), begin with a copy of it, and try it before you send it in. The plugins with code can't be replaced in this way. For those, a file with the name of the plugin, such as `claude.toml`, changes only the name, the picture and the Start button.
 
 Nothing in a file runs by itself, but its buttons type into your terminal. So read a file that you got from somebody else before you use it.
 
@@ -62,12 +62,13 @@ At the top:
 | `shows` | With these arguments it reads what you type, so your phone shows its screen | as `stays` |
 | `waits` | With these arguments it is there for you alone and never "working" | as `shows` |
 | `takes_value` | Options that take the next word as their value, such as `-p` | none |
-| `packages` | Folders of npm or an installer that hold only this program | none |
-| `folders` | Where it can be installed outside `PATH`, from your home folder | none |
+| `whole_words` | Its options are whole words behind one dash, such as `-version` | `false` |
+| `packages` | Folders of npm or an installer that hold only this program, by their whole names, such as `@maker/program` | none |
+| `folders` | Folders in your home folder where it can be installed outside `PATH`, such as `.local/tool/bin` | none |
 
 `kr` goes by the process that runs. For a program written in Python, Node.js or another such language that is the name of its script, with or without the ending. A shell script is only `sh` to it, so it can't have a plugin.
 
-There are a few more lines for programs that start others, such as `sudo`, `npx` and `tmux`. They are described with the [type of the manifest](../api/src/manifest.rs), and our files for those [three](../programs) use them.
+There are a few more lines for programs that start others, such as `sudo`, `npx`, `ssh` and `tmux`. They are described with the [type of the manifest](../api/src/manifest.rs), and our files for those four use them.
 
 `[start]` is its Start button:
 
@@ -85,6 +86,7 @@ There are a few more lines for programs that start others, such as `sudo`, `npx`
 | `cursor` | `false`: a tap doesn't move the cursor | `true` |
 | `edits` | `true`: a tap on another line moves the cursor there | `false` |
 | `quit` | The keys that leave the program | `<ctrl+d>` |
+| `stop` | The key that stops what it does, by its name alone, such as `esc`. `''`: your phone shows no Stop | `ctrl+c` |
 
 Each `[[button]]` needs an `id`, a `name` and `keys`. It can have a `hint` (what the button is in the terminal, such as `^O`), an `icon`, and `ask` or `pick` as above. Your phone remembers a pinned button by its id, so never change one that is in use.
 
@@ -92,10 +94,10 @@ The files in this repository can say more, such as which hooks an agent has. One
 
 ### Arguments
 
-`leaves`, `shows` and `waits` take a list of rules, and one that fits is enough. For `shows` and `waits`, `true` and `false` work too. This is from the file for `ssh`, where `ssh host` opens a shell for you and `ssh host make` runs one command:
+`leaves`, `shows` and `waits` take a list of rules, and one that fits is enough. For `shows` and `waits`, `true` and `false` work too. This is from the file for SQLite, where `sqlite3 my.db` waits for you, and `sqlite3 my.db 'select 1'` prints an answer and ends:
 
 ```toml
-shows = [{ has = ['-t', '-tt'] }, { words = 1 }]
+leaves = [{ words_over = 1 }, { has = ['-version', '-help'] }]
 ```
 
 All that a rule names has to be so:
@@ -104,7 +106,8 @@ All that a rule names has to be so:
 - `also`: and one of these.
 - `no`: and none of these.
 - `first`: the first argument is one of these.
-- `words`: there are no more words than this that aren't options.
+- `words`: there are no more words than this. Options don't count, and neither do their values if `takes_value` names them.
+- `words_over`: there are more words than this.
 - `shell_after`: the arguments end with a shell, as in `docker exec -it web sh`.
 
 ### Keys
@@ -202,7 +205,7 @@ crate-type = ["cdylib", "rlib"]
 kr-plugin.workspace = true
 ```
 
-`parrot/parrot.toml` is the manifest. It says the same things as a file without code, and three more: the `interface` that the plugin was written for, `events`, which lets it see the screen, and under `[allow]` what it needs. If the program has a key of its own for Stop, add `stop = 'esc'` to `[screen]`.
+`parrot/parrot.toml` is the manifest. It says the same things as a file without code, and three more: the `interface` that the plugin was written for, `events`, which lets it see the screen, and under `[allow]` what it needs.
 
 ```toml
 version = 2
