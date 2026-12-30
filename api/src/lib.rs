@@ -15,18 +15,20 @@
 //!   (typing, HTTP, a program, a stream, time) holds no other one up.
 //! - What goes on (a file that grows, a program's output, a socket) is a stream, and the module
 //!   takes from it, see [`Want::Next`]. Nothing that it didn't ask for piles up in it.
-//! - What one side doesn't know yet does no harm: a module gets `Unknown` for an event and drops
-//!   it. The host reads the number of a request before the rest and answers one that it can't read
-//!   with [`Error::NotAllowed`]. New fields have a default.
+//! - What one side doesn't know yet does no harm: every list of words has an `Unknown` for a new
+//!   one, and new fields have a default. The host reads the number of a request before the rest and
+//!   answers one that it can't read with [`Error::NotAllowed`]. The SDK does the same with a reply.
 //! - Nothing here is a promise that something is safe. Whether a person has to see a change before
 //!   they allow it, whether a key would buy something, whether a file is on another computer: the
 //!   host looks at that itself and no module can turn it off.
 //! - Nothing is typed or sent on a module's own account: all of it is for a wish of a person or for
 //!   a message that waits, see [`On`], and ends with it.
 //! - A module may end at any time: it did something wrong, `kr` was updated or started again. The
-//!   host then answers what is open ("not now" for a person, nothing for a hook) and starts it again
-//!   with what it saved last. Nothing is ever typed again because of that. A new version of a module
-//!   serves only instances that start after it came.
+//!   host starts it again with what it saved last. A person who waited hears "not now", or that
+//!   nobody knows if something was typed or sent already. A hook that waits stays, its ask stays on
+//!   the phones, and the next instance gets both again. Only once the host gives a module up does
+//!   such a hook print nothing, and the program asks at the computer. Nothing is ever typed again
+//!   because of all that. A new version of a module serves only instances that start after it came.
 //!
 //! What a sandbox can't do: a module that types for its program, answers its hooks or stands in for
 //! it can also say yes there. So the host runs the modules of KalaReach's own signed list, and
@@ -47,6 +49,11 @@ pub const INTERFACE: u32 = 1;
 
 /// Milliseconds since 1970.
 pub type Millis = u64;
+
+/// Stands on both sides of the note in a string that was cut: half of what was allowed from its
+/// start, `CUT`, the bytes of the whole string, a space, the first 16 hex digits of its SHA-256,
+/// `CUT`, the other half from its end. Two strings that were cut are the same if the notes are.
+pub const CUT: char = '\u{0}';
 
 /// One message: the length of the header as a `u32` (little endian), the header as JSON, and behind
 /// it bytes that don't belong into JSON: keys, a file, what a module saves.
@@ -155,8 +162,11 @@ pub struct Program {
     /// those of this process: the same conversation can be opened twice in one window.
     #[serde(default)]
     pub known: Vec<String>,
-    /// Every message of this plugin in this session that waits, was on its way or is held. Later
-    /// changes that the module didn't make come as [`Event::Waits`].
+    /// The messages that wait, were on their way or are held: its own, and those of processes that
+    /// have ended. One of those belongs to the first instance that takes it up, by [`Want::Wait`],
+    /// [`Want::Sending`], [`Want::Hold`], [`Want::Forget`] or typing for it, and nobody else can do
+    /// anything with it any more. Later changes that the module didn't make come as
+    /// [`Event::Waits`].
     #[serde(default)]
     pub waits: Vec<Waits>,
     /// The process is another one's, git's or ssh's, and this program draws in it: the host knew it
@@ -220,15 +230,18 @@ pub enum Event {
     Screen(Screen),
     Desk(Desk),
     Phones(Phones),
-    /// A person wants something. It has exactly one answer, [`Want::Did`], and there is a limit:
-    /// 40 seconds, then the phone hears that nobody knows.
+    /// A person wants something. It has exactly one answer, [`Want::Did`]. `by`: so long the phone
+    /// waits, 5 seconds for a button and 40 at most. After that the host has answered by itself, and
+    /// nothing is typed or sent for it any more: the person may have tapped again.
     Person {
         id: u64,
+        by: Millis,
         wish: Wish,
     },
     /// A hook of its program. The bytes of the event are the tail, as they came. One from a process
     /// that no instance follows comes first to the instance in front, and counts as taken, with all
-    /// later ones of that process, unless this one says [`Want::PassOn`] within a second.
+    /// later ones of that process, unless this one says [`Want::PassOn`] within a second. One that
+    /// waits comes again to the next instance, with the same id.
     Hook(Hook),
     /// The hook's process has printed the answer, or is gone without; `printed` is None where nobody
     /// can say which. An ask that belongs to it stays open for one more second, so that the module can
@@ -313,6 +326,8 @@ pub enum Reads {
     Lines,
     /// It doesn't show it. Nothing of a password ever goes to a module.
     Unshown,
+    #[serde(other)]
+    Unknown,
 }
 
 /// The person at the computer.
@@ -353,8 +368,9 @@ pub enum Wish {
         value: Option<String>,
     },
     /// Stop. The host has noted the time and holds what waits; what was asked for before it is not
-    /// typed any more. If the module says neither [`Want::Has`] nor [`Want::Did`] within 300 ms,
-    /// the host presses the key that the manifest names, or Ctrl+C.
+    /// typed any more, what is left of an earlier Stop too: go on with that for this one. If the
+    /// module doesn't say [`Want::Has`] within 300 ms, the host presses the key that the manifest
+    /// names, or Ctrl+C.
     Stop,
     /// Keys on what Conversation shows of a full screen. Only those that the manifest names in
     /// `[screen] takes`; the host types all others itself.
@@ -425,8 +441,9 @@ pub enum Want {
         person: u64,
         how: Did,
     },
-    /// "I am on it, and it takes longer": for a Stop, the host presses nothing, also not when the
-    /// module ends before its [`Want::Did`]. A second Esc can mean something else.
+    /// "I am on it", the first thing to say for a Stop. [`Reply::Yes`]: the host presses nothing for
+    /// it, also not when the module ends before its [`Want::Did`]. [`Reply::No`]: it was too late, the
+    /// host has pressed the key. Then press none, because a second Esc can mean something else.
     Has {
         person: u64,
     },
@@ -440,11 +457,15 @@ pub enum Want {
         #[serde(default)]
         at: Option<Millis>,
     },
-    /// From now on the program may have it. [`Reply::Done`] comes once the session's holder keeps
-    /// that, and whatever hands the message over (the Enter, a request) comes after it. An instance
-    /// that starts later sees [`Stands::Sent`] and looks for it in the conversation, and never sends
-    /// it a second time by itself. A Stop doesn't hold it: a program can have a queue of its own, and
-    /// only the module knows when it surely got it back.
+    /// From now on the program may have it. [`Reply::Yes`] comes once the session's holder keeps
+    /// that, and the request that hands the message over comes after it. [`Reply::No`]: it doesn't
+    /// wait any more. An instance that starts later sees [`Stands::Sent`] and looks for it in the
+    /// conversation, and never sends it a second time by itself. A Stop doesn't hold it: a program can
+    /// have a queue of its own, and only the module knows when it surely got it back.
+    ///
+    /// Where its words are typed ([`On::Message`]), the host does all of this by itself before the
+    /// first letter, and puts it back only if nothing was typed: else an end between the words and
+    /// the Enter would bring them a second time.
     Sending {
         item: String,
     },
@@ -476,8 +497,9 @@ pub enum Want {
         ask: String,
         how: Taken,
     },
-    /// What on the screen waits for a key, and no hook says so. The host shows it once it has stood
-    /// still for 1.2 s, takes one key for one picture, and types it itself. None: nothing waits.
+    /// What on the screen waits for a key, and no hook says so. The host compares the rows that the
+    /// card names and no others: it shows the card once they have stood still for 1.2 s, takes one
+    /// key for as long as they read the same, and types it itself. None: nothing waits.
     Card {
         card: Option<Card>,
     },
@@ -493,8 +515,8 @@ pub enum Want {
 
     // ---- Hooks
     /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends. Words
-    /// only after a person has answered the [`Ask`] of this hook; what needs nobody stands in the
-    /// manifest.
+    /// once, and only after [`Event::Answer`] for the [`Ask`] that names this hook: several can wait
+    /// at the same time, and a yes is for one of them. What needs nobody stands in the manifest.
     Print {
         hook: String,
     },
@@ -514,6 +536,8 @@ pub enum Want {
     },
     /// Keeps the tail for the next instance for this process, with all that was put before it. At
     /// most 1 MiB. Send it whenever something changed that reading again wouldn't bring back.
+    /// [`Reply::Done`] comes once the session's holder has it: wait for that before a key that can't
+    /// be taken back, such as the one that puts a draft aside.
     Save {
         format: u32,
     },
@@ -536,8 +560,8 @@ pub enum Want {
         most: u32,
     },
     /// A file that grows, from this byte on: [`Reply::Stream`]. It need not be there yet. The host
-    /// looks each `every` milliseconds. A string in a line of JSON that is longer than `cut` comes
-    /// cut, because a picture in a transcript has megabytes.
+    /// looks each `every` milliseconds. A string in a line of JSON that has more bytes than `cut`
+    /// comes cut, because a picture in a transcript has megabytes, see [`CUT`].
     Follow {
         path: String,
         #[serde(default)]
@@ -733,6 +757,8 @@ pub enum Stands {
     /// It was on its way when the last instance ended.
     Sent,
     Held,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -760,8 +786,10 @@ pub enum Taken {
 /// A dialog that the program draws.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Card {
+    /// The one in which its rows read as they should.
     pub picture: u64,
-    /// Those that belong to it, without pictures, empty ones and advertising.
+    /// Those that belong to it, without pictures, empty ones and advertising, and without one in
+    /// which something turns or counts: a key would never fit it.
     pub rows: Vec<u16>,
     /// Its question in a line.
     pub text: String,
@@ -780,9 +808,10 @@ pub enum On {
     /// Nothing is typed.
     #[default]
     Nobody,
-    /// This wish, until its [`Want::Did`] and for at most 40 seconds.
+    /// This wish, until its [`Want::Did`] or its `by`.
     Person { person: u64 },
-    /// This message, until it was taken, is held or forgotten.
+    /// This message, until it was taken, is held or forgotten. Its words are typed once: when it was
+    /// on its way already, only keys go in for it.
     Message { item: String },
     /// The answer to this ask, until its [`Want::Answered`].
     Answer { ask: String },
@@ -840,6 +869,7 @@ pub enum Typed {
     /// Nothing was typed.
     No { why: Not },
     /// Nobody can say. It may have been read.
+    #[serde(other)]
     Unknown,
 }
 
@@ -857,6 +887,8 @@ pub enum Not {
     Late,
     /// A key that would buy or agree to something for the person.
     Never,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -913,13 +945,12 @@ pub struct Written {
     pub at: Millis,
 }
 
-/// Its own program, with other arguments. The manifest lists which ones (`[run]`).
+/// Its own program, with other arguments: one of the lines in [`manifest::Allow::run`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Run {
     pub args: Vec<String>,
     pub folder: String,
-    pub set: BTreeMap<String, String>,
     /// `*` at the end stands for the rest of a name.
     pub unset: Vec<String>,
     pub within: u32,
@@ -935,8 +966,8 @@ pub struct Http {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub within: u32,
-    /// A string in the JSON of the answer, or in a line of it, that is longer comes cut, as with
-    /// [`Want::Follow`].
+    /// A string in the JSON of the answer, or in a line of it, that has more bytes comes cut, see
+    /// [`CUT`].
     pub cut: Option<u32>,
 }
 
@@ -1004,6 +1035,8 @@ pub enum Error {
     /// The stream, the hook, the ask or the process is gone.
     Gone,
     Failed,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1064,5 +1097,19 @@ mod tests {
             unpack::<Event>(&message),
             Some((Event::Reply { to: 7, reply: Reply::Unknown }, _))
         ));
+        let new = serde_json::json!({ "reply": "typed", "typed": "no", "why": "raining" });
+        assert!(matches!(
+            serde_json::from_value(new).unwrap(),
+            Reply::Typed(Typed::No { why: Not::Unknown })
+        ));
+        let new = serde_json::json!({ "reply": "failed", "error": "raining", "words": "" });
+        assert!(matches!(
+            serde_json::from_value(new).unwrap(),
+            Reply::Failed { error: Error::Unknown, .. }
+        ));
+        let new = serde_json::json!("raining");
+        assert_eq!(serde_json::from_value::<Reads>(new.clone()).unwrap(), Reads::Unknown);
+        assert_eq!(serde_json::from_value::<Stands>(new.clone()).unwrap(), Stands::Unknown);
+        assert_eq!(serde_json::from_value::<Why>(new).unwrap(), Why::Other);
     }
 }

@@ -157,6 +157,7 @@ pub enum Why {
     Unsupported,
     NothingThere,
     TooBig,
+    #[serde(other)]
     Other,
 }
 
@@ -205,8 +206,8 @@ pub struct Choice {
 /// Something that the program waits for a person to decide.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
-    /// Never used again for another one, and the same after a restart. The host puts the plugin's
-    /// name before it.
+    /// Never used again for another one, the same after a restart, and so long that no other plugin
+    /// has it. Phones and notifications get it as it is.
     pub id: String,
     /// Which one asks, if that isn't the program of the session: "Claude Code in shop".
     #[serde(default)]

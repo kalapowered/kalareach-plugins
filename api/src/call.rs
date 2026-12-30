@@ -7,6 +7,9 @@
 //! The main process asks them, and so does every short-lived `kr` that a shell or the installer
 //! starts: they need no main process.
 //!
+//! Nobody waits for one while it holds something that others need: the main process asks before it
+//! takes its lock, and before the key that puts a half-typed line aside.
+//!
 //! On Windows names have no letter case. A module gives them as they were written, and the host
 //! compares, also without `.exe`, `.cmd`, `.bat`, `.com` and `.ps1`.
 
@@ -27,7 +30,8 @@ pub enum Call {
     /// The line that goes to this folder.
     GoTo { shell: String, folder: String },
     /// How a session starts it. `env` has only the variables that the manifest names, because the
-    /// others can be keys. [`Answer::Launch`].
+    /// others can be keys. [`Answer::Launch`]. If this fails, the shell starts as a plain one,
+    /// without our lines: a new window always gets its prompt.
     Launch { os: Os, session: String, path: String, login: bool, env: BTreeMap<String, String> },
     /// What it printed says that it took none of the line: the words for the person.
     /// [`Answer::Maybe`].
@@ -49,7 +53,8 @@ pub enum Call {
         folders: BTreeMap<String, String>,
         env: BTreeMap<String, String>,
     },
-    /// The line that reads a start file again: `source ~/.zshrc`.
+    /// The line that reads a start file again: `source ~/.zshrc`. `file` is a word already, as somebody
+    /// types it.
     ReadAgain { shell: String, file: String },
 
     // ---- To the plugin of an agent or a program
@@ -90,8 +95,12 @@ pub enum Answer {
     Aliases {
         aliases: Vec<Alias>,
     },
+    /// `signs`: one of these is there when the person uses this shell, although it isn't the one that
+    /// the system starts for them: `~/.config/fish`.
     StartFiles {
         files: Vec<StartFile>,
+        #[serde(default)]
+        signs: Vec<String>,
     },
     /// Not a question for this plugin, or a new one.
     #[serde(other)]
@@ -134,8 +143,8 @@ pub struct Alias {
 /// needs no plugin. What a person has in them never comes to a module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartFile {
-    /// The first that is there, because a shell can read only one of them. If none is, the first is
-    /// made.
+    /// The line goes into the first that is there, because a shell can read only one of them, and out
+    /// of all the others. If none is there, the first is made.
     pub paths: Vec<String>,
     pub line: String,
     /// What else a file needs that we make: `[ -f ~/.bashrc ] && . ~/.bashrc`.

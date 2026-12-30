@@ -8,6 +8,11 @@
 //!
 //! A host skips what it doesn't know here, so that a file can say something new and still serve
 //! those of before. Only half a [`Rule`] would be another rule: such a file isn't read at all.
+//!
+//! All of it counts only in a file of KalaReach's signed list. A person's own, which any program of
+//! theirs can write, says how a program is found, started and typed into: `name`, `icon`, `order`,
+//! `program` without `checkouts`, `start`, `button` and `screen`. One that says more isn't read, and
+//! `kr` says why.
 
 use crate::Os;
 use crate::talk::Choice;
@@ -228,10 +233,20 @@ pub struct Shell {
     pub aside_keys: BTreeMap<String, String>,
     /// Its prompt never reads line by line.
     pub edits: bool,
+    /// What it asks with (y/n) is answered with Enter.
+    pub answers_with_enter: bool,
     /// What before a word skips an alias.
     pub past_alias: String,
     /// The variables that its questions get, because the others can be keys: `PROMPT`, `ZDOTDIR`.
     pub env: Vec<String>,
+    /// Variables that often aren't exported, and the arguments with which the shell prints one:
+    /// `ZDOTDIR` in `.zshenv`. The host asks if it isn't set, waits 5 seconds, and takes what stands
+    /// behind the last zero byte, because the start file can print too. Its questions get it like
+    /// those of `env`.
+    pub tells: BTreeMap<String, Vec<String>>,
+    /// They run in every new window, so they come only with `kr` itself, which was tried with them on
+    /// clean computers. A newer version of the plugin in the signed list is taken when its scripts are
+    /// the ones that this `kr` has. Otherwise it waits for the `kr` that brings them.
     pub scripts: Vec<OwnFile>,
 }
 
@@ -404,7 +419,8 @@ pub struct Hooks {
     pub tell: Vec<String>,
     /// These wait for an answer, a day if need be. All others wait 3 seconds for "I have it".
     pub wait: Vec<String>,
-    /// Answers that need nobody.
+    /// Answers that need nobody, printed once the main process has the event. Never for one that
+    /// waits: such a file isn't read.
     pub fixed: Vec<Fixed>,
 }
 
@@ -429,7 +445,9 @@ pub struct Session {
 }
 
 /// A placeholder in it is always a whole word, and the host fills it as the file's reader needs it:
-/// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. `{kr}` is the
+/// in the script of a shell with that shell's answer to [`crate::call::Call::Quote`]. Which shell
+/// that is says the ending of [`OwnFile::path`], if it is one of the plugin's kinds (`start.sh`), else
+/// the plugin's own: `~/.profile` and what it loads are read by bash and by sh. `{kr}` is the
 /// program, `{root}` is `~/.kalareach`, and `{hides}` are the commands and variables of
 /// [`Session::hide`] of all plugins.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -452,7 +470,7 @@ pub struct OwnFile {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StandInRules {
-    /// The plain name of the command.
+    /// The plain name of the command, one of [`Program::commands`].
     pub command: String,
     /// Only to change its variables ([`Session::hide`]): the module isn't asked.
     pub only_env: bool,
@@ -479,8 +497,9 @@ pub struct Allow {
     pub read: Vec<String>,
     /// This in the folder of the session and in every one above it: `.claude/commands`.
     pub above: Vec<String>,
-    /// First words with which it may start its own program again.
-    pub run: Vec<String>,
+    /// What may stand behind the command when it starts its own program again, word for word:
+    /// `["--version"]`. Free words could carry a prompt or an option that runs something.
+    pub run: Vec<Vec<String>>,
     /// HTTP to ports of its own program on this computer.
     pub http: bool,
     /// Megabytes. At most 256.

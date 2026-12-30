@@ -8,9 +8,8 @@
 //! ends processes, keeps the terminal's modes, watches over us with a second process, passes
 //! signals on and gives the exit code. If the module is missing, fails, or hasn't said [`Act::Go`]
 //! within 10 seconds, the host becomes the plain program with the arguments as the person gave
-//! them, once. The module can ask for the same with [`Act::Plain`] until its screen has come through
-//! for the first time. After that a failure ends the screen, puts the terminal back and says how to
-//! go on.
+//! them, once. The module can ask for the same with [`Act::Plain`] until its first [`Act::Later`].
+//! After that a failure ends the screen, puts the terminal back and says how to go on.
 //!
 //! It never comes to a module at all when the manifest already says that the words only print
 //! something, outside a session, without a terminal, or while KalaReach is off.
@@ -53,15 +52,16 @@ pub struct StandIn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    /// Become the plain program. Until the screen has connected or sent a request once. The host ends
-    /// what was started and puts the terminal right first.
+    /// Become the plain program. Only until the first [`Act::Later`]. The host ends what was started
+    /// and puts the terminal right first.
     Plain,
     /// "I am working on it": ends the 10 seconds.
     Go,
-    /// One line for the person. Before the screen runs, or after it.
+    /// One line for the person, while no screen runs. One from before the first screen, "Starting
+    /// Codex ...", goes away again when something else comes.
     Say { text: String },
-    /// Starts its program in the background, with pipes, in a group of its own, tied to our life. One
-    /// at a time: the last one is ended first. One that breaks takes its group with it. One that ends
+    /// Starts its program in the background, with pipes, without a terminal, tied to our life. One at
+    /// a time: the last one is ended first. One that breaks takes its group with it. One that ends
     /// because we closed its input may leave something running: a web server that the agent started.
     Serve { args: Vec<String>, set: BTreeMap<String, String>, unset: Vec<String>, frames: Frames },
     /// Closes its input, and 2 seconds later ends it with its group. `leave`: only the first of the
@@ -113,9 +113,11 @@ pub enum Act {
         around: Option<(String, String)>,
     },
     /// How to go on by hand, should this module fail later: "To go on with this conversation later,
-    /// run: codex resume 0b1c". The host says it then. It also says that the screen has come through,
-    /// so a module with a proxy sends it at the first request of its screen, with `None` while there
-    /// is nothing to go on with.
+    /// run: codex resume 0b1c". The host says it then.
+    ///
+    /// From the first one on, the plain program can't have the person's words any more, because they
+    /// may have been said. So send it before you pass on anything that can carry them, with `None`
+    /// while there is nothing to go on with.
     Later { text: Option<String> },
     /// The tail, one line of JSON, to the instance that follows this program in the main process. On
     /// the socket `run/<plugin>/<group>` there is nothing around it. What was told before the end
@@ -154,8 +156,12 @@ pub enum Happened {
     /// A message of a side: the tail. One over 256 KiB comes shortened (`short`) and is still JSON:
     /// long strings are cut at 1 KiB, and of a long list only the last 8 entries are there. `id` is
     /// the JSON of its id: `7`, `"kr-1"`.
+    ///
+    /// `of`: the connection that it came on, or for the server the request that started it, so that
+    /// nobody takes what the last one still said for a word of the new one.
     Message {
         from: Side,
+        of: u64,
         message: u64,
         id: Option<String>,
         method: Option<String>,
@@ -178,10 +184,12 @@ pub enum Happened {
         #[serde(default)]
         headers: Vec<(String, String)>,
     },
-    /// The server or the screen has ended by itself. 128 and the signal's number if one ended it, 130
+    /// The server or the screen has ended by itself: the one that the request `of` started, because
+    /// another one can have taken its place by now. 128 and the signal's number if one ended it, 130
     /// for Ctrl+C.
     Ended {
         side: Side,
+        of: u64,
         code: i32,
     },
     /// The main process follows us now, or again. Say everything it has to know. It can come before
