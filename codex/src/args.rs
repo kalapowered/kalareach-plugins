@@ -135,6 +135,18 @@ fn option(text: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The option of a running Codex's command line because of which it runs without us, for the note
+/// that says so. The words before it may be those of the node that runs it.
+pub fn alone_for(args: &[String]) -> Option<&str> {
+    let words = || args.iter().map(String::as_str).take_while(|&word| word != "--");
+    let options = || words().filter(|word| word.starts_with('-')).map(|word| option(word).0);
+    let prints = ["-h", "--help", "-V", "--version"];
+    let old = words().any(|word| matches!(word, "resume" | "fork"));
+    options()
+        .find(|name| NOT_OURS.contains(name) && !prints.contains(name))
+        .or_else(|| options().find(|name| old && PERMISSIONS.contains(name)))
+}
+
 /// Nothing when Codex has to run as it is.
 pub fn plan(args: &[String]) -> Option<Plan> {
     let mut plan = Plan::default();
@@ -232,12 +244,53 @@ pub fn plan(args: &[String]) -> Option<Plan> {
     Some(plan)
 }
 
+/// Whether these words open Codex's screen, with us or without.
+pub fn opens(words: &[String]) -> bool {
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let (name, inline) = option(word);
+        match word.as_str() {
+            "--" => return true,
+            "-h" | "--help" | "-V" | "--version" => return false,
+            word if !word.starts_with('-') || word == "-" => return !OTHER.contains(&word),
+            _ if inline.is_none() && VALUED.contains(&name) => {
+                words.next();
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Whether these words only set something, so that `resume` and a conversation can follow them and
+/// we can still stand in. `wrapped`: they go to a program that starts Codex, and may begin with words
+/// of its own.
+pub fn only_settings(words: &[String], wrapped: bool) -> bool {
+    let own = words.iter().take_while(|word| wrapped && !word.starts_with(['-', '/'])).count();
+    let words = &words[own..];
+    let says_nothing = plan(words).is_some_and(|plan| plan.screen == plan.options);
+    let resumes = [words, &["resume".to_owned(), "conversation".to_owned()]].concat();
+    says_nothing && plan(&resumes).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn of(line: &str) -> Option<Plan> {
         plan(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_manifest_names_every_command_without_a_screen() {
+        let manifest: toml::Table = toml::from_str(crate::plugin().manifest).unwrap();
+        let rules = manifest["program"]["leaves"].as_array().unwrap().iter();
+        let words = rules.flat_map(|rule| rule.as_table().unwrap().values());
+        let words = words.flat_map(|words| words.as_array().unwrap());
+        let named: Vec<&str> = words.filter_map(toml::Value::as_str).collect();
+        for other in OTHER.iter().filter(|other| **other != "agents") {
+            assert!(named.contains(other), "{other}");
+        }
     }
 
     #[test]
@@ -262,6 +315,32 @@ mod tests {
             "resume --help",
         ] {
             assert!(of(line).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn names_the_option_that_keeps_it_to_itself() {
+        let of = |line: &str| {
+            let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            alone_for(&args).map(str::to_owned)
+        };
+        assert_eq!(of("node /opt/bin/codex -p work").as_deref(), Some("-p"));
+        assert_eq!(of("codex -pwork fix it").as_deref(), Some("-p"));
+        assert_eq!(of("codex --add-dir=../x").as_deref(), Some("--add-dir"));
+        assert_eq!(of("codex resume --last -a never").as_deref(), Some("-a"));
+        for line in ["codex", "codex -a never", "codex resume abc", "codex -- -p", "codex -V"] {
+            assert_eq!(of(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn tells_a_screen_from_a_command() {
+        let words = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        for line in ["", "resume --last", "-m exec fix it", "-p work", "-- exec", "execute it"] {
+            assert!(opens(&words(line)), "{line}");
+        }
+        for line in ["exec fix", "-c a=1 login", "--version", "-m gpt --help"] {
+            assert!(!opens(&words(line)), "{line}");
         }
     }
 

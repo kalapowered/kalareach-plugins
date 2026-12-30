@@ -17,6 +17,7 @@ crate-type = ["cdylib", "rlib"]
 kr-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+shlex = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [lints]

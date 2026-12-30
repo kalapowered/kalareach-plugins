@@ -12,11 +12,17 @@ checkouts = [".codex/worktrees"]
 leaves = [{ has = ["exec"] }]
 slow = true
 
+[screen]
+events = true
+# For a Codex that isn't followed. Ctrl+C at its empty box closes it.
+stop = "esc"
+
 [stand_in]
 command = "codex"
 env = ["CODEX_HOME"]
 
 [allow]
+types = true
 config = { CODEX_HOME = "~/.codex" }
 read = ["config.toml"]
 
