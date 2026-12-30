@@ -219,7 +219,7 @@ fn a_stand_in_passes_on_what_its_sides_say() {
                 continue;
             };
             let to = if from == Side::Server { Side::Screen } else { Side::Server };
-            stand_in::tell(Act::Pass { message, to, id, around: None }, &[]);
+            stand_in::tell(Act::Pass { message, to, conn: None, id, around: None }, &[]);
             stand_in::tell(Act::Tell, method.unwrap_or_default().as_bytes());
         }
     }
@@ -233,4 +233,34 @@ fn a_stand_in_passes_on_what_its_sides_say() {
     assert!(matches!(&pass.0, Act::Pass { message, to: Side::Server, id: Some(id), .. }
         if *message == hello && id == "1"));
     assert_eq!(tell.1, b"hello");
+}
+
+#[test]
+fn a_late_reply_never_reaches_the_next_screen() {
+    async fn task(mut started: Started) {
+        let mut screens = Vec::new();
+        while let Some(event) = started.events.next().await {
+            let Event::StandIn(happened, _) = event else { continue };
+            match happened {
+                Happened::Connected { conn, .. } => screens.push(conn),
+                Happened::Told => {
+                    for conn in &screens {
+                        let to = Side::Screen;
+                        let sent = stand_in::act(Act::Send { to, conn: Some(*conn) }, b"{}").await;
+                        assert_eq!(sent.is_ok(), conn == screens.last().unwrap());
+                        says(format!("{:?}", sent.map_err(|failed| failed.error))).await;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let plugin = Plugin { start: |started| begin(task(started)), call: no_calls };
+    let mut kr = Kr::in_place(plugin, testing::stand_in("small", &[])).start();
+    let first = kr.screen_connects();
+    let second = kr.screen_connects();
+    assert_ne!(first, second);
+    kr.happened(Happened::Told, b"go");
+    assert!(matches!(&kr.acts[..], [(Act::Send { conn: Some(conn), .. }, _)] if *conn == second));
+    assert_eq!(said(&kr), "Ok(())");
 }

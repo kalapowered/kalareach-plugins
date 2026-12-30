@@ -112,6 +112,9 @@ pub struct Kr {
     may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
     joined: Option<u64>,
+    /// The connections of a stand-in.
+    screen_is: Option<u64>,
+    main_is: Option<u64>,
     /// Those that wait, with what the program gave them.
     hooks: Vec<(Hook, Vec<u8>)>,
     next_typed: VecDeque<Typed>,
@@ -221,6 +224,8 @@ impl Kr {
             may_print: HashSet::new(),
             streams: BTreeMap::new(),
             joined: None,
+            screen_is: None,
+            main_is: None,
             hooks: Vec::new(),
             next_typed: VecDeque::new(),
             on_type: Box::new(|_, _| {}),
@@ -581,6 +586,30 @@ impl Kr {
         self.count
     }
 
+    /// A screen connects with the stand-in, in the place of the last one. Gives its number.
+    pub fn screen_connects(&mut self) -> u64 {
+        self.count += 1;
+        self.screen_is = Some(self.count);
+        self.happened(Happened::Connected { conn: self.count, pid: 4243 }, &[]);
+        self.count
+    }
+
+    /// The main process follows the stand-in, or follows it again. Gives its number.
+    pub fn main_joins(&mut self) -> u64 {
+        self.count += 1;
+        self.main_is = Some(self.count);
+        self.happened(Happened::Joined { conn: self.count }, &[]);
+        self.count
+    }
+
+    fn connection(&self, side: Side) -> Option<u64> {
+        match side {
+            Side::Screen => self.screen_is,
+            Side::Main => self.main_is,
+            Side::Server => None,
+        }
+    }
+
     /// Something else that a stand-in hears of.
     pub fn happened(&mut self, happened: Happened, tail: &[u8]) {
         self.event(Event::StandIn(happened), tail);
@@ -928,6 +957,11 @@ impl Kr {
                         // What was opened by then stays open, and only its owner closes it.
                         && !matches!(reply, Reply::Stream { .. }))
                 });
+            }
+            Want::StandIn(
+                Act::Send { to, conn: Some(conn) } | Act::Pass { to, conn: Some(conn), .. },
+            ) if self.connection(to) != Some(conn) => {
+                self.fail(id, Error::Gone, "that connection has ended");
             }
             Want::StandIn(act) => {
                 self.acts.push((act, tail));
