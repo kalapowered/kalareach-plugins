@@ -173,6 +173,7 @@ pub struct Kr {
     /// Those that wait, with what the program gave them.
     hooks: Vec<(Hook, Vec<u8>)>,
     next_typed: VecDeque<Typed>,
+    before_typed: Option<Box<dyn FnOnce(&mut Screen)>>,
     on_type: OnType,
     on_run: OnRun,
     on_http: OnHttp,
@@ -330,6 +331,7 @@ impl Kr {
             main_is: None,
             hooks: Vec::new(),
             next_typed: VecDeque::new(),
+            before_typed: None,
             on_type: Box::new(|_, _| {}),
             on_run: Box::new(|run, _| panic!("the test has no answer to {run:?}")),
             on_http: Box::new(|http, _| panic!("the test has no answer to {http:?}")),
@@ -906,6 +908,12 @@ impl Kr {
     /// What comes of the next thing that is typed. The program doesn't get it, unless it is `Read`.
     pub fn next_typed(&mut self, typed: Typed) {
         self.next_typed.push_back(typed);
+    }
+
+    /// What the program draws in the moment before the next keys go in, too late for the plugin to
+    /// have seen it.
+    pub fn before_typed(&mut self, draws: impl FnOnce(&mut Screen) + 'static) {
+        self.before_typed = Some(Box::new(draws));
     }
 
     /// A stand-in hears a message of its server or its screen. Gives its number.
@@ -1573,6 +1581,10 @@ impl Kr {
         );
         if how.on == On::Stop {
             assert_eq!(self.stop_key(), tail, "only the key that stops it, `stop` of [screen]");
+        }
+        if let Some(draws) = self.before_typed.take() {
+            draws(&mut self.screen);
+            self.send_screen();
         }
         if let Some(why) = self.may_not(how) {
             return Typed::No { why };

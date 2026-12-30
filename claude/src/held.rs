@@ -11,7 +11,7 @@ use crate::shown::{On, Screen, Turn, Wished};
 use crate::transcript::Typed;
 use crate::{say, screen};
 use kr_plugin::api::talk::Why;
-use kr_plugin::api::{Did, Message};
+use kr_plugin::api::{Did, Message, Not};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::time::{Duration, Instant, now, sleep};
 use kr_plugin::{Cx, no, spawn};
@@ -58,6 +58,8 @@ enum Stopped {
     GoesOn,
     /// Claude Code isn't in front.
     Gone,
+    /// It draws so much that no look fits, and nothing was pressed yet.
+    Unpressed,
     /// Something else is on the screen.
     Elsewhere(&'static str),
 }
@@ -91,6 +93,22 @@ pub struct Row {
     pub later: bool,
 }
 
+/// A message as the follower knows it while it is typed.
+pub struct Told<'a> {
+    me: &'a Follower,
+    serial: u64,
+}
+
+impl Told<'_> {
+    /// Whether all its words are in and only Enter is missing. Kept once this returns, so that a
+    /// later instance never presses it for half a message, nor a second time.
+    pub async fn whole(&self, whole: bool) {
+        let (heard, told) = oneshot::channel();
+        tell(self.me, Msg::Whole { serial: self.serial, whole, heard });
+        let _ = told.await;
+    }
+}
+
 /// Types a phone's message, told to the follower first, so that it knows it when Claude Code
 /// writes it down.
 pub async fn type_told(
@@ -111,11 +129,25 @@ pub async fn type_told(
     let (heard, told) = oneshot::channel();
     tell(me, Msg::Typing(typed, heard));
     let _ = told.await;
-    let said = say::message(screen, text, files, how).await;
+    let submitted = screen.submitted();
+    let said = say::message(screen, Some(&Told { me, serial }), text, files, how).await;
     let in_box = match said {
         Said::Sent => {
             tell(me, Msg::Sent { serial, command });
             return said;
+        }
+        Said::Entered => {
+            // That Stop first waits until this is written down, to end it too.
+            screen.let_go();
+            let end = Instant::now() + ENDS;
+            while Instant::now() < end {
+                let submitted = screen.has_submitted(&say::tail(text), submitted);
+                if submitted || !look(me).await.coming {
+                    return Said::Sent;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            true
         }
         // A held message would be there twice, and one that was stopped isn't wanted, so the box is
         // emptied of it where that is sure.
@@ -123,7 +155,7 @@ pub async fn type_told(
         Said::Stopped => !say::take_out(screen, how.idle).await,
         _ => false,
     };
-    let again = later && matches!(said, Said::Held | Said::Desk);
+    let again = later && matches!(said, Said::Held | Said::Desk | Said::Late);
     tell(me, Msg::Unsent { serial, in_box, again });
     said
 }
@@ -200,7 +232,8 @@ async fn has_work(screen: &Screen, me: &Follower, by: By, first: bool) -> bool {
             return false;
         }
         // Twice in a row, such as from two phones, is too much where it isn't sure.
-        let unsure = first && !now.just && (!now.rests || !screen::input(&screen.rows()));
+        let unsure = !now.rests || now.coming || !screen::input(&screen.rows());
+        let unsure = first && !now.just && unsure;
         if now.works || now.begun.is_some() || unsure {
             return true;
         }
@@ -334,10 +367,12 @@ async fn stop_all(
             }
         } else if !key && !has_work(screen, me, by, first).await {
             After::Rests
-        } else if screen.press(ESC).await {
-            after_esc(screen, me, over, &now, was.as_deref()).await
         } else {
-            break Stopped::Gone;
+            match screen.press_as_seen(ESC).await {
+                Ok(()) => after_esc(screen, me, over, &now, was.as_deref()).await,
+                Err(Not::Screen | Not::Late) if first => break Stopped::Unpressed,
+                Err(_) => break Stopped::Gone,
+            }
         };
         (first, pressed, most) = (false, false, most - 1);
         now = look(me).await;
@@ -377,6 +412,7 @@ impl Follow {
             && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
         if by != By::Itself && !closes {
             self.stops += 1;
+            self.screen.halts.set(self.stops);
             self.halted |= self.working.is_some() || !self.asks.is_empty();
             self.drop_waiting(UNTAKEN);
             self.hold_later();
@@ -417,6 +453,7 @@ impl Follow {
             let Some(wish) = wish else { return };
             wish.say(match stopped {
                 Stopped::Rests => Did::Done,
+                Stopped::Unpressed => Did::Plain,
                 Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
                 Stopped::Gone => no(Why::Gone, "Claude Code isn't in front now."),
                 Stopped::Elsewhere(why) => no(Why::NotNow, why),
@@ -502,7 +539,7 @@ async fn claimed(cx: &Cx, screen: &Turn, me: &Follower, row: Row, stops: u64) ->
 /// What the instance before this one was typing as it ended, and Claude Code hasn't written down.
 async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
     for typed in left {
-        let Typed { serial, id, words, conversation, desk, at, .. } = typed;
+        let Typed { serial, id, words, conversation, desk, at, whole, .. } = typed;
         let ours = |now: &Now| {
             let there = screen.desk();
             let quiet = there.keys == desk && there.last.is_none_or(|last| last <= at);
@@ -520,7 +557,8 @@ async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
         };
         let said = match (screen.turn(On::Message { item }).await, now_of(&me).await) {
             (Some(screen), Some(now)) if now.elsewhere.is_none() => {
-                say::finish(&screen, &words, now.idle, ours(&now)).await
+                let told = whole.then_some(Told { me: &me, serial });
+                say::finish(&screen, &words, now.idle, ours(&now), told).await
             }
             _ => Said::Held,
         };
@@ -528,7 +566,10 @@ async fn finish(screen: Screen, me: Follower, left: Vec<Typed>) {
             &me,
             match said {
                 Said::Sent => Msg::Sent { serial, command: words.starts_with(['/', '!']) },
-                _ => Msg::Unsent { serial, in_box: said == Said::Kept, again: false },
+                _ => {
+                    let in_box = matches!(said, Said::Kept | Said::Entered);
+                    Msg::Unsent { serial, in_box, again: false }
+                }
             },
         );
     }

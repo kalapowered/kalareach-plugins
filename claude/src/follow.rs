@@ -98,6 +98,9 @@ pub enum Msg {
     NotAsked(String),
     /// What a phone sends now, told before it is typed.
     Typing(Typed, oneshot::Sender<()>),
+    /// Whether all words of what a phone sends are in the prompt and wait for Enter, told before that
+    /// is pressed.
+    Whole { serial: u64, whole: bool, heard: oneshot::Sender<()> },
     /// Claude Code didn't take it. A held message is held again, unless its words may still be in
     /// the box at the desk.
     Unsent {
@@ -669,6 +672,14 @@ impl Follow {
                 self.reading.typed.retain(|typed| waits(typed) || typed.at > old);
                 self.reading.typed.push(typed);
                 self.submitted = now();
+                self.keep();
+                let _ = heard.send(());
+            }
+            Msg::Whole { serial, whole, heard } => {
+                let mut typed = self.reading.typed.iter_mut();
+                if let Some(typed) = typed.find(|typed| typed.serial == serial) {
+                    typed.whole = whole;
+                }
                 self.keep();
                 let _ = heard.send(());
             }

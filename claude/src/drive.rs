@@ -49,7 +49,7 @@ async fn closed(screen: &Turn, worked: Option<()>) -> Option<()> {
 
 /// Opens a picker by its command.
 async fn open(screen: &Turn, command: &str, at: How) -> Option<()> {
-    let said = say::message(screen, command, &[], at).await;
+    let said = say::message(screen, None, command, &[], at).await;
     matches!(said, Said::Sent).then_some(())
 }
 

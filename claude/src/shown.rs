@@ -23,6 +23,8 @@ const SPARE: Duration = Duration::from_secs(1);
 pub const PICTURE: Duration = Duration::from_millis(40);
 /// How long a key waits for a moment in which the rows that it is for stand still.
 const STILL: Duration = Duration::from_secs(2);
+/// The same for a key that stops it: after that `kr` presses it without a look.
+const STOPS: Duration = Duration::from_millis(500);
 /// How long Claude Code may take to draw a key that somebody pressed at the desk, in milliseconds.
 const DRAWS: u64 = 250;
 /// Words up to this length go in at one go, so that a key at the desk comes before or after them.
@@ -57,6 +59,8 @@ pub struct Screen {
     submitted: Rc<RefCell<(u64, String)>>,
     /// Claude Code has ended.
     pub ended: Rc<Cell<bool>>,
+    /// How often a person has stopped it. What was being typed then lets go of the keyboard.
+    pub halts: Rc<Cell<u64>>,
     /// Held while something is typed, so that two things never mix.
     typing: Arc<Mutex<()>>,
 }
@@ -69,6 +73,7 @@ impl Screen {
             last: Rc::default(),
             submitted: Rc::default(),
             ended: Rc::default(),
+            halts: Rc::default(),
             typing: Arc::default(),
         }
     }
@@ -144,10 +149,12 @@ impl Screen {
     }
 
     async fn turn_by(&self, on: On, by: Option<Instant>) -> Option<Turn> {
+        let halts = self.halts.get();
         let ours = Arc::clone(&self.typing).lock_owned().await;
         let left = by.map_or(TURN, |by| by.saturating_duration_since(Instant::now()).min(TURN));
         let keyboard = self.cx.keyboard(left).await?;
-        Some(Turn { screen: self.clone(), on, by, stops: false, _keyboard: keyboard, _ours: ours })
+        let (screen, keyboard) = (self.clone(), RefCell::new(Some((keyboard, ours))));
+        Some(Turn { screen, on, by, halts, stops: false, keyboard })
     }
 }
 
@@ -156,10 +163,11 @@ pub struct Turn {
     screen: Screen,
     on: On,
     by: Option<Instant>,
+    /// How often it had been stopped when this was asked for.
+    halts: u64,
     /// These keys stop Claude Code, and wait for nobody.
     stops: bool,
-    _keyboard: Keyboard,
-    _ours: OwnedMutexGuard<()>,
+    keyboard: RefCell<Option<(Keyboard, OwnedMutexGuard<()>)>>,
 }
 
 impl Deref for Turn {
@@ -176,8 +184,27 @@ impl Turn {
         Turn { stops: true, ..self }
     }
 
+    /// A person has pressed Stop since, and that one waits for the keyboard.
+    pub fn is_stopped(&self) -> bool {
+        !self.stops && self.halts != self.screen.halts.get()
+    }
+
+    /// Lets a Stop have the keyboard, where nothing more is typed for this one.
+    pub fn let_go(&self) {
+        self.keyboard.take();
+    }
+
+    /// Waits until the screen shows what somebody has typed at the desk so far, or goes on after a
+    /// while where they don't pause.
+    pub async fn drawn(&self) {
+        let end = Instant::now() + STILL;
+        while !is_drawn(self.cx.desk()) && Instant::now() < end && !self.is_stopped() {
+            sleep(PICTURE).await;
+        }
+    }
+
     /// Looks at the screen until it says something, and gives that. For no longer than `most`, and
-    /// never so long that nothing could be typed after it.
+    /// never so long that nothing could be typed after it, or that a Stop waits for it.
     pub async fn seen<T>(
         &self,
         most: Duration,
@@ -189,7 +216,7 @@ impl Turn {
             if let Some(found) = look(&self.rows()) {
                 return Some(found);
             }
-            if Instant::now() > end {
+            if Instant::now() > end || self.is_stopped() {
                 return None;
             }
             sleep(PICTURE).await;
@@ -204,9 +231,14 @@ impl Turn {
     /// Types keys for this Claude Code and nothing else, for what it shows now. False once it reads
     /// no more: what it hadn't read is gone then, and no shell behind it gets it.
     pub async fn press(&self, keys: &[u8]) -> bool {
+        self.press_as_seen(keys).await.is_ok()
+    }
+
+    /// The same, with why it wasn't typed.
+    pub async fn press_as_seen(&self, keys: &[u8]) -> Result<(), Not> {
         // One key at the desk opens the list of conversations, where these mean something else.
         let list = screen::list(&self.rows());
-        self.press_on(keys, |rows| screen::list(rows) == list).await.is_ok()
+        self.press_on(keys, |rows| screen::list(rows) == list).await
     }
 
     /// The same, as long as this is so. It is looked at once more in the step in which the key is
@@ -231,12 +263,16 @@ impl Turn {
     }
 
     /// Types it in a moment in which the screen shows all that somebody has typed at the desk: what
-    /// was looked at would be something else otherwise.
+    /// was looked at would be something else otherwise. And only for the very picture that was looked
+    /// at: a dialog can open above a prompt that stays as it is.
     async fn type_as(&self, bytes: &[u8], how: &Type, so: impl Fn(&[String]) -> bool) -> Typed {
         let mut screens = self.cx.screens();
-        let end = Instant::now() + STILL;
+        let end = Instant::now() + if self.stops { STOPS } else { STILL };
         let mut before = None;
         loop {
+            if self.is_stopped() {
+                return Typed::No { why: Not::Stopped };
+            }
             screens.mark_unchanged();
             let desk = self.cx.desk();
             let rows = self.rows();
@@ -244,10 +280,7 @@ impl Turn {
                 return Typed::No { why: Not::Screen };
             }
             let mut only = self.stands(&rows);
-            let drawn = desk.last.is_none_or(|last| {
-                // None: the clock was put back since.
-                now().checked_sub(last).is_none_or(|since| since >= DRAWS)
-            });
+            let drawn = is_drawn(desk);
             let last = Instant::now() >= end;
             // A mouse that moves counts as typed too. It has changed nothing here in all this time.
             let still = *before.get_or_insert_with(|| only.rows.clone()) == only.rows;
@@ -261,10 +294,12 @@ impl Turn {
             }
             let guarded = !self.stops && !calm && (!how.words || bytes.len() <= AT_ONCE);
             only.desk = guarded.then_some(desk.keys);
+            // Where Claude Code draws faster than this computer looks, the rows have to do at last.
+            only.picture = (!self.stops && !last).then(|| self.picture());
             let how = Type { on: self.on.clone(), only, ..how.clone() };
             match self.cx.type_if(bytes, how).await {
                 Typed::No { why: Not::Desk } if !last => sleep(PICTURE).await,
-                Typed::No { why: Not::Screen } if comes(&mut screens, end).await => {}
+                Typed::No { why: Not::Screen } if !last => comes(&mut screens, end).await,
                 typed => return typed,
             }
         }
@@ -277,9 +312,17 @@ impl Turn {
     }
 }
 
-/// The screen isn't as it was when a key was asked for, so a newer picture is on its way. False if
-/// none comes in time.
-async fn comes(screens: &mut watch::Receiver<Arc<View>>, end: Instant) -> bool {
+/// Whether the screen shows the last key of the desk by now.
+fn is_drawn(desk: Desk) -> bool {
+    // None: the clock was put back since.
+    let since = |last| now().checked_sub(last);
+    desk.last.is_none_or(|last| since(last).is_none_or(|since| since >= DRAWS))
+}
+
+/// The screen isn't as it was when a key was asked for, so a newer picture is on its way.
+async fn comes(screens: &mut watch::Receiver<Arc<View>>, end: Instant) {
     let left = end.saturating_duration_since(Instant::now());
-    timeout(left, screens.changed()).await.is_ok_and(|changed| changed.is_ok())
+    if !matches!(timeout(left, screens.changed()).await, Ok(Ok(()))) {
+        sleep(PICTURE).await;
+    }
 }

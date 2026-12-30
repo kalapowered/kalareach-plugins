@@ -44,6 +44,9 @@ pub struct Typed {
     pub conversation: Option<String>,
     #[serde(default)]
     pub desk: u64,
+    /// All of its words are in the prompt, and nobody has pressed Enter on them yet.
+    #[serde(default)]
+    pub whole: bool,
     /// A command that Claude Code took. It may write that down under another name, or not at all.
     #[serde(default)]
     pub taken: bool,

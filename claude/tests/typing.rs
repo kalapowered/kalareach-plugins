@@ -6,7 +6,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, SessionState, What};
-use kr_plugin::api::{Did, Not, Phones, Row, Stands, Typed, Wish};
+use kr_plugin::api::{Did, Not, Phones, Row, Screen, Stands, Typed, Wish};
 use kr_plugin::file_ref;
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -213,24 +213,142 @@ fn a_box_that_somebody_typed_in_since_is_left_to_them() {
     }
 }
 
+/// Such as after a key at the desk. The prompt stays below it as it was.
+fn dialog_above(screen: &mut Screen) {
+    let prompt = *screen.rows.iter().rev().find(|(_, row)| row.text.starts_with('❯')).unwrap().0;
+    let rule = "─".repeat(100);
+    let dialog = [rule.as_str(), " Select model", " ❯ 1. Haiku", " Esc to cancel"];
+    for (at, text) in (prompt - 5..).zip(dialog) {
+        screen.rows.entry(at).or_default().text = text.to_owned();
+    }
+}
+
 /// Its words stay in the prompt below the dialog, which takes the Enter.
 #[test]
 fn enter_goes_to_no_dialog_that_opens_above_the_words() {
+    for unseen in [false, true] {
+        let (mut scene, item) = held();
+        let wish = scene.kr.send_held(&item);
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
+        scene.in_the_prompt("And then say apple.");
+        match unseen {
+            true => scene.kr.before_typed(dialog_above),
+            false => scene.kr.change(dialog_above),
+        }
+        assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+        assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+    }
+}
+
+#[test]
+fn no_words_go_to_a_dialog_that_opens_in_that_moment() {
     let (mut scene, item) = held();
-    let wish = scene.kr.send_held(&item);
+    scene.kr.before_typed(dialog_above);
+    scene.kr.send_held(&item);
+    assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+}
+
+/// They would be sent with it.
+#[test]
+fn what_somebody_types_beside_a_message_is_not_sent_with_it() {
+    // Before its first letter.
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let long = "Write 400 words about the tides of all the seas in the north. No tools at all.";
+    scene.kr.before_typed(|screen| {
+        let prompt = screen.rows.values_mut().rev().find(|row| row.text.starts_with('❯'));
+        prompt.unwrap().text = "❯\u{a0}rm".to_owned();
+    });
+    let wish = scene.kr.say(long);
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("Somebody")), "{did:?}");
+
+    // Between its letters and Enter.
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let wish = scene.kr.say(long);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), long);
+    scene.kr.typed_at_the_desk();
+    scene.in_the_prompt(&format!("x{long}"));
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("prompt")), "{did:?}");
+}
+
+#[test]
+fn a_line_that_was_put_aside_comes_back_when_the_message_does_not_go_in() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    scene.in_the_prompt("half a line");
+    scene.kr.next_typed(Typed::Read);
+    scene.kr.next_typed(Typed::No { why: Not::Late });
+    let wish = scene.kr.say("Write 400 words about tides. No tools.");
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), "\u{13}");
+    scene.in_the_prompt("");
+    scene.kr.change(|screen| {
+        let footer = screen.rows.values_mut().next_back().unwrap();
+        footer.text.push_str("      draft stashed");
+    });
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), "\u{13}");
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("too busy")), "{did:?}");
+}
+
+/// A mouse that moves, or a key that changed nothing, counts as typed too.
+#[test]
+fn a_message_that_stands_alone_in_the_prompt_is_sent() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let long = "Write 400 words about the tides of all the seas in the north. No tools at all.";
+    scene.kr.say(long);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), long);
+    scene.kr.typed_at_the_desk();
+    scene.in_the_prompt(long);
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), "\r");
+}
+
+/// A hook of the person's may have refused it, and Claude Code puts it back into the prompt then.
+#[test]
+fn enter_is_never_pressed_a_second_time_after_a_restart() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
     assert_eq!(scene.typed_now(Duration::from_millis(100)), "And then say apple.");
     scene.in_the_prompt("And then say apple.");
-    scene.kr.change(|screen| {
-        let prompt =
-            *screen.rows.iter().rev().find(|(_, row)| row.text.starts_with('❯')).unwrap().0;
-        let rule = "─".repeat(100);
-        let dialog = [rule.as_str(), " Select model", " ❯ 1. Haiku", " Esc to cancel"];
-        for (at, text) in (prompt - 5..).zip(dialog) {
-            screen.rows.entry(at).or_default().text = text.to_owned();
-        }
-    });
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    scene.kr.restart();
     assert_eq!(scene.typed_now(Duration::from_secs(20)), "");
+    assert_eq!(stands(&scene, &item), None);
+}
+
+#[test]
+fn a_stop_does_not_wait_until_a_message_is_taken() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let words = "Write 400 words about tides. No tools.";
+    let wish = scene.kr.say(words);
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), words);
+    scene.in_the_prompt(words);
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    // Claude Code is busy: it draws nothing new, and may still take it.
+    scene.kr.stop();
+    assert_eq!(scene.typed_now(Duration::from_secs(3)), "\u{1b}");
+    scene.kr.pass(Duration::from_secs(5));
     assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+}
+
+/// It draws faster than anybody looks.
+#[test]
+fn a_stop_that_no_look_fits_is_pressed_by_kr() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    scene.kr.say("Write 400 words about tides. No tools.");
+    scene.to("Stop");
+    (0..30).for_each(|_| scene.kr.next_typed(Typed::No { why: Not::Screen }));
+    let stop = scene.kr.stop();
+    scene.kr.pass(Duration::from_secs(1));
+    assert!(matches!(scene.kr.did(stop), Some(Did::Plain)), "{:?}", scene.kr.did(stop));
 }
 
 #[test]
