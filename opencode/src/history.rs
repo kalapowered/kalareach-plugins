@@ -19,10 +19,10 @@ use std::collections::HashSet;
 /// How many of a conversation's messages are read, from the end. The server gives no more at once.
 const LATEST: usize = 200;
 /// And how many where the newest ones are too large to be read at once.
-const FEWEST: usize = 10;
+const FEWEST: usize = 1;
 /// How many of their rows a phone gets. One message can have dozens, and `kr` takes some thousand from
 /// us at once.
-const ROWS: usize = 800;
+const ROWS: usize = 600;
 
 /// The newest messages, the newest first, and whether there are older ones.
 async fn newest(api: &Api, session: &str) -> Result<(Vec<Value>, bool), Refused> {
@@ -167,6 +167,9 @@ impl Follow {
             }
         }
         self.calls.retain(|call, _| running.contains(call));
+        // Of one that ended while we didn't look, only a part was here.
+        let rows: HashSet<&str> = self.calls.values().map(|call| call.row.as_str()).collect();
+        self.shared.state().outputs.retain(|row, _| rows.contains(row.as_str()));
         // A new one can't be opened again before something is said in it.
         let talk = |message: &Value| matches!(message["type"].as_str(), Some("user" | "assistant"));
         match messages.iter().any(talk) {
@@ -216,7 +219,7 @@ impl Follow {
                 // What it says about working was taken when it came.
                 Some(kind) if kind.starts_with("session.execution.") => {
                     let of = event["data"]["sessionID"].as_str().unwrap_or_default();
-                    if kind == "session.execution.interrupted" {
+                    if kind == "session.execution.interrupted" && event["replaced"].is_null() {
                         self.stopped(of);
                     }
                     if of == session {

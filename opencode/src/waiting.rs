@@ -200,7 +200,18 @@ impl Waiting {
         // OpenCode stops the turn after a refusal, and what reaches it before the stop stays in
         // its queue unanswered.
         self.shared.stopped(&self.session).await;
-        let lost = format!("This didn't reach OpenCode: {words}");
-        queue::give(&self.shared, &self.api, &self.session, kept, &lost).await;
+        let given = queue::give(&self.shared, &self.api, &self.session, &kept, None).await;
+        if given.is_err_and(|refused| !refused.unsure) {
+            // The person has been told that their answer was taken, so these come back to them.
+            match self.shared.cx.shows_held() {
+                true => self.shared.cx.hold(&kept.id),
+                false => {
+                    let text = format!("This didn't reach OpenCode: {words}");
+                    let note = What::Note { text, bad: true };
+                    self.shared.cx.put(format!("{}-words", self.ask), note);
+                    self.shared.cx.forget(&kept.id, "This wasn't sent.", true);
+                }
+            }
+        }
     }
 }

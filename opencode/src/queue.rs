@@ -10,7 +10,8 @@ use crate::items;
 use crate::shared::Shared;
 use kr_plugin::api::talk::{Said, Why};
 use kr_plugin::api::{Did, Message, On};
-use kr_plugin::time::now;
+use kr_plugin::text::cut;
+use kr_plugin::time::{Instant, now};
 use kr_plugin::{no, random, spawn};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
@@ -22,7 +23,7 @@ const SMALL: usize = 1 << 20;
 
 /// Something that the person said, which `kr` has and OpenCode doesn't yet.
 pub struct Kept {
-    id: String,
+    pub id: String,
     send: String,
 }
 
@@ -37,20 +38,18 @@ pub fn keep(shared: &Shared, session: &str, mut body: Value) -> Kept {
     Kept { id, send }
 }
 
-/// Gives it to OpenCode. `lost`: what its row says if it surely never got there.
-pub async fn give(shared: &Rc<Shared>, api: &Api, session: &str, kept: Kept, lost: &str) -> Did {
-    let Kept { id, send } = kept;
-    let cx = &shared.cx;
-    match hand_over(shared, api, session, &id, &send).await {
-        Ok(()) => Did::Done,
+/// Gives it to OpenCode. `by`: how long whoever said it waits for that.
+pub async fn give(
+    shared: &Rc<Shared>,
+    api: &Api,
+    session: &str,
+    Kept { id, send }: &Kept,
+    by: Option<Instant>,
+) -> Result<(), Refused> {
+    match hand_over(shared, api, session, id, send, by).await {
         // A stop was first, and has kept it.
-        Err(_) if cx.is_held(&id) => Did::Done,
-        Err(refused) => {
-            if !refused.unsure {
-                cx.forget(&id, lost, true);
-            }
-            failed(refused)
-        }
+        Err(_) if shared.cx.is_held(id) => Ok(()),
+        given => given,
     }
 }
 
@@ -61,9 +60,15 @@ async fn hand_over(
     session: &str,
     id: &str,
     body: &str,
+    by: Option<Instant>,
 ) -> Result<(), Refused> {
     shared.state().flying.insert(id.to_owned(), false);
     let made = match shared.cx.sending(id).await {
+        // To keep that can take a while where the disk is slow.
+        true if by.is_some_and(|by| Instant::now() >= by) => Err(Refused {
+            words: "That took too long, so nothing was sent. Try again.".to_owned(),
+            ..Refused::default()
+        }),
         true => {
             let on = On::Message { item: id.to_owned() };
             api.post_text(on, &format!("/api/session/{session}/prompt"), body).await.map(drop)
@@ -74,8 +79,11 @@ async fn hand_over(
         }),
     };
     let wanted = shared.state().flying.remove(id).unwrap_or_default();
-    if wanted && made.as_ref().err().is_none_or(|refused| refused.unsure) {
-        spawn(hold(shared.clone(), api.clone(), session.to_owned(), vec![id.to_owned()]));
+    if wanted {
+        // One that surely isn't there is nothing to take out, but the stop waited for it.
+        let there = made.as_ref().err().is_none_or(|refused| refused.unsure);
+        let ids = there.then(|| id.to_owned()).into_iter().collect();
+        spawn(stopped(shared.clone(), api.clone(), session.to_owned(), ids));
     }
     made
 }
@@ -88,8 +96,24 @@ fn message_id() -> String {
     format!("msg_{:012x}kr{}", time & 0xffff_ffff_ffff, random::hex(6))
 }
 
+/// Whether a phone sent the message of this id, and not somebody at the computer.
+pub fn from_a_phone(id: &str) -> bool {
+    id.get(16..18) == Some("kr")
+}
+
+/// A stop holds these, and is done then.
+pub async fn stopped(shared: Rc<Shared>, api: Api, session: String, ids: Vec<String>) {
+    let stop = shared.stop_of(&session);
+    hold(shared.clone(), api, session, ids).await;
+    // One that is still on its way comes here again by itself.
+    let all = !shared.state().flying.values().any(|wanted| *wanted);
+    if all {
+        shared.stop_is_done(stop);
+    }
+}
+
 /// Takes what waits out of OpenCode's queue. `ids` are those that waited when the stop came.
-pub async fn hold(shared: Rc<Shared>, api: Api, session: String, mut ids: Vec<String>) {
+async fn hold(shared: Rc<Shared>, api: Api, session: String, mut ids: Vec<String>) {
     // One that is still on its way may get there yet. Whoever sent it comes back here.
     ids.retain(|id| match shared.state().flying.get_mut(id) {
         Some(wanted) => {
@@ -108,13 +132,21 @@ pub async fn hold(shared: Rc<Shared>, api: Api, session: String, mut ids: Vec<St
                 .iter()
                 .find(|one| one["id"] == id.as_str())
                 .map(|waiting| message(&session, &id, &waiting["payload"])),
-            // Its files are too many to read, say. Then what `kr` has of it stays.
-            Err(_) => shared.cx.waiting(&id),
+            // Its files are too many to read, say. Then what `kr` has of it stays, or the message
+            // itself where it is if `kr` has only a part of it.
+            Err(_) => match shared.cx.waiting(&id) {
+                Some(message) if !is_whole(&message) => continue,
+                message => message,
+            },
         };
         let Some(message) = message else {
             settle_one(&shared, &api, &session, &id).await;
             continue;
         };
+        // From here on `kr` may be the only one that has it.
+        if shared.cx.waiting(&id).is_some_and(|ours| !is_whole(&ours)) {
+            shared.cx.queue(&id, message.clone());
+        }
         // Told before: the event that says it is gone may be here before the answer.
         shared.state().taking.insert(id.clone(), Some(message));
         let path = format!("/api/session/{session}/inbox/{id}");
@@ -128,6 +160,14 @@ pub async fn hold(shared: Rc<Shared>, api: Api, session: String, mut ids: Vec<St
             Err(_) => {}
         }
     }
+}
+
+/// Events come with long strings cut, so a large file in what we made from one isn't the file.
+fn is_whole(message: &Message) -> bool {
+    let body: Value = serde_json::from_str(&message.send).unwrap_or_default();
+    let mut files = body["files"].as_array().into_iter().flatten();
+    files.all(|file| file["uri"].as_str().is_none_or(|uri| cut(uri).is_none()))
+        && body["text"].as_str().is_none_or(|text| cut(text).is_none())
 }
 
 /// OpenCode says that a message which we took out is gone, and only then is it held.
@@ -166,7 +206,7 @@ pub async fn settle(shared: Rc<Shared>, api: Api, session: String, ids: Vec<Stri
 }
 
 /// "Send" on a held message: it starts at once, or waits its turn if OpenCode works again by now.
-pub async fn send(shared: &Rc<Shared>, id: &str) -> Did {
+pub async fn send(shared: &Rc<Shared>, id: &str, by: Instant) -> Did {
     let cx = &shared.cx;
     let (api, session) = {
         let state = shared.state();
@@ -184,7 +224,7 @@ pub async fn send(shared: &Rc<Shared>, id: &str) -> Did {
         Ok(message) => message,
         Err(not_now) => return not_now,
     };
-    match hand_over(shared, &api, &session, id, &message.send).await {
+    match hand_over(shared, &api, &session, id, &message.send, Some(by)).await {
         Ok(()) => Did::Done,
         // OpenCode may have it all the same, so then it stays as one that waits.
         Err(refused) => {

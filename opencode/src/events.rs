@@ -35,7 +35,7 @@ fn changes_the_catalog(kind: &str) -> bool {
 }
 
 impl Follow {
-    pub fn event(&mut self, event: Value) {
+    pub fn event(&mut self, mut event: Value) {
         let kind = event["type"].as_str().unwrap_or_default();
         let data = &event["data"];
         if changes_the_catalog(kind) {
@@ -43,14 +43,15 @@ impl Follow {
         }
         let session = data["sessionID"].as_str().unwrap_or_default();
         let shown = self.shared.session().as_deref() == Some(session);
+        let mut replaced = false;
         match kind {
             // While the history is read, what waits isn't all known: the stop is taken with the
             // replay, after what was said before it.
-            "session.execution.interrupted" => {
-                if !(shown && self.loading.is_some()) {
-                    self.stopped(session);
-                }
-            }
+            "session.execution.interrupted" => match shown && self.loading.is_some() {
+                // The next turn may begin before that, and forget what the stop was for.
+                true => replaced = self.shared.state().replacing.remove(session),
+                false => self.stopped(session),
+            },
             // A stop that "Interrupt and send" asked for is over with the turn, however it ended.
             _ if kind.starts_with("session.execution.") => {
                 self.shared.state().replacing.remove(session);
@@ -60,7 +61,12 @@ impl Follow {
         if self.turns.event(kind, data) {
             if shown && kind.starts_with("session.execution.") {
                 match &mut self.loading {
-                    Some(held) => held.push(event),
+                    Some(held) => {
+                        if replaced {
+                            event["replaced"] = true.into();
+                        }
+                        held.push(event);
+                    }
                     None => self.turn(kind),
                 }
             }
@@ -212,19 +218,15 @@ impl Follow {
         if !self.cx.shows_held() {
             return;
         }
-        let ids = self.cx.queued(session);
+        let mut ids = self.cx.queued(session);
+        // Somebody at the computer who presses Esc finds what they queued there where it was.
+        if self.shared.stop_of(session).is_none() {
+            ids.retain(|id| queue::from_a_phone(id));
+        }
         let api: Option<Api> = self.shared.api().filter(|_| !ids.is_empty());
         if let Some(api) = api {
-            self.hold(api, session.to_owned(), ids);
+            self.tasks.spawn(queue::stopped(self.shared.clone(), api, session.to_owned(), ids));
         }
-    }
-
-    pub fn hold(&mut self, api: Api, session: String, ids: Vec<String>) {
-        let shared = self.shared.clone();
-        self.tasks.spawn(async move {
-            queue::hold(shared.clone(), api, session, ids).await;
-            shared.stop_is_done();
-        });
     }
 
     /// A turn of the conversation on the screen starts or ends.

@@ -9,8 +9,9 @@ use crate::calls::Call;
 use crate::link::{self, Heard, Up};
 use crate::palette::{self, Catalog, Now};
 use crate::plain;
+use crate::queue;
 use crate::screen;
-use crate::shared::Shared;
+use crate::shared::{Shared, Stop};
 use crate::turns::Turns;
 use kr_plugin::api::talk::What;
 use kr_plugin::api::{Card, Made, Program};
@@ -90,8 +91,6 @@ pub struct Follow {
     catalog: Catalog,
     /// When to read the catalog again.
     pub stale: Option<Instant>,
-    /// A stop that the last instance didn't finish: its conversation, and what waited there.
-    stop: Option<(String, Vec<String>)>,
     /// The task that reads the event stream.
     listening: Option<AbortHandle>,
     pub tasks: JoinSet<()>,
@@ -101,8 +100,7 @@ pub struct Follow {
 /// Runs until OpenCode has ended.
 pub async fn run(started: Started, program: &Program) {
     let Started { cx, mut events, saved, .. } = started;
-    let stop = Shared::stop_before(program.saved, &saved);
-    if program.process.stand_in && !follow(&cx, &mut events, stop).await {
+    if program.process.stand_in && !follow(&cx, &mut events, program.saved, &saved).await {
         return;
     }
     plain::run(&cx, &mut events).await;
@@ -112,17 +110,18 @@ pub async fn run(started: Started, program: &Program) {
 async fn follow(
     cx: &Cx,
     events: &mut kr_plugin::Events,
-    stop: Option<(String, Vec<String>)>,
+    format: Option<u32>,
+    saved: &[u8],
 ) -> bool {
     let (news, mut inbox) = mpsc::unbounded_channel();
     let (told, tells) = mpsc::unbounded_channel();
     let (hears, mut heard) = mpsc::unbounded_channel();
     let (show, mut shown) = mpsc::unbounded_channel();
     let shared = Rc::new(Shared::new(cx.clone(), told, show));
+    shared.stop_from_before(format, saved);
     let acts = Acts::new(shared.clone());
     let _joined = AbortOnDropHandle::new(spawn(link::keep(hears, tells)));
     let mut follow = Follow::new(shared, news);
-    follow.stop = stop;
     cx.takes_files(true);
     let plain = loop {
         kr_plugin::select! {
@@ -203,7 +202,6 @@ impl Follow {
             loads: 0,
             catalog: Catalog::default(),
             stale: None,
-            stop: None,
             listening: None,
             tasks: JoinSet::new(),
             news,
@@ -361,7 +359,7 @@ impl Follow {
         let Some(api) = self.shared.api() else { return };
         let (news, shared) = (self.news.clone(), self.shared.clone());
         self.tasks.spawn(async move {
-            for wait in [0, 1, 5] {
+            for wait in [0, 1, 5, 15, 30] {
                 sleep(Duration::from_secs(wait)).await;
                 if let Ok(info) = api.get(&format!("/api/session/{session}")).await {
                     let _ = news.send(News::Session(info));
@@ -404,10 +402,12 @@ impl Follow {
         self.cx.ready(true);
         if let Some(api) = self.shared.api() {
             self.turns.reload(api.clone());
-            if let Some((session, waited)) = self.stop.take().filter(|_| self.cx.shows_held()) {
-                let mut waits = self.cx.queued(&session);
-                waits.retain(|id| waited.contains(id));
-                self.hold(api, session, waits);
+            // Nobody heard whether the turn that somebody stopped is over.
+            let stop = self.shared.state().stop.clone();
+            if let Some(Stop { session, waits, .. }) = stop.filter(|_| self.cx.shows_held()) {
+                let mut ids = self.cx.queued(&session);
+                ids.retain(|id| waits.contains(id));
+                self.tasks.spawn(queue::stopped(self.shared.clone(), api, session, ids));
             }
         }
         // A look at another conversation that failed is tried again.

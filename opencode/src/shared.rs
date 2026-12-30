@@ -26,8 +26,19 @@ pub struct Shared {
     show: mpsc::UnboundedSender<String>,
 }
 
+/// A stop that a phone asked for, until what waited then is held.
+#[derive(Clone)]
+pub struct Stop {
+    pub number: u64,
+    pub session: String,
+    pub waits: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct State {
+    pub stop: Option<Stop>,
+    /// How many there were, so that each has a number of its own.
+    stops: u64,
     /// When OpenCode came in front, in milliseconds since 1970.
     pub came: u64,
     /// The one in the terminal is there.
@@ -130,18 +141,42 @@ impl Shared {
     pub async fn stops(&self, session: &str) {
         let waits = self.cx.queued(session);
         let replaced = self.state().replacing.contains(session);
-        if !waits.is_empty() && !replaced {
-            self.cx.saved(FORMAT, json!([session, waits]).to_string().as_bytes()).await;
+        if waits.is_empty() || replaced {
+            return;
+        }
+        let saved = json!([session, waits]).to_string();
+        {
+            let mut state = self.state();
+            state.stops += 1;
+            let number = state.stops;
+            state.stop = Some(Stop { number, session: session.to_owned(), waits });
+        }
+        self.cx.saved(FORMAT, saved.as_bytes()).await;
+    }
+
+    /// Nothing is left to do for the stop of this number, unless there was another since.
+    pub fn stop_is_done(&self, number: Option<u64>) {
+        let mut state = self.state();
+        if number.is_some() && state.stop.as_ref().map(|stop| stop.number) == number {
+            state.stop = None;
+            drop(state);
+            self.cx.save(FORMAT, b"");
         }
     }
 
-    pub fn stop_is_done(&self) {
-        self.cx.save(FORMAT, b"");
+    /// Takes up the stop that the last instance wrote down.
+    pub fn stop_from_before(&self, format: Option<u32>, saved: &[u8]) {
+        if format == Some(FORMAT)
+            && let Ok((session, waits)) = serde_json::from_slice(saved)
+        {
+            self.state().stop = Some(Stop { number: 0, session, waits });
+        }
     }
 
-    /// The stop that the last instance wrote down, and what waited then.
-    pub fn stop_before(format: Option<u32>, saved: &[u8]) -> Option<(String, Vec<String>)> {
-        serde_json::from_slice(saved).ok().filter(|_| format == Some(FORMAT))
+    /// The number of the stop that a phone asked for in this conversation and that isn't done.
+    pub fn stop_of(&self, session: &str) -> Option<u64> {
+        let state = self.state();
+        state.stop.as_ref().filter(|stop| stop.session == session).map(|stop| stop.number)
     }
 
     /// "Interrupt and send" is about to stop this conversation.

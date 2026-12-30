@@ -21,7 +21,7 @@ const OUTPUT: usize = 256 * 1024;
 /// A tool call that goes on.
 pub struct Call {
     /// The id of its row.
-    row: String,
+    pub row: String,
     name: String,
     pub input: Value,
     pub metadata: Value,
