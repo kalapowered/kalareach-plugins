@@ -74,6 +74,30 @@ pub enum Call {
     Unknown,
 }
 
+impl Call {
+    /// Whether this is an answer to it. [`Answer::Unknown`] is one to every question.
+    pub fn takes(&self, answer: &Answer) -> bool {
+        let is_it = match self {
+            Call::Quote { .. }
+            | Call::ToRun { .. }
+            | Call::GoTo { .. }
+            | Call::ReadAgain { .. } => {
+                matches!(answer, Answer::Text { .. })
+            }
+            Call::Launch { .. } => matches!(answer, Answer::Launch(_)),
+            Call::Refused { .. } => matches!(answer, Answer::Maybe { .. }),
+            Call::Open { .. } | Call::Opens { .. } | Call::OnlySets { .. } => {
+                matches!(answer, Answer::Yes { .. })
+            }
+            Call::Split { .. } => matches!(answer, Answer::Split { .. }),
+            Call::Aliases { .. } => matches!(answer, Answer::Aliases { .. }),
+            Call::StartFiles { .. } => matches!(answer, Answer::StartFiles { .. }),
+            Call::Unknown => false,
+        };
+        is_it || *answer == Answer::Unknown
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case")]
 pub enum Answer {
