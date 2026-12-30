@@ -4,8 +4,8 @@ interface = 1
 name = 'fish'
 
 [program]
-takes_value = ['-c', '-o', '-O']
-scripts = { endings = ['.fish'], code = ['-c', '-n'] }
+takes_value = ['-c', '--command', '-C', '--init-command', '-d', '--debug', '-o', '--debug-output', '-f', '--features', '-p', '--profile', '--profile-startup']
+scripts = { endings = ['.fish'], code = ['-c', '--command', '-n', '--no-execute'] }
 
 [start]
 offer = false

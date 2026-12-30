@@ -225,7 +225,8 @@ pub struct Rule {
     pub also: Vec<String>,
     /// And none of these.
     pub no: Vec<String>,
-    /// The very first argument is one of these.
+    /// The very first argument is one of these, or the first word, where `takes_value` says which
+    /// options have one behind them: `codex -m gpt login`.
     pub first: Vec<String>,
     /// There are no more words than this that are no options.
     pub words: Option<u32>,

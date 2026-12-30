@@ -4,8 +4,9 @@ interface = 1
 name = 'PowerShell'
 
 [program]
-takes_value = ['-Command', '-c', '-ExecutionPolicy', '-ep']
-scripts = { endings = ['.ps1'], code = ['-Command', '-c', '-EncodedCommand'] }
+whole_words = true
+takes_value = ['-Command', '-command', '-c', '-ExecutionPolicy', '-executionpolicy', '-ep', '-WorkingDirectory', '-wd', '-WindowStyle', '-w', '-ConfigurationName', '-SettingsFile', '-OutputFormat', '-InputFormat']
+scripts = { endings = ['.ps1'], code = ['-Command', '-command', '-c', '-EncodedCommand', '-e', '-ec'] }
 
 [start]
 offer = false

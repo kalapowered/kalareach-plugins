@@ -10,11 +10,33 @@ agent = true
 packages = ["@openai/codex"]
 checkouts = [".codex/worktrees"]
 slow = true
+takes_value = [
+    "-c",
+    "--config",
+    "--enable",
+    "--disable",
+    "--remote",
+    "--remote-auth-token-env",
+    "--env",
+    "-m",
+    "--model",
+    "--local-provider",
+    "-p",
+    "--profile",
+    "-s",
+    "--sandbox",
+    "-C",
+    "--cd",
+    "--add-dir",
+    "-a",
+    "--ask-for-approval",
+]
 
 # These are used like any other command. `agents` has a screen of its own, so it isn't one of them.
 [[program.leaves]]
 first = [
     "tcp-tunnel",
+    "exec",
     "e",
     "review",
     "login",
@@ -41,15 +63,10 @@ first = [
     "exec-server",
     "features",
     "help",
-    "--help",
-    "-h",
-    "--version",
-    "-V",
 ]
 
-# Also behind options, as in `codex -m gpt-6 exec`.
 [[program.leaves]]
-has = ["exec"]
+has = ["--help", "-h", "--version", "-V"]
 
 [screen]
 events = true
