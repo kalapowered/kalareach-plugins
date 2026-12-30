@@ -4,12 +4,12 @@
 //! real behind them. It keeps what a phone would show, answers each request as `kr` does, and fails
 //! the test when the plugin does what `kr` doesn't allow.
 
-use super::streams::{From, Stream};
+use super::streams::{From, Next, Stream};
 use crate::api::stand_in::{Act, Happened};
-use crate::api::talk::{Answer, Ask, FileRef, What};
+use crate::api::talk::{Answer, Ask, What};
 use crate::api::{
-    self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Not,
-    Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run, Screen,
+    self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
+    Not, Only, Os, Over, Phones, Process, Program, Reopens, Reply, Request, Role, Row, Run, Screen,
     Show, Stands, Start, Taken, Type, Typed, Waits, Want, Wish,
 };
 use crate::http::Response;
@@ -63,6 +63,8 @@ pub struct Kr {
     pub waits: Vec<Waits>,
     pub reopens: Option<Reopens>,
     pub at_prompt: Option<AtPrompt>,
+    /// The wishes that the plugin said it is on.
+    pub has: Vec<u64>,
     did: HashMap<u64, Did>,
 
     // The program and its computer.
@@ -71,8 +73,11 @@ pub struct Kr {
     pub files: BTreeMap<String, Vec<u8>>,
     /// What the plugin wrote into its own folder.
     pub written: BTreeMap<String, Vec<u8>>,
-    /// What hooks printed.
+    /// What hooks printed, and those that were another instance's.
     pub printed: Vec<(String, Vec<u8>)>,
+    pub passed_on: Vec<String>,
+    /// What each turn may have made.
+    pub made: Vec<Made>,
     /// What went to the stand-in, or what a stand-in did.
     pub told: Vec<Vec<u8>>,
     pub acts: Vec<(Act, Vec<u8>)>,
@@ -111,6 +116,8 @@ pub fn program(name: &str) -> Program {
         name: name.to_owned(),
         path: format!("/usr/local/bin/{name}"),
         args: vec![name.to_owned()],
+        folder: None,
+        elsewhere: false,
         stand_in: false,
     };
     Program {
@@ -122,6 +129,8 @@ pub fn program(name: &str) -> Program {
         saved: None,
         known: Vec::new(),
         waits: Vec::new(),
+        drawn: false,
+        away: false,
         parcel: None,
     }
 }
@@ -147,11 +156,14 @@ impl Kr {
             waits: Vec::new(),
             reopens: None,
             at_prompt: None,
+            has: Vec::new(),
             did: HashMap::new(),
             typed: Vec::new(),
             files: BTreeMap::new(),
             written: BTreeMap::new(),
             printed: Vec::new(),
+            passed_on: Vec::new(),
+            made: Vec::new(),
             told: Vec::new(),
             acts: Vec::new(),
             kept: BTreeMap::new(),
@@ -320,7 +332,7 @@ impl Kr {
         }
         self.stopped = self.count + 1;
         if any {
-            self.tell(Event::Waiting { items: self.waits.clone() });
+            self.tell(Event::Waits { waits: self.waits.clone() });
         }
         self.wish(Wish::Stop)
     }
@@ -347,7 +359,7 @@ impl Kr {
             self.hooks.push(id.clone());
         }
         let (name, pid) = (name.to_owned(), self.program.process.pid);
-        let hook = Hook { id: id.clone(), name, pid, env: BTreeMap::new(), waits };
+        let hook = Hook { id: id.clone(), name, pid, env: BTreeMap::new(), since: now(), waits };
         self.event(Event::Hook(hook), event.to_string().as_bytes());
         id
     }
@@ -397,10 +409,11 @@ impl Kr {
         self.event(Event::Front { number }, &[]);
     }
 
-    /// The program has ended, and the plugin with it.
+    /// The program has ended, and the plugin with it, after the time that it has for what is left.
     pub fn end(&mut self) {
         self.processes.remove(&self.program.process.pid);
         self.event(Event::Ended, &[]);
+        self.pass(Duration::from_secs(5));
         self.native = None;
     }
 
@@ -565,7 +578,11 @@ impl Kr {
                 assert!(twice.is_none(), "the plugin answered wish {person} twice: {twice:?}");
                 self.reply(id, Reply::Done);
             }
-            Want::Wait { item, message } => {
+            Want::Has { person } => {
+                self.has.push(person);
+                self.reply(id, Reply::Done);
+            }
+            Want::Wait { item, message, .. } => {
                 self.stands(Waits { item, stands: Stands::Waits, message });
                 self.reply(id, Reply::Done);
             }
@@ -583,11 +600,6 @@ impl Kr {
             Want::Forget { item } => {
                 self.waits.retain(|one| one.item != item);
                 self.reply(id, Reply::Done);
-            }
-            Want::Waiting { conversation } => {
-                let of = |one: &&Waits| one.message.conversation == conversation;
-                let items = self.waits.iter().filter(of).cloned().collect();
-                self.reply(id, Reply::Waiting { items });
             }
             Want::Ask(ask) => {
                 let over = self.answered.iter().map(|(of, _)| of);
@@ -638,12 +650,17 @@ impl Kr {
                 self.reply(id, Reply::Done);
                 self.tell(Event::HookOver { hook, printed: waits.is_some() });
             }
+            Want::PassOn { hook } => {
+                self.hooks.retain(|one| *one != hook);
+                self.passed_on.push(hook);
+                self.reply(id, Reply::Done);
+            }
             Want::Reopens { with } => {
                 self.reopens = with;
                 self.reply(id, Reply::Done);
             }
-            Want::AtPrompt(at_prompt) => {
-                self.at_prompt = Some(at_prompt);
+            Want::AtPrompt { with } => {
+                self.at_prompt = with;
                 self.reply(id, Reply::Done);
             }
             Want::Save { format } => {
@@ -673,7 +690,7 @@ impl Kr {
             },
             Want::Follow { path, from, .. } => {
                 let from = From::File { path, at: from };
-                self.open(id, 0, Stream { from, over: None, next: None });
+                self.open(id, 0, Stream { from, over: None, next: VecDeque::new() });
             }
             Want::LineBefore { path, at, lines } => match self.files.get(&path) {
                 Some(bytes) => {
@@ -708,21 +725,14 @@ impl Kr {
                 self.written.insert(name, tail);
                 self.reply(id, Reply::Done);
             }
-            Want::Reference { path } => {
-                let file = self.look(&path).filter(|file| !file.folder).map(|file| FileRef {
-                    path: file.path,
-                    name: file.name,
-                    size: file.size,
-                    mime: "text/plain".to_owned(),
-                });
-                self.reply(id, Reply::Ref { file });
+            Want::Remove { name } => {
+                self.written.remove(&name);
+                self.reply(id, Reply::Done);
             }
-            Want::WholeLines { path, old, new, every_place } => {
-                let file = self.files.get(&path);
-                let lines = file.and_then(|file| whole_lines(file, &old, &new, every_place));
-                self.reply(id, Reply::Lines { lines });
+            Want::Made(made) => {
+                self.made.push(made);
+                self.reply(id, Reply::Done);
             }
-            Want::Made(_) => self.reply(id, Reply::Done),
             Want::Run(run) => {
                 let (bytes, exit) = (self.on_run)(&run, &tail);
                 self.open(id, 0, Stream::said(bytes, Some(Some(exit))));
@@ -751,11 +761,8 @@ impl Kr {
                 let stream = self.open(id, 0, Stream::said(Vec::new(), None));
                 self.joined = Some(stream);
             }
-            Want::Next { of, most, lines } => match self.streams.get_mut(&of) {
-                Some(stream) => {
-                    assert!(stream.next.is_none(), "one Next at a time for each stream");
-                    stream.next = Some((id, most, lines));
-                }
+            Want::Next { of, most, lines, now } => match self.streams.get_mut(&of) {
+                Some(stream) => stream.next.push_back(Next { id, most, lines, now }),
                 None => self.fail(id, Error::Gone, "that stream isn't open"),
             },
             Want::Tell { to } => match self.streams.contains_key(&to) {
@@ -776,7 +783,7 @@ impl Kr {
             Want::Cancel { id } => {
                 self.alarms.retain(|(_, of)| *of != id);
                 for stream in self.streams.values_mut() {
-                    stream.next.take_if(|(next, ..)| *next == id);
+                    stream.next.retain(|next| next.id != id);
                 }
                 self.todo.retain(|(event, _)| {
                     !matches!(event, Event::Reply { to, reply } if *to == id
@@ -873,7 +880,7 @@ impl Kr {
             Some(Not::Screen)
         } else if desk.is_some_and(|desk| desk != self.desk.keys) {
             Some(Not::Desk)
-        } else if reads.is_some_and(|reads| reads != screen.reads) {
+        } else if reads.is_some() && *reads != screen.reads {
             Some(Not::Reads)
         } else {
             None
@@ -910,16 +917,4 @@ fn merge(all: &mut Show, new: Show) {
     all.takes_files = takes_files.or(all.takes_files);
     all.screen = screen.or(all.screen.take());
     all.ready = ready.or(all.ready);
-}
-
-fn whole_lines(file: &[u8], old: &str, new: &str, every: bool) -> Option<(String, String)> {
-    let text = std::str::from_utf8(file).ok()?;
-    let at = text.find(old)?;
-    let last = if every { text.rfind(old)? } else { at };
-    let begin = text[..at].rfind('\n').map_or(0, |end| end + 1);
-    let end = last + old.len();
-    let end = text[end..].find('\n').map_or(text.len(), |more| end + more);
-    let before = &text[begin..end];
-    let after = if every { before.replace(old, new) } else { before.replacen(old, new, 1) };
-    Some((before.to_owned(), after))
 }

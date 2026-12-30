@@ -6,6 +6,7 @@
 
 use crate::api::{Piece, Reply, Want};
 use crate::host::{self, Asked, Failed};
+use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
@@ -18,8 +19,9 @@ const MOST: u32 = 64 * 1024;
 #[derive(Debug)]
 pub struct Stream {
     id: u64,
-    /// Asked for, and not here yet. It stays when whoever waits for it gives up, so nothing is lost.
-    next: Option<Asked>,
+    /// Asked for, and not here yet, with whether it comes at once. They stay when whoever waits for
+    /// them gives up, so nothing is lost. `kr` answers them in this order.
+    asked: VecDeque<(Asked, bool)>,
     /// Came, and not taken yet, from `taken` on.
     here: Vec<u8>,
     taken: usize,
@@ -38,8 +40,8 @@ impl Stream {
         let (Reply::Stream { stream, status }, _) = host::ask(want, tail).await? else {
             return Err(Failed::odd());
         };
-        let (next, told, here) = (None, None, Vec::new());
-        let stream = Stream { id: stream, next, here, taken: 0, over: false, exit: None, told };
+        let (asked, told, here) = (VecDeque::new(), None, Vec::new());
+        let stream = Stream { id: stream, asked, here, taken: 0, over: false, exit: None, told };
         Ok((status, stream))
     }
 
@@ -52,6 +54,19 @@ impl Stream {
     /// The same with whole lines only.
     pub async fn lines(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
         poll_fn(|cx| self.poll_piece(cx, true)).await
+    }
+
+    /// The whole lines that are there at this moment, also when there are none.
+    pub async fn lines_now(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+        self.ask(true, true);
+        poll_fn(|cx| self.poll_piece(cx, true)).await
+    }
+
+    fn ask(&mut self, lines: bool, now: bool) {
+        if !self.over {
+            let next = Want::Next { of: self.id, most: MOST, lines, now };
+            self.asked.push_back((host::ask(next, &[]), now));
+        }
     }
 
     /// The next line without its end. None once nothing more comes.
@@ -87,25 +102,34 @@ impl Stream {
         if self.over {
             return Poll::Ready(Ok(None));
         }
-        let next = self
-            .next
-            .get_or_insert_with(|| host::ask(Want::Next { of: self.id, most: MOST, lines }, &[]));
-        let answer = ready!(Pin::new(next).poll(cx));
-        self.next = None;
-        let (piece, bytes) = match answer {
-            Ok((Reply::Piece(piece), bytes)) => (piece, bytes),
-            Ok(_) => return Poll::Ready(Err(Failed::odd())),
-            Err(failed) => {
-                self.over = true;
-                return Poll::Ready(Err(failed));
-            }
-        };
-        self.over = piece.over;
-        self.exit = piece.exit;
-        if piece.over && bytes.is_empty() && !piece.again {
-            return Poll::Ready(Ok(None));
+        if self.asked.is_empty() {
+            self.ask(lines, false);
         }
-        Poll::Ready(Ok(Some((piece, bytes))))
+        while let Some((next, now)) = self.asked.front_mut() {
+            let (now, answer) = (*now, ready!(Pin::new(next).poll(cx)));
+            self.asked.pop_front();
+            let (piece, bytes) = match answer {
+                Ok((Reply::Piece(piece), bytes)) => (piece, bytes),
+                Ok(_) => return Poll::Ready(Err(Failed::odd())),
+                Err(failed) => {
+                    self.over = true;
+                    return Poll::Ready(Err(failed));
+                }
+            };
+            self.over = piece.over;
+            self.exit = piece.exit;
+            if bytes.is_empty() && !piece.again {
+                if piece.over {
+                    return Poll::Ready(Ok(None));
+                }
+                // One that waited was answered only because somebody asked for what is there.
+                if !now {
+                    continue;
+                }
+            }
+            return Poll::Ready(Ok(Some((piece, bytes))));
+        }
+        Poll::Ready(Ok(None))
     }
 
     fn poll_told(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Failed>> {
@@ -163,7 +187,7 @@ impl AsyncWrite for Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         // What was asked for goes first.
-        self.next = None;
+        self.asked.clear();
         // What was told is on its way and isn't given up with us: only nobody hears how it went.
         if let Some(told) = self.told.take() {
             told.let_be();

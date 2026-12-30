@@ -25,6 +25,12 @@ impl Hook {
     pub fn json(&self) -> Value {
         serde_json::from_slice(&self.event).unwrap_or_default()
     }
+
+    /// It isn't about the process that this instance follows: another one gets it.
+    pub fn pass_on(mut self) {
+        self.reply.open = false;
+        host::tell(Want::PassOn { hook: self.about.id.clone() }, &[]);
+    }
 }
 
 /// The way back to a hook that waits.

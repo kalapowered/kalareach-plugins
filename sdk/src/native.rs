@@ -47,6 +47,11 @@ impl Drop for Native {
     }
 }
 
+/// A question to a plugin that is linked in, as the module answers it.
+pub fn call(plugin: &Plugin, message: &[u8]) -> Vec<u8> {
+    plugin.call(message)
+}
+
 /// Nothing of an earlier instance or test is left on this thread.
 pub(crate) fn clear() {
     // The tasks first: as they go they give up what they asked for.

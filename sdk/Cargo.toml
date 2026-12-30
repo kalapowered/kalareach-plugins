@@ -19,5 +19,10 @@ tokio = { version = "1.55", default-features = false, features = ["io-util", "ma
 # How wide a letter is on the screen.
 unicode-width = { version = "0.2", default-features = false }
 
+[[example]]
+name = "small"
+path = "examples/small/lib.rs"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

@@ -3,7 +3,7 @@
 //! Files, as far as the manifest of the plugin names them: those of its program, of the session's
 //! folder, of what phones sent, and its own. Never one on another computer.
 
-use crate::api::{Error, FileInfo, Reply, Want};
+use crate::api::{Error, FileInfo, Piece, Reply, Want};
 use crate::host::{self, Failed};
 use crate::stream::Stream;
 use std::time::Duration;
@@ -69,6 +69,11 @@ pub async fn write(name: &str, bytes: &[u8]) -> Result<(), Failed> {
     host::done(Want::Write { name: name.to_owned() }, bytes).await
 }
 
+/// Takes a file out of the plugin's own folder.
+pub async fn remove(name: &str) -> Result<(), Failed> {
+    host::done(Want::Remove { name: name.to_owned() }, &[]).await
+}
+
 /// Where the line begins that is so many lines before this place.
 pub async fn line_before(path: &str, at: u64, lines: u32) -> Result<u64, Failed> {
     match host::ask(Want::LineBefore { path: path.to_owned(), at, lines }, &[]).await? {
@@ -121,8 +126,12 @@ pub struct Lines(Stream);
 impl Lines {
     /// The next ones, as soon as there are some. Safe to give up.
     pub async fn next(&mut self) -> Result<Option<Batch>, Failed> {
-        let Some((piece, bytes)) = self.0.lines().await? else { return Ok(None) };
-        Ok(Some(Batch { again: piece.again, at: piece.at, starts: piece.starts, bytes }))
+        Ok(self.0.lines().await?.map(Batch::from))
+    }
+
+    /// Those that are there at this moment, also when there are none.
+    pub async fn now(&mut self) -> Result<Option<Batch>, Failed> {
+        Ok(self.0.lines_now().await?.map(Batch::from))
     }
 }
 
@@ -136,7 +145,17 @@ pub struct Batch {
     bytes: Vec<u8>,
 }
 
+impl From<(Piece, Vec<u8>)> for Batch {
+    fn from((piece, bytes): (Piece, Vec<u8>)) -> Batch {
+        Batch { again: piece.again, at: piece.at, starts: piece.starts, bytes }
+    }
+}
+
 impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     /// Each line without its end, with the place in the file where it begins.
     pub fn lines(&self) -> impl Iterator<Item = (u64, &[u8])> {
         let mut at = self.at;

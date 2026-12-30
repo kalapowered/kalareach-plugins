@@ -1,0 +1,9 @@
+version = 2
+interface = 1
+name = "Small"
+
+[program]
+commands = ["small"]
+
+[screen]
+events = true

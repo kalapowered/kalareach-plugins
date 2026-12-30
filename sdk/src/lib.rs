@@ -47,7 +47,7 @@ pub mod testing;
 pub mod time;
 
 pub use ask::{AskTicket, Reply};
-pub use cx::{Cx, Keyboard, no};
+pub use cx::{Cx, Keyboard, file_ref, no};
 pub use hook::{Hook, HookReply};
 pub use host::Failed;
 pub use instance::{Event, Events};

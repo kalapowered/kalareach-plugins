@@ -110,6 +110,11 @@ impl Cx {
         }
     }
 
+    /// "I am on it, and it takes longer." For a Stop: else `kr` presses its key after 300 ms.
+    pub fn on_it(&self, person: u64) {
+        host::tell(Want::Has { person }, &[]);
+    }
+
     // ---- The session on phones
 
     pub fn show(&self, show: Show) {
@@ -168,9 +173,10 @@ impl Cx {
         host::tell(Want::Reopens { with: None }, &[]);
     }
 
-    /// Starts the program again with a file, once it has left and the shell is back.
-    pub fn at_prompt(&self, at_prompt: AtPrompt) {
-        host::tell(Want::AtPrompt(at_prompt), &[]);
+    /// Starts the program again with a file, once it has left and the shell is back. None takes that
+    /// back.
+    pub fn at_prompt(&self, with: Option<AtPrompt>) {
+        host::tell(Want::AtPrompt { with }, &[]);
     }
 
     // ---- Messages that wait. `kr` owns them, so they outlive this plugin.
@@ -180,7 +186,7 @@ impl Cx {
         let new = Waits { item: id.into(), stands: Stands::Waits, message: message.clone() };
         HERE.with(|here| {
             here.known.borrow_mut().insert(id.to_owned());
-            here.change(new, Want::Wait { item: id.to_owned(), message });
+            here.change(new, Want::Wait { item: id.to_owned(), message, at: None });
         });
     }
 
@@ -353,29 +359,6 @@ impl Cx {
     pub async fn made(&self, made: Made) {
         let _ = host::done(Want::Made(made), &[]).await;
     }
-
-    /// The file as a card or a message shows it.
-    pub async fn reference(&self, path: &str) -> Option<FileRef> {
-        match host::ask(Want::Reference { path: path.to_owned() }, &[]).await {
-            Ok((Reply::Ref { file }, _)) => file,
-            _ => None,
-        }
-    }
-
-    /// The whole lines that an edit touches, before and after it. None if nobody can say.
-    pub async fn whole_lines(
-        &self,
-        path: &str,
-        old: &str,
-        new: &str,
-        every_place: bool,
-    ) -> Option<(String, String)> {
-        let (path, old, new) = (path.to_owned(), old.to_owned(), new.to_owned());
-        match host::ask(Want::WholeLines { path, old, new, every_place }, &[]).await {
-            Ok((Reply::Lines { lines }, _)) => lines,
-            _ => None,
-        }
-    }
 }
 
 /// The keyboard is ours for as long as this is kept.
@@ -391,6 +374,11 @@ impl Drop for Keyboard {
             host::tell(Want::LetGo, &[]);
         }
     }
+}
+
+/// A file for an item or a message. `kr` fills in the rest.
+pub fn file_ref(path: impl Into<String>) -> FileRef {
+    FileRef { path: path.into(), ..FileRef::default() }
 }
 
 /// The answer to a person that something wasn't done, and why.

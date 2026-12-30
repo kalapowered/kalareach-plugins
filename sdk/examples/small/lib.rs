@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A plugin that does a little of everything, for a program that doesn't exist: `small` writes a
+//! line of JSON for everything that is said, asks before it does something, and draws "> " where it
+//! takes words. `tests/session.rs` runs it.
+
+use kr_plugin::api::stand_in::Act;
+use kr_plugin::api::talk::{Answer, Ask, AskWhat, Kind, Said, SessionState, What, Why};
+use kr_plugin::api::{Did, Message, Only, Role, Type, Typed, Wish, call};
+use kr_plugin::fs::{Batch, Follow};
+use kr_plugin::sync::mpsc;
+use kr_plugin::time::{Duration, now, sleep, timeout};
+use kr_plugin::{Cx, Done, Event, Hook, Started, no, select, spawn};
+use serde_json::Value;
+
+kr_plugin::plugin!(manifest: "small.toml", start: start, call: call);
+
+/// Where the program writes what was said.
+const BOOK: &str = "/home/me/.small/book.jsonl";
+
+async fn start(started: Started) {
+    let Started { cx, mut events, start, .. } = started;
+    if let Role::StandIn(_) = start.role {
+        let _ = kr_plugin::stand_in::act(Act::Plain, &[]).await;
+        return;
+    }
+    let (lines, mut heard) = mpsc::unbounded_channel();
+    let reader = spawn(follow(lines));
+    loop {
+        select! {
+            batch = heard.recv() => match batch {
+                Some(batch) => read(&cx, &batch),
+                None => return,
+            },
+            event = events.next() => match event {
+                Some(Event::Person { id, wish, done }) => person(&cx, id, wish, done),
+                Some(Event::Hook(hook)) => drop(spawn(ask(cx.clone(), hook))),
+                Some(Event::Ended) | None => break,
+                Some(_) => {}
+            },
+        }
+    }
+    // Its last lines may come after it.
+    while let Ok(Some(batch)) = timeout(Duration::from_secs(1), heard.recv()).await {
+        read(&cx, &batch);
+    }
+    reader.abort();
+}
+
+async fn follow(lines: mpsc::UnboundedSender<Batch>) {
+    let Ok(mut book) = Follow::new(BOOK).open().await else { return };
+    while let Ok(Some(batch)) = book.next().await {
+        if lines.send(batch).is_err() {
+            return;
+        }
+    }
+}
+
+fn read(cx: &Cx, batch: &Batch) {
+    for (_, line) in batch.lines() {
+        let line: Value = serde_json::from_slice(line).unwrap_or_default();
+        let (Some(id), Some(text)) = (line["id"].as_str(), line["text"].as_str()) else { continue };
+        let text = text.to_owned();
+        if line["by"] == "small" {
+            cx.put(id, What::Wrote { text, writing: false });
+            cx.state(SessionState::Finished { at: now(), failed: false });
+        } else if !cx.took(id) {
+            cx.put(id, What::Said(Said { text, files: Vec::new() }));
+        }
+    }
+}
+
+fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
+    match wish {
+        Wish::Say { text, .. } => drop(spawn(say(cx.clone(), id, text, done))),
+        Wish::Stop => {
+            let cx = cx.clone();
+            spawn(async move {
+                cx.type_in(b"\x1b").await;
+                let _ = done.send(Did::Done);
+            });
+        }
+        // The host knows best what to do without us.
+        _ => drop(done.send(Did::Plain)),
+    }
+}
+
+/// Types the words where the prompt is, and nowhere else.
+async fn say(cx: Cx, person: u64, text: String, done: Done) {
+    let row = format!("said-{person}");
+    let said = Said { text: text.clone(), files: Vec::new() };
+    let message = Message { conversation: "one".to_owned(), said, send: String::new() };
+    cx.queue(&row, message);
+    let ready = async {
+        while cx.screen().row(0) != ">" {
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    if timeout(Duration::from_secs(10), ready).await.is_err() {
+        cx.hold(&row);
+        let _ = done.send(no(Why::NotNow, "Small is busy."));
+        return;
+    }
+    cx.sending(&row);
+    let only = Only { rows: [(0, ">".to_owned())].into(), ..Only::default() };
+    let how = Type { words: true, only, person: Some(person), ..Type::default() };
+    let did = match cx.type_if(format!("{text}\r").as_bytes(), how).await {
+        Typed::Read => {
+            cx.took(&row);
+            cx.state(SessionState::Working { since: now() });
+            Did::Done
+        }
+        Typed::No { .. } => {
+            cx.hold(&row);
+            no(Why::NotNow, "Small didn't take that.")
+        }
+        Typed::Part { .. } | Typed::Unknown => {
+            Did::Unsure { text: "Small may have read some of that.".to_owned() }
+        }
+    };
+    let _ = done.send(did);
+}
+
+/// "May I?"
+async fn ask(cx: Cx, hook: Hook) {
+    let detail = hook.json()["command"].as_str().unwrap_or_default().to_owned();
+    let what = AskWhat::Permission {
+        kind: Kind::Command,
+        title: "Run a command".to_owned(),
+        detail,
+        why: None,
+        diff: None,
+        always: Vec::new(),
+        partly: false,
+    };
+    let mut reply = hook.reply;
+    let id = hook.about.id.clone();
+    let ask = Ask { id, name: None, folder: None, what, files: None, hook: Some(hook.about.id) };
+    let mut ticket = cx.ask(ask);
+    select! {
+        answer = ticket.reply() => {
+            let Some(answer) = answer else { return };
+            let yes = matches!(answer.answer, Answer::Allow { .. });
+            match reply.send(serde_json::json!({ "allow": yes })).await {
+                true => answer.taken(),
+                false => answer.refused("Small has gone on without an answer."),
+            }
+        }
+        () = reply.gone() => ticket.answered_here("Answered at the computer"),
+    }
+}
+
+fn call(call: call::Call) -> call::Answer {
+    match call {
+        call::Call::Opens { words } => call::Answer::Yes { yes: words.is_empty() },
+        _ => call::Answer::Unknown,
+    }
+}

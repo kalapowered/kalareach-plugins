@@ -92,7 +92,8 @@ impl View {
         self.about.mouse
     }
 
-    pub fn reads(&self) -> Reads {
+    /// None: nobody can say, as on Windows.
+    pub fn reads(&self) -> Option<Reads> {
         self.about.reads
     }
 
@@ -115,19 +116,19 @@ impl View {
         letters && row.faint.is_some_and(|faint| faint <= first_letter(&row.text, column))
     }
 
-    /// The column after the last character on a row.
+    /// The column after the last character on a row, or after the spaces that somebody typed there.
     pub fn row_end(&self, row: u16) -> u16 {
-        self.row(row).width() as u16
+        let row = self.rows.get(usize::from(row));
+        row.map_or(0, |row| row.end.unwrap_or(row.text.width() as u16))
     }
 
     /// How many characters of a row are between two columns: as often as an arrow key has to be
     /// pressed to get from one to the other.
     pub fn chars(&self, row: u16, from: u16, to: u16) -> usize {
-        let text = self.row(row);
-        let drawn = columns(text).filter(|(at, _)| (from..to).contains(at)).count();
-        // Behind the text there are spaces, which aren't sent.
-        let end = self.row_end(row).max(from);
-        drawn + usize::from(to.min(self.about.cols).saturating_sub(end))
+        let to = to.min(self.about.cols);
+        let wide = self.rows.get(usize::from(row)).map(|row| row.wide.as_slice());
+        let halves = wide.unwrap_or_default().iter().filter(|at| (from..to).contains(at)).count();
+        usize::from(to.saturating_sub(from)).saturating_sub(halves)
     }
 }
 
@@ -177,7 +178,8 @@ mod tests {
 
     #[test]
     fn wide_characters_are_one_key_and_two_columns() {
-        let view = view(&["a漢b"]);
+        let mut view = view(&["a漢b"]);
+        view.rows[0].wide = vec![2];
         assert_eq!(view.row_end(0), 4);
         assert_eq!(view.chars(0, 0, 4), 3);
         assert_eq!(view.chars(0, 3, 6), 3);

@@ -28,7 +28,8 @@ pub enum Event {
     Front,
     /// Another one has it, or this one is suspended.
     Behind,
-    /// The program has ended. Nothing comes after this.
+    /// The program has ended, or the session is over. There are five more seconds for what is left:
+    /// the last lines of a file, the messages in them.
     Ended,
     /// The screen changed. Several changes are one of these, if nobody looked in between.
     Screen,
@@ -37,7 +38,7 @@ pub enum Event {
     /// A phone came to look, or left.
     Phones,
     /// The messages that wait are others now, and not by what this plugin did.
-    Waiting,
+    Waits,
     /// A person wants something. `id` is for [`crate::api::Type::person`].
     Person {
         id: u64,
@@ -53,11 +54,12 @@ pub enum Event {
 pub struct Events(mpsc::UnboundedReceiver<Event>);
 
 impl Events {
-    /// None once the program has ended.
+    /// None once `kr` has nothing more to say.
     pub async fn next(&mut self) -> Option<Event> {
         let event = self.0.recv().await?;
         match event {
             Event::Screen => HERE.with(|here| here.drawn.set(false)),
+            // What comes after this can only be answers.
             Event::Ended => self.0.close(),
             _ => {}
         }
@@ -195,14 +197,14 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
             here.phones.send_replace(phones);
             here.tell(Event::Phones);
         }
-        Told::Waiting { items } => {
+        Told::Waits { waits: items } => {
             {
                 let mut waits = here.waits.borrow_mut();
                 *waits = items;
                 // What we changed since is on its way there.
                 here.changes.borrow().iter().for_each(|(_, change)| change.make(&mut waits));
             }
-            here.tell(Event::Waiting);
+            here.tell(Event::Waits);
         }
         Told::Person { id, wish } => {
             if let Wish::SendHeld { item, message } = &wish {
