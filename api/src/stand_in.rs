@@ -88,8 +88,21 @@ pub enum Act {
     Let { head: u64, pass: bool },
     /// Sends the tail to a side.
     Send { to: Side },
-    /// Passes a message on as it came, without having read it, with another id if there is one.
-    Pass { message: u64, to: Side, id: Option<String> },
+    /// Passes a message on as it came, all of it, also where the module has seen only a short form.
+    /// `id`: another id for it, as JSON. `around`: words before and behind it, for a line to
+    /// [`Side::Main`]. The host keeps the last 1,024 messages and at most 64 MiB of them, but always
+    /// the newest; one that is gone fails with [`crate::Error::NotFound`].
+    Pass {
+        message: u64,
+        to: Side,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        around: Option<(String, String)>,
+    },
+    /// How to go on by hand, should this module fail later: "To go on with this conversation later,
+    /// run: codex resume 0b1c". The host says it then.
+    Later { text: Option<String> },
     /// The tail, one line of JSON, to the instance that follows this program in the main process. On
     /// the socket `run/<plugin>/<group>` there is nothing around it. What was told before the end
     /// still arrives, for at most 2 seconds.
@@ -105,6 +118,8 @@ pub enum Act {
 pub enum Side {
     Server,
     Screen,
+    /// The instance in the main process, as with [`Act::Tell`].
+    Main,
 }
 
 /// How the bytes between them are cut into messages.
@@ -122,14 +137,17 @@ pub enum Frames {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "happened", rename_all = "snake_case")]
 pub enum Happened {
-    /// A message of a side. All of it is the tail if it is at most 256 KiB, else only what the host
-    /// read of it is here, and [`Act::Pass`] sends it on.
+    /// A message of a side: the tail. One over 256 KiB comes shortened (`short`) and is still JSON:
+    /// long strings are cut at 1 KiB, and of a long list only the last 8 entries are there. `id` is
+    /// the JSON of its id: `7`, `"kr-1"`.
     Message {
         from: Side,
         message: u64,
         id: Option<String>,
         method: Option<String>,
         size: u64,
+        #[serde(default)]
+        short: bool,
     },
     /// The screen has connected, with this process.
     Connected {
