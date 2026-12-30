@@ -1178,7 +1178,10 @@ impl Kr {
                 }
                 let can = with.is_none() || self.program.typed.is_some();
                 self.at_prompt = with.filter(|_| can);
-                self.reply(id, if can { Reply::Yes } else { Reply::No });
+                match can {
+                    true => self.reply(id, Reply::Done),
+                    false => self.fail(id, Error::Failed, "it wasn't started by its own line"),
+                }
             }
             Want::Save { format } => {
                 assert!(tail.len() <= 1 << 20, "at most 1 MiB is kept, not {}", tail.len());

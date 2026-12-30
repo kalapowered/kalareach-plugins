@@ -564,7 +564,7 @@ pub enum Want {
         with: Option<Reopens>,
     },
     /// For when the program has left and the shell is back. Ask before the key that makes it leave:
-    /// [`Reply::Yes`], or [`Reply::No`] when its line can't be typed again, as one with several
+    /// [`Reply::Done`], or [`Error::Failed`] when its line can't be typed again, as one with several
     /// commands. From then on the wish is the next instance's to answer, and it has the same number
     /// there. None takes it back, and the wish is this one's again.
     AtPrompt {

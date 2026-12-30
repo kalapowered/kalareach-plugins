@@ -188,11 +188,11 @@ impl Cx {
     /// says nothing then.
     pub async fn at_prompt(&self, with: AtPrompt) -> bool {
         let person = with.person;
-        let yes = host::yes(Want::AtPrompt { with: Some(with) }).await.unwrap_or(false);
-        if yes {
+        let can = host::done(Want::AtPrompt { with: Some(with) }, &[]).await.is_ok();
+        if can {
             HERE.with(|here| here.handed_on.set(Some(person)));
         }
-        yes
+        can
     }
 
     /// It stays after all, and its wish is this instance's again.
