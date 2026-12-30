@@ -15,6 +15,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 /// How much is asked for at once.
 const MOST: u32 = 64 * 1024;
 
+/// A piece with its bytes, or None at the end.
+type Pieces = Result<Option<(Piece, Vec<u8>)>, Failed>;
+
 #[derive(Debug)]
 pub struct Stream {
     id: u64,
@@ -45,17 +48,17 @@ impl Stream {
 
     /// What comes next, as `kr` gives it. None once nothing more comes. Safe to give up: the next
     /// call gets what this one would have.
-    pub async fn piece(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+    pub async fn piece(&mut self) -> Pieces {
         poll_fn(|cx| self.poll_piece(cx, false, false)).await
     }
 
     /// The same with whole lines only.
-    pub async fn lines(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+    pub async fn lines(&mut self) -> Pieces {
         poll_fn(|cx| self.poll_piece(cx, true, false)).await
     }
 
     /// The whole lines that are there at this moment, also when there are none.
-    pub async fn lines_now(&mut self) -> Result<Option<(Piece, Vec<u8>)>, Failed> {
+    pub async fn lines_now(&mut self) -> Pieces {
         if self.next.is_some() {
             let here = poll_fn(|cx| Poll::Ready(self.poll_piece(cx, true, true))).await;
             if let Poll::Ready(piece) = here {
@@ -101,12 +104,7 @@ impl Stream {
     }
 
     /// `now`: a piece without anything in it is an answer too.
-    fn poll_piece(
-        &mut self,
-        cx: &mut Context<'_>,
-        lines: bool,
-        now: bool,
-    ) -> Poll<Result<Option<(Piece, Vec<u8>)>, Failed>> {
+    fn poll_piece(&mut self, cx: &mut Context<'_>, lines: bool, now: bool) -> Poll<Pieces> {
         loop {
             if self.next.is_none() {
                 if self.over {
