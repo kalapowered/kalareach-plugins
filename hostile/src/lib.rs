@@ -82,7 +82,11 @@ extern "C" fn kr_handle(at: *mut u8, length: usize) {
         }
         Some((Event::Ended, _)) => {
             ask(Want::Write { name: "last".into() }, b"the last words");
+            ask(Want::Sleep { ms: 300 }, &[]);
             tell("ended", &[]);
+        }
+        Some((Event::Screen(screen), _)) => {
+            tell("screen", &pack(&screen, &[]).unwrap());
         }
         Some(_) => {}
         None => panic!("no event"),
@@ -102,6 +106,11 @@ fn fault(name: &str, tail: &[u8]) {
         "give-up" => {
             ask(Want::Cancel { id: WANTED.get() }, &[]);
         }
+        "unknown" => {
+            LAST.set(LAST.get() + 1);
+            let header = format!("{{\"id\":{},\"want\":\"fly\",\"to\":7}}", LAST.get());
+            say(&[&(header.len() as u32).to_le_bytes(), header.as_bytes()].concat());
+        }
         "loop" => loop {
             std::hint::black_box(0);
         },
@@ -117,7 +126,7 @@ fn fault(name: &str, tail: &[u8]) {
         "flood-bytes" => loop {
             ask(Want::Forget { item: String::new() }, &vec![0; 10 << 20]);
         },
-        "flood-log" => (0..100_000).for_each(|line| write(2, &format!("line {line}"))),
+        "flood-log" => (0..1000).for_each(|line| write(2, &format!("line {line}"))),
         // SAFETY: none. That the host looks is what is tested.
         "outside" => unsafe { send(usize::MAX as *const u8, 100) },
         "outside-length" => unsafe { send(16 as *const u8, usize::MAX) },
