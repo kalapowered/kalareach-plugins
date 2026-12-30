@@ -131,13 +131,19 @@ fn a_line_whose_beginning_was_read_another_way_comes_whole() {
 #[test]
 fn a_server_answers_or_goes_on_or_is_not_there() {
     async fn task(_: Started) {
-        let get = |url: &str| Http { method: "GET".into(), url: url.into(), ..Http::default() };
+        let to = |url: String| Http { method: "GET".into(), url, ..Http::default() };
+        let get = |path: &str| to(format!("http://127.0.0.1:4242{path}"));
+        for url in ["/one", "https://127.0.0.1/", "http://localhost.example/"] {
+            let refused = http::send(to(url.to_owned()), &[]).await.unwrap_err();
+            assert_eq!(refused.error, Error::NotAllowed, "{url}");
+        }
         let answer = http::send(get("/one"), b"body").await.unwrap();
         assert_eq!((answer.status, answer.good(), &answer.body[..]), (201, true, &b"body"[..]));
         let failed = http::send(get("/none"), &[]).await.unwrap_err();
         assert_eq!(failed.error, Error::NotSent);
         let (status, mut events) = http::stream(get("/events"), &[]).await.unwrap();
         assert_eq!(status, 200);
+        assert_eq!(events.send(b"more").await.unwrap_err().error, Error::NotAllowed);
         let mut all = String::new();
         while let Some(line) = events.line().await.unwrap() {
             all.push_str(&String::from_utf8(line).unwrap());
@@ -146,7 +152,7 @@ fn a_server_answers_or_goes_on_or_is_not_there() {
     }
     let mut kr = plugin!(task)
         .on_http(|http, body| {
-            let (status, body) = match http.url.as_str() {
+            let (status, body) = match http.url.strip_prefix("http://127.0.0.1:4242")? {
                 "/one" => (201, body.to_vec()),
                 "/events" => (200, b"data: 1\n".to_vec()),
                 _ => return None,
@@ -163,6 +169,9 @@ fn a_server_answers_or_goes_on_or_is_not_there() {
 fn its_program_runs_once_more() {
     async fn task(_: Started) {
         let run = Run { args: vec!["--version".into()], ..Run::default() };
+        let refused = process::output(run.clone(), b"").await.unwrap_err();
+        assert_eq!(refused.error, Error::NotAllowed, "without a folder");
+        let run = Run { folder: "/work".into(), ..run };
         let output = process::output(run, b"in").await.unwrap();
         assert!(!output.good());
         let words = String::from_utf8(output.bytes).unwrap();
@@ -331,16 +340,17 @@ fn a_late_reply_never_reaches_the_next_server() {
 #[test]
 fn a_late_reply_never_reaches_the_next_screen() {
     async fn task(mut started: Started) {
-        let mut screens = Vec::new();
+        let (mut screens, mut gone) = (Vec::new(), false);
         while let Some(event) = started.events.next().await {
             let Event::StandIn(happened, _) = event else { continue };
             match happened {
                 Happened::Connected { conn, .. } => screens.push(conn),
+                Happened::Disconnected => gone = true,
                 Happened::Told => {
                     for conn in &screens {
                         let to = Side::Screen;
                         let sent = stand_in::act(Act::Send { to, conn: Some(*conn) }, b"{}").await;
-                        assert_eq!(sent.is_ok(), conn == screens.last().unwrap());
+                        assert_eq!(sent.is_ok(), !gone && conn == screens.last().unwrap());
                         says(format!("{:?}", sent.map(|_| ()).map_err(|failed| failed.error)))
                             .await;
                     }
@@ -357,6 +367,9 @@ fn a_late_reply_never_reaches_the_next_screen() {
     kr.happened(Happened::Told, b"go");
     assert!(matches!(&kr.acts[..], [(Act::Send { conn: Some(conn), .. }, _)] if *conn == second));
     assert_eq!(said(&kr), "Ok(())");
+    kr.happened(Happened::Disconnected, &[]);
+    kr.happened(Happened::Told, b"go");
+    assert_eq!(said(&kr), "Err(Gone)");
 }
 
 #[test]

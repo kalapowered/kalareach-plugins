@@ -970,6 +970,14 @@ impl Kr {
 
     /// Something else that a stand-in hears of.
     pub fn happened(&mut self, happened: Happened, tail: &[u8]) {
+        match happened {
+            Happened::Disconnected => self.screen_is = None,
+            Happened::Left => self.main_is = None,
+            Happened::Ended { side: Side::Server, of, .. } if of == self.serve_is => {
+                self.serve_is = 0;
+            }
+            _ => {}
+        }
         self.event(Event::StandIn(happened), tail);
     }
 
@@ -1370,6 +1378,9 @@ impl Kr {
             Want::Run(run) if run.folder == OWN || run.folder.starts_with(&format!("{OWN}/")) => {
                 self.fail(id, Error::NotAllowed, "its program can't be started in its own folder");
             }
+            Want::Run(run) if !crate::path::here().is_full(&run.folder) => {
+                self.fail(id, Error::NotAllowed, "its program starts in a folder with a full path");
+            }
             Want::Run(run) => {
                 let allowed = self.manifest.allow.run.contains(&run.args);
                 assert!(allowed, "the manifest has no {:?} in `run` of [allow]", run.args);
@@ -1386,6 +1397,9 @@ impl Kr {
             }
             Want::Http(_) | Want::HttpStream(_) if !self.manifest.allow.http => {
                 panic!("the manifest has no `http = true` in [allow]");
+            }
+            Want::Http(Http { url, .. }) | Want::HttpStream(Http { url, .. }) if !is_here(&url) => {
+                self.fail(id, Error::NotAllowed, "that isn't on this computer");
             }
             Want::Http(Http { on, .. }) | Want::HttpStream(Http { on, .. })
                 if self.over(&on).is_some() =>
@@ -1421,6 +1435,9 @@ impl Kr {
             Want::Tell { on, .. } if self.over(&on).is_some() => {
                 self.fail(id, Error::NotSent, "what this was for is over");
             }
+            Want::Tell { to, .. } if self.streams.contains_key(&to) && self.joined != Some(to) => {
+                self.fail(id, Error::NotAllowed, "nothing can be sent there");
+            }
             Want::Tell { to, .. } => match self.streams.contains_key(&to) {
                 true => {
                     self.told.push(tail);
@@ -1447,10 +1464,10 @@ impl Kr {
                         && !matches!(reply, Reply::Stream { .. }))
                 });
             }
-            Want::StandIn(
-                Act::Send { to, conn: Some(conn) } | Act::Pass { to, conn: Some(conn), .. },
-            ) if self.connection(to) != Some(conn) => {
-                self.fail(id, Error::Gone, "that connection has ended");
+            Want::StandIn(Act::Send { to, conn } | Act::Pass { to, conn, .. })
+                if self.connection(to).is_none_or(|now| conn.is_some_and(|conn| conn != now)) =>
+            {
+                self.fail(id, Error::Gone, "nobody is there");
             }
             Want::StandIn(Act::Pass { message, .. }) if self.forgotten.contains(&message) => {
                 self.fail(id, Error::NotFound, "that message isn't kept any more");
@@ -1748,4 +1765,12 @@ fn merge(all: &mut Show, new: Show) {
     all.takes_files = takes_files.or(all.takes_files);
     all.screen = screen.or(all.screen.take());
     all.ready = ready.or(all.ready);
+}
+
+/// Whether an address is one of this computer, which is all that a plugin may speak to.
+fn is_here(url: &str) -> bool {
+    let Some(place) = url.strip_prefix("http://") else { return false };
+    let mut names = ["127.0.0.1", "[::1]", "localhost"].into_iter();
+    let rest = names.find_map(|name| place.strip_prefix(name));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/', '?', '#']))
 }
