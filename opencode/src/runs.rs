@@ -124,6 +124,19 @@ fn added(content: &str) -> String {
     content.lines().map(|line| format!("+{line}\n")).collect()
 }
 
+/// The files of a patch that does nothing but delete.
+pub fn deletes(input: &Value) -> Vec<&str> {
+    let mut gone = Vec::new();
+    for line in input["patchText"].as_str().unwrap_or_default().lines() {
+        if let Some(path) = line.strip_prefix("*** Delete File: ") {
+            gone.push(path.trim());
+        } else if line.starts_with("*** Add File: ") || line.starts_with("*** Update File: ") {
+            return Vec::new();
+        }
+    }
+    gone
+}
+
 /// The files that a patch moves: from where, and to where.
 pub fn moves<'a>(name: &str, input: &'a Value) -> Vec<(&'a str, &'a str)> {
     let patch = input["patchText"].as_str().filter(|_| name == "patch").unwrap_or_default();

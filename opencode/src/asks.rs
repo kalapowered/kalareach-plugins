@@ -57,7 +57,7 @@ pub fn permission(
         "subagent" | "task" => "Start a helper",
         _ => "",
     };
-    let title = match title {
+    let mut title = match title {
         "" => format!("Use {action}"),
         title => title.to_owned(),
     };
@@ -145,6 +145,13 @@ pub fn permission(
         changes.paths = resources.into_iter().chain(named).collect();
         changes.paths.sort();
         changes.paths.dedup();
+        let number = changes.paths.len();
+        title = match (changes.deleted > 0 && changes.deleted == number, number > 1) {
+            (true, false) => "Delete a file".to_owned(),
+            (true, true) => "Delete files".to_owned(),
+            (false, true) => "Change files".to_owned(),
+            (false, false) => title,
+        };
         // A change that we can't place has to be seen.
         changes.more = changes.paths.is_empty();
         let moves = tool.map(|(name, input)| runs::moves(name, input)).unwrap_or_default();
@@ -541,20 +548,25 @@ mod tests {
         let lines = |resources: &[&str], files: Value| {
             let asked = json!({ "action": "edit", "resources": resources, "save": ["*"],
                 "metadata": { "files": files } });
-            let (AskWhat::Permission { diff: Some(diff), .. }, Wanted::Permission(files)) =
+            let (AskWhat::Permission { title, diff: Some(diff), .. }, Wanted::Permission(files)) =
                 permission(&asked, "/w", "/w", None)
             else {
                 panic!("no change")
             };
             // What comes behind the first "@@" of a file, and before the next one.
             let hunks = diff.split("@@\n").skip(1).map(|hunk| hunk.lines().next().unwrap_or(""));
-            (hunks.map(str::to_owned).collect::<Vec<_>>(), files.deleted)
+            (title, hunks.map(str::to_owned).collect::<Vec<_>>(), files.deleted)
         };
-        assert_eq!(lines(&["empty2"], json!([gone])), (vec![String::new()], 1));
-        let (hunks, deleted) = lines(&["x1", "empty2"], json!([one, gone]));
-        assert_eq!((hunks[0].as_str(), hunks.len(), deleted), ("+one", 2, 1));
+        let empty = || vec![String::new()];
+        assert_eq!(lines(&["empty2"], json!([gone])), ("Delete a file".into(), empty(), 1));
+        let mut other = gone.clone();
+        other["file"] = "empty3".into();
+        assert_eq!(lines(&["empty2", "empty3"], json!([gone, other])).0, "Delete files");
+        let (title, hunks, deleted) = lines(&["x1", "empty2"], json!([one, gone]));
+        assert_eq!((title.as_str(), hunks[0].as_str()), ("Change files", "+one"));
+        assert_eq!((hunks.len(), deleted), (2, 1));
         let new = json!({ "file": "new", "patch": patch("new", ""), "status": "added" });
-        assert_eq!(lines(&["new"], json!([new])), (vec![String::new()], 0));
+        assert_eq!(lines(&["new"], json!([new])), ("Change a file".into(), empty(), 0));
     }
 
     // As OpenCode 2.7.0 asks before a line that it can't read.

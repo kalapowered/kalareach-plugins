@@ -2,6 +2,7 @@
 
 //! OpenCode's messages and tools as items of a conversation.
 
+use crate::runs::deletes;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, What};
 use kr_plugin::text::{end_of, line, shown, start_of};
 use kr_plugin::{file_ref, path};
@@ -49,6 +50,7 @@ pub fn doing(name: &str, input: &Value) -> String {
     match name {
         "shell" => format!("Running {}", line(field("command"), 80)),
         "read" => format!("Reading {}", name_of(field("path"))),
+        "patch" | "apply_patch" if !deletes(input).is_empty() => "Deleting files".into(),
         "write" | "edit" | "patch" | "apply_patch" => "Editing files".into(),
         "glob" | "grep" => "Searching the files".into(),
         "webfetch" | "websearch" => "Searching the web".into(),
@@ -76,7 +78,11 @@ fn title(tool: &Tool) -> (String, String) {
         "read" => (format!("Read {}", name_of(path())), path().to_owned()),
         "write" => (format!("Write {}", name_of(path())), path().to_owned()),
         "edit" => (format!("Edit {}", name_of(path())), path().to_owned()),
-        "patch" | "apply_patch" => ("Edit files".into(), String::new()),
+        "patch" | "apply_patch" => match deletes(tool.input).as_slice() {
+            [] => ("Edit files".into(), String::new()),
+            [path] => (format!("Delete {}", name_of(path)), (*path).to_owned()),
+            paths => ("Delete files".into(), paths.join("\n")),
+        },
         "glob" => with("Look for", field("pattern")),
         "grep" => with("Search for", field("pattern")),
         "webfetch" => with("Open", field("url")),
@@ -167,6 +173,29 @@ pub fn said(tool: &Tool) -> String {
     said
 }
 
+/// A file that is gone: there is none to open, only what was in it.
+fn deleted(path: &str, patch: &str) -> What {
+    let was = removed(patch);
+    let (output, more) = end_of(&was, BYTES, LINES);
+    What::Ran(Ran {
+        title: format!("Delete {}", name_of(path)),
+        detail: path.to_owned(),
+        state: RunState::Good,
+        output: output.to_owned(),
+        more,
+        exit: None,
+        took: None,
+        folder: None,
+        icon: "edit".to_owned(),
+    })
+}
+
+/// What a patch takes out of a file. The names of the file stand above its first "@@".
+fn removed(patch: &str) -> String {
+    let lines = patch.lines().skip_while(|line| !line.starts_with("@@"));
+    lines.filter_map(|line| line.strip_prefix('-')).map(|line| format!("{line}\n")).collect()
+}
+
 /// The files that a finished tool changed.
 fn edited(tool: &Tool, folder: &str) -> Vec<Shown> {
     let changed = |path: &str, created, added, removed, diff: &str| {
@@ -197,7 +226,11 @@ fn edited(tool: &Tool, folder: &str) -> Vec<Shown> {
                 number => format!("{}:{number}", tool.id),
             };
             let created = one["status"] == "added";
-            Some((id, changed(path, created, count("additions"), count("deletions"), patch)))
+            let what = match one["status"] == "deleted" {
+                true => deleted(path, patch),
+                false => changed(path, created, count("additions"), count("deletions"), patch),
+            };
+            Some((id, what))
         })
         .collect()
 }
@@ -300,8 +333,22 @@ pub fn whole(message: &Value, row: &str) -> Option<String> {
         return message["output"]["output"].as_str().map(|text| shown(text).into_owned());
     };
     let calls = message["content"].as_array()?;
-    let content = calls.iter().find(|one| one["type"] == "tool" && one["id"] == id)?;
-    Some(shown(&said(&call(row, content))).into_owned())
+    let called = |id: &str| calls.iter().find(|one| one["type"] == "tool" && one["id"] == id);
+    // The files of one call after the first have their number behind its id.
+    let (content, number) = match called(id) {
+        Some(content) => (content, 0),
+        None => {
+            let (id, number) = id.rsplit_once(':')?;
+            (called(id)?, number.parse().ok()?)
+        }
+    };
+    let call = call(row, content);
+    let file = &call.metadata["files"][number];
+    let text = match call.status == "completed" && file["status"] == "deleted" {
+        true => removed(file["patch"].as_str().unwrap_or_default()),
+        false => said(&call),
+    };
+    Some(shown(&text).into_owned())
 }
 
 fn assistant(id: &str, message: &Value, folder: &str) -> Vec<Shown> {
@@ -432,6 +479,35 @@ mod tests {
         assert_eq!(folder("/tmp").as_deref(), Some("/tmp"));
         assert_eq!(folder("sub").as_deref(), Some("/work/sub"));
         assert_eq!(folder("/work"), None);
+    }
+
+    #[test]
+    fn a_file_that_goes_is_not_one_to_open() {
+        let _kr = crate::begun();
+        let was: String = (1..=60).map(|line| format!("-- {line}\n")).collect();
+        let lines: String = was.lines().map(|line| format!("-{line}\n")).collect();
+        let file = |name: &str, status: &str, lines: &str| {
+            let patch = format!("--- {name}\n+++ {name}\n@@ -1,60 +0,0 @@\n{lines}");
+            json!({ "file": name, "patch": patch, "status": status })
+        };
+        let patch = "*** Begin Patch\n*** Delete File: sub/five.txt\n*** End Patch";
+        let mut message = json!({ "id": "msg_1", "type": "assistant", "content": [
+            { "type": "tool", "id": "call_1", "name": "patch",
+              "state": { "status": "completed", "input": { "patchText": patch },
+                "metadata": { "files": [file("a.txt", "modified", "-a\n+b\n"),
+                    file("sub/five.txt", "deleted", &lines)] } } },
+        ] });
+        let shown = super::message(&message, "/work");
+        assert!(matches!(&shown[0].1, What::Edited { file, .. } if file.path == "/work/a.txt"));
+        let (id, What::Ran(ran)) = &shown[1] else { panic!("{:?}", shown[1]) };
+        assert_eq!((ran.title.as_str(), ran.state), ("Delete five.txt", RunState::Good));
+        assert!(ran.more && ran.output.starts_with("-- 21\n") && ran.output.ends_with("-- 60"));
+        assert_eq!(whole(&message, id), Some(was));
+        // One that was turned down says what it was about.
+        message["content"][0]["state"]["status"] = "error".into();
+        message["content"][0]["state"]["metadata"] = Value::Null;
+        let (_, What::Ran(ran)) = &super::message(&message, "/work")[0] else { panic!("no row") };
+        assert_eq!((ran.title.as_str(), ran.state), ("Delete five.txt", RunState::Failed));
     }
 
     /// A row has the end of a long output, and a phone can ask for all of it.
