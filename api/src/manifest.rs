@@ -284,10 +284,10 @@ pub struct Kind {
     pub name: String,
     /// "PowerShell". Empty: "Terminal".
     pub title: String,
-    /// Where it is if not on PATH: `{ProgramFiles}/PowerShell/7/pwsh.exe`.
+    /// Where it usually is: `{ProgramFiles}/PowerShell/7/pwsh.exe`. The host looks here first.
     pub at: Vec<String>,
-    /// It is in this place, seen from a program on PATH: Git Bash is `../bin/bash.exe` from
-    /// `git.exe`.
+    /// Then in this place, seen from a program on PATH: Git Bash is `../bin/bash.exe` from
+    /// `git.exe`. Without it, on PATH by its own name.
     pub beside: Option<Beside>,
     /// The person's shell where the system names none: the one with the lowest number that is there.
     pub own: Option<u32>,
@@ -312,7 +312,7 @@ pub enum Marks {
 
 /// Runs each kind of the shell once at setup, before our lines go in: Windows can forbid scripts.
 /// The host takes this only from plugins of our own list, and only for the shell's own program. It
-/// gives it 10 seconds and no window.
+/// gives it 30 seconds and no window.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Check {
@@ -323,7 +323,8 @@ pub struct Check {
     pub says: BTreeMap<String, Said>,
     /// It printed something else: no lines, and this for the person.
     pub otherwise: String,
-    /// What takes back what it changed. Noted before it runs, so that uninstall needs no plugin.
+    /// What takes back what it changed. The host notes the program where it did, and runs that with
+    /// this at uninstall.
     pub undo: Vec<String>,
 }
 
