@@ -99,9 +99,13 @@ fn hands_on_what_has_no_fault() {
 fn says_nothing_though_the_server_took_it() {
     let door = Door::open("silent", "session/prompt=silent*1");
     let mut stream = door.ask("POST", "/api/session/ses_1/prompt");
+    let began = Instant::now();
+    while door.requests().is_empty() && began.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(door.requests(), "POST /api/session/ses_1/prompt\n");
     stream.set_read_timeout(Some(Duration::from_millis(700))).unwrap();
     assert!(stream.read(&mut [0]).is_err());
-    assert_eq!(door.requests(), "POST /api/session/ses_1/prompt\n");
     assert!(!door.body("POST", "/api/session/ses_1/prompt").is_empty());
 }
 
