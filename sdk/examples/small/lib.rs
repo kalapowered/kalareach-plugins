@@ -74,7 +74,7 @@ fn read(cx: &Cx, batch: &Batch) {
 
 fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
     match wish {
-        Wish::Say { text, .. } => drop(spawn(say(cx.clone(), id, text, done))),
+        Wish::Say { text, .. } => drop(spawn(say(cx.clone(), text, done))),
         Wish::Stop => {
             let cx = cx.clone();
             spawn(async move {
@@ -92,8 +92,9 @@ fn person(cx: &Cx, id: u64, wish: Wish, done: Done) {
 }
 
 /// Types the words where the prompt is, and nowhere else.
-async fn say(cx: Cx, person: u64, text: String, done: Done) {
-    let item = format!("said-{person}");
+async fn say(cx: Cx, text: String, done: Done) {
+    // The numbers of wishes begin again with `kr`, and the conversation stays.
+    let item = format!("said-{}", kr_plugin::random::hex(8));
     let said = Said { text: text.clone(), files: Vec::new() };
     let message = Message { conversation: "one".to_owned(), said, send: String::new() };
     cx.queue(&item, message);
