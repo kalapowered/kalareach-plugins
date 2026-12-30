@@ -101,6 +101,26 @@ def tidy(text):
     return re.sub(r"/home/[a-z]+/", "/home/me/", re.sub(r"-home-[a-z]+-", "-home-me-", text))
 
 
+def short(value):
+    """Only the first sentence of a long text: the rest is Claude Code's own words, or the model's,
+    and nobody reads it here."""
+    if isinstance(value, dict):
+        return {name: short(one) for name, one in value.items()}
+    if isinstance(value, list):
+        return [short(one) for one in value]
+    if isinstance(value, str) and len(value) > 110:
+        return re.split(r"(?<=[.?!])\s", value)[0]
+    return value
+
+
+def described(thing, one):
+    """What a command or an agent is, in words of ours."""
+    words = {name: f"The {thing} {one['name']}." for name in one if "escription" in name}
+    if len(one.get("argumentHint", "")) > 40:
+        words["argumentHint"] = "[options]"
+    return {**one, **words}
+
+
 calls = {}
 found = {"process": None, "hook": {}, "record": {}}
 for name in sorted(name for name in os.listdir(scenes) if name.endswith(".jsonl")):
@@ -127,8 +147,15 @@ with open(os.path.join(scenes, "lists.json"), encoding="utf-8") as file:
 response = lists["response"]["response"]
 # The account is nobody's business, and a project's own commands are read from its folder.
 del response["account"]
-response["commands"] = [one for one in response["commands"] if one.get("builtin")]
-found["lists"] = json.loads(tidy(json.dumps(lists)))
+builtin = [one for one in response["commands"] if one.get("builtin")]
+response["commands"] = [described("command", one) for one in builtin]
+response["agents"] = [described("agent", one) for one in response["agents"]]
+found = {**short(found), "lists": json.loads(tidy(json.dumps(lists)))}
+found["record"]["summary"]["message"]["content"] = "The conversation so far, in short."
+found["hook"]["SubagentStop"]["last_assistant_message"] = "<summary>\nIn short.\n</summary>"
+found["record"]["caveat"]["message"]["content"] = (
+    "<local-command-caveat>The next command ran here.</local-command-caveat>"
+)
 
 if missing := RECORDS.keys() - found["record"].keys():
     print("never recorded:", *sorted(missing), file=sys.stderr)
