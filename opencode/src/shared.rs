@@ -6,7 +6,7 @@ use crate::api::Api;
 use crate::link::{Down, Told};
 use kr_plugin::Cx;
 use kr_plugin::api::{Message, On};
-use kr_plugin::sync::{mpsc, oneshot};
+use kr_plugin::sync::{Notify, mpsc, oneshot};
 use kr_plugin::time::{Duration, Instant, now, sleep};
 use serde_json::{Value, json};
 use std::cell::{RefCell, RefMut};
@@ -24,6 +24,8 @@ pub struct Shared {
     out: mpsc::UnboundedSender<Told>,
     /// Tells the follower that we put another conversation on the screen.
     show: mpsc::UnboundedSender<String>,
+    /// Tells it that a phone picked something for a conversation that hasn't begun.
+    pub picked: Notify,
 }
 
 /// A stop that a phone asked for, until what waited then is held.
@@ -97,7 +99,7 @@ impl Shared {
         show: mpsc::UnboundedSender<String>,
     ) -> Shared {
         let state = RefCell::new(State { came: now(), ..State::default() });
-        Shared { cx, state, out, show }
+        Shared { cx, state, out, show, picked: Notify::new() }
     }
 
     /// Never kept over an `await`, or while something else is called that asks for it.

@@ -156,6 +156,7 @@ async fn follow(
             () = at(follow.stale) => follow.load_catalog(),
             () = at(follow.ready_by) => follow.ready(),
             () = follow.turns.next() => follow.publish(),
+            () = follow.shared.picked.notified() => follow.publish(),
             Some(_) = follow.tasks.join_next() => continue,
         }
         follow.look_for_a_dialog();

@@ -4,6 +4,7 @@
 
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand};
 use kr_plugin::buttons::{button, fill, numbered, pick};
+use kr_plugin::text::line;
 use serde_json::Value;
 
 /// More than this is no list to pick from on a phone.
@@ -37,9 +38,10 @@ fn choice(id: &str, name: &str, detail: &str) -> Choice {
     Choice { id: id.into(), name: name.into(), detail: detail.into() }
 }
 
-fn chosen(mut command: PaletteCommand, value: &str) -> PaletteCommand {
+/// Before the first message nothing says what OpenCode will use, unless a phone has picked it.
+fn chosen(mut command: PaletteCommand, value: Option<String>) -> PaletteCommand {
     if let Does::Pick { now, .. } = &mut command.does {
-        *now = Some(value.to_owned());
+        *now = value;
     }
     command
 }
@@ -130,18 +132,15 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
             all.push(pick("resume", "Resume", "/sessions", "resume", earlier));
         }
     }
-    if now.session.is_some() {
-        let choices = models(catalog, now.model);
-        if !choices.is_empty() {
-            let using = now.model.map(|(provider, id)| format!("{provider}/{id}"));
-            let command = pick("model", "Model", "/models", "model", choices);
-            all.push(chosen(command, using.as_deref().unwrap_or_default()));
-        }
-        let choices = agents(catalog);
-        if choices.len() > 1 {
-            let command = pick("agent", "Plan or build", "/agents", "plan", choices);
-            all.push(chosen(command, now.agent));
-        }
+    let choices = models(catalog, now.model);
+    if !choices.is_empty() {
+        let using = now.model.map(|(provider, id)| format!("{provider}/{id}"));
+        all.push(chosen(pick("model", "Model", "/models", "model", choices), using));
+    }
+    let choices = agents(catalog);
+    if choices.len() > 1 {
+        let using = Some(now.agent.to_owned()).filter(|agent| !agent.is_empty());
+        all.push(chosen(pick("agent", "Plan or build", "/agents", "plan", choices), using));
     }
     if now.working {
         return all;
@@ -157,17 +156,24 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
             "review" => button(&id, "Review changes", &hint, "review"),
             "init" => button(&id, "Set up AGENTS.md", &hint, "file"),
             "goal" => fill(&id, "Set a goal", &hint, "run", "The goal, or pause, resume or clear"),
-            name => fill(&id, &hint, "", "run", command["description"].as_str().unwrap_or(name)),
+            "automation" => {
+                fill(&id, "Set an automation", &hint, "run", "What to do and when, or list")
+            }
+            name => fill(&id, name, &hint, "run", command["description"].as_str().unwrap_or(name)),
         });
     }
     for skill in &catalog.skills {
         // OpenCode's own are for the model to reach for, not for a person.
-        let built_in = skill["path"].as_str().is_some_and(|path| path.starts_with("/builtin/"));
+        let built_in = skill["path"].as_str().is_some_and(|path| {
+            // Since OpenCode 2.7 they have an address of their own.
+            ["/builtin/", "skill://"].iter().any(|start| path.starts_with(start))
+        });
         if let (false, Some(id), Some(name)) =
             (built_in, skill["id"].as_str(), skill["name"].as_str())
         {
             let id = format!("skill/{id}");
-            all.push(fill(&id, name, "", "run", "What should it do?"));
+            let about = line(skill["description"].as_str().unwrap_or_default(), 80);
+            all.push(fill(&id, name, &about, "run", "What should it do?"));
         }
     }
     all
@@ -188,7 +194,9 @@ mod tests {
                 json!({ "id": "title", "mode": "primary", "hidden": true }),
             ],
             commands: ["review", "goal", "ship"].map(|name| json!({ "name": name })).into(),
-            skills: vec![json!({ "id": "opencode", "name": "OpenCode", "path": "/builtin/x.md" })],
+            skills: ["/builtin/x.md", "skill://opencode/SKILL.md"]
+                .map(|path| json!({ "id": "opencode", "name": "OpenCode", "path": path }))
+                .into(),
             sessions: vec![json!({ "id": "ses_2", "title": "Old", "time": { "updated": 0 } })],
         };
         let model = ("a".to_owned(), "m".to_owned());
@@ -220,10 +228,13 @@ mod tests {
         // What OpenCode comes with has a name in words; a person's own command has theirs.
         let all = commands(&catalog, &now);
         let called: Vec<&str> = all.iter().map(|command| command.name.as_str()).collect();
-        for name in ["Review changes", "Set a goal", "/ship"] {
+        for name in ["Review changes", "Set a goal", "ship"] {
             assert!(called.contains(&name), "{name}");
         }
         now.working = true;
         assert_eq!(ids(&now), ["stop", "model", "agent", "quit"]);
+        // Before the first message.
+        (now.working, now.session) = (false, None);
+        assert_eq!(ids(&now)[..4], ["resume", "model", "agent", "command/review"]);
     }
 }

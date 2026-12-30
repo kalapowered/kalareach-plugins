@@ -461,7 +461,7 @@ impl Act<'_> {
             let busy = session.as_ref().is_some_and(|session| state.busy.contains(session));
             (session, busy)
         };
-        let Some(session) = session else { return no(Why::NotNow, "Say something first.") };
+        let Some(session) = session else { return self.picks_first(button, value) };
         let path = format!("/api/session/{session}/{button}");
         let body = match button {
             "compact" if busy => return no(Why::NotNow, "OpenCode is working. Stop it first."),
@@ -477,6 +477,24 @@ impl Act<'_> {
             _ => return no(Why::Unsupported, "OpenCode has no button like that."),
         };
         did(api.post(self.on(), &path, &body).await)
+    }
+
+    /// Before the first message there is no conversation to change yet. The one that a phone's
+    /// message begins gets these.
+    fn picks_first(&self, button: &str, value: Option<&str>) -> Did {
+        match (button, value.unwrap_or_default()) {
+            ("model", value) => match value.split_once('/') {
+                Some((provider, id)) => {
+                    self.shared.state().model = Some((provider.to_owned(), id.to_owned()));
+                }
+                None => return no(Why::Other, "Pick one."),
+            },
+            ("agent", "") => return no(Why::Other, "Pick one."),
+            ("agent", agent) => self.shared.state().agent = agent.to_owned(),
+            _ => return no(Why::NotNow, "Say something first."),
+        }
+        self.shared.picked.notify_one();
+        Did::Done
     }
 
     /// All of an output that a row has only the end of.

@@ -4,7 +4,7 @@
 
 mod server;
 
-use kr_plugin::api::talk::{Answer, AskWhat, RunState, SessionState, What};
+use kr_plugin::api::talk::{Answer, AskWhat, Does, RunState, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -483,6 +483,42 @@ fn words_with_a_refusal_that_got_nowhere_come_back() {
     assert_eq!(kr.waits.len(), 1);
     assert_eq!(kr.waits[0].message.said.text, "use the other folder");
     assert_eq!(kr.waits[0].stands, Stands::Held);
+}
+
+#[test]
+fn a_model_that_is_picked_before_the_first_message_is_the_one_that_it_gets() {
+    let server = server::new();
+    let model = |id: &str| json!({ "providerID": "a", "id": id, "name": id, "enabled": true });
+    let agent = |id: &str| json!({ "id": id, "mode": "primary" });
+    server.borrow_mut().has.extend([
+        ("/api/model".to_owned(), json!([model("m"), model("n")])),
+        ("/api/agent".to_owned(), json!([agent("build"), agent("plan")])),
+    ]);
+    let mut kr = follows(&server);
+    kr.phones(Phones { look: true, show_held: true });
+    let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
+        "folder": "/w", "quits": true });
+    up(&mut kr, &hello);
+    kr.pass(Duration::from_millis(500));
+    let now = |kr: &Kr, id: &str| {
+        let command = kr.shows.commands.iter().flatten().find(|command| command.id == id);
+        match &command.expect("a button before the first message").does {
+            Does::Pick { now, .. } => now.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!((now(&kr, "model"), now(&kr, "agent")), (None, None));
+    for (button, value) in [("model", "a/n"), ("agent", "plan")] {
+        let picked = kr.run(button, Some(value));
+        assert!(matches!(kr.did(picked), Some(Did::Done)));
+        assert_eq!(now(&kr, button).as_deref(), Some(value));
+    }
+    kr.say("hello");
+    kr.pass(Duration::from_millis(500));
+    let begun = server.borrow_mut().take("POST /api/session");
+    assert_eq!(begun.len(), 1);
+    assert_eq!(begun[0]["model"], json!({ "providerID": "a", "id": "n" }));
+    assert_eq!(begun[0]["agent"], "plan");
 }
 
 #[test]
