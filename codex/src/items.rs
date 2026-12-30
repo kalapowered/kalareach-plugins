@@ -290,15 +290,19 @@ fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
         .filter_map(|(number, change)| {
             let path = change["path"].as_str()?;
             let id = format!("{id}/{number}");
-            let what = if status == RunState::Good {
-                let kind = change["kind"]["type"].as_str().unwrap_or_default();
+            let kind = change["kind"]["type"].as_str().unwrap_or_default();
+            let what = if status == RunState::Good && kind != "delete" {
                 let (diff, added, removed) = unified(kind, change["diff"].as_str()?);
                 let created = kind == "add";
                 What::Edited { file: file_ref(path), created, added, removed, diff }
             } else {
                 let name =
                     path.strip_prefix(folder).map_or(path, |p| p.trim_start_matches(['/', '\\']));
-                tool("edit", format!("Edit {name}"), String::new(), status, "", item)
+                // There is no file left to open, only what was in it.
+                let gone = change["diff"].as_str().filter(|_| status == RunState::Good);
+                let does = if kind == "delete" { "Delete" } else { "Edit" };
+                let title = format!("{does} {name}");
+                tool("edit", title, String::new(), status, gone.unwrap_or_default(), item)
             };
             Some((id, what))
         })
@@ -439,6 +443,19 @@ PY"#;
         assert_eq!(icon, "file");
         assert_eq!((id.as_str(), title.as_str(), detail.as_str()), ("c1", "Read a.rs", "cat a.rs"));
         assert_eq!((*state, folder), (RunState::Failed, &None));
+    }
+
+    #[test]
+    fn a_file_that_goes_is_not_one_to_open() {
+        let shown = |status: &str| {
+            let change =
+                json!({ "path": "/w/five.txt", "kind": { "type": "delete" }, "diff": "5" });
+            let item = json!({ "type": "fileChange", "status": status, "changes": [change] });
+            let What::Ran(ran) = changes("f", &item, "/w").remove(0).1 else { panic!() };
+            (ran.title, ran.output)
+        };
+        assert_eq!(shown("completed"), ("Delete five.txt".into(), "5".into()));
+        assert_eq!(shown("declined"), ("Delete five.txt".into(), String::new()));
     }
 
     #[test]

@@ -122,6 +122,10 @@ fn files(params: &Value, why: Option<String>, item: Option<&Value>) -> (AskWhat,
             let text = "Answer in Terminal: Codex wants to change files.";
             return (in_terminal(text), Kind::Terminal);
         }
+        None if files.deleted == paths.len() => {
+            let title = if paths.len() == 1 { "Delete a file" } else { "Delete files" };
+            (title, paths.join("\n"))
+        }
         None => ("Edit files", paths.join("\n")),
     };
     let what = AskWhat::Permission {
@@ -641,7 +645,8 @@ mod tests {
             (files.paths.clone(), files.more),
             (vec!["/w/a".into(), "/w/b".into(), "/w/c".into()], false)
         );
-        let AskWhat::Permission { diff: Some(diff), .. } = what else { panic!() };
+        let AskWhat::Permission { title, diff: Some(diff), .. } = what else { panic!() };
+        assert_eq!(title, "Edit files");
         // What is in the file that moves is in none of the lines.
         assert!(files.unshown);
         let moves = "--- /w/b\n+++ /w/c\n@@ -0,0 +0,0 @@\n";
@@ -652,9 +657,20 @@ mod tests {
         assert_eq!((&*title, &*detail), ("Write anywhere in a folder", "/w"));
         // No line could tell that an empty file goes.
         let kind = json!({ "type": "delete" });
-        let item = json!({ "changes": [{ "path": "/w/empty", "kind": kind, "diff": "" }] });
-        let (_, kind) = ask(method, &json!({}), Some(&item), "/w").unwrap();
-        assert!(matches!(kind, Kind::Files(files) if files.deleted == 1 && !files.unshown));
+        let gone = json!({ "path": "/w/empty", "kind": kind, "diff": "" });
+        let titled = |changes: &[&Value]| {
+            let item = json!({ "changes": changes });
+            let (what, kind) = ask(method, &json!({}), Some(&item), "/w").unwrap();
+            let AskWhat::Permission { title, .. } = what else { panic!() };
+            let Kind::Files(files) = kind else { panic!() };
+            assert!(!files.unshown);
+            (title, files.deleted)
+        };
+        assert_eq!(titled(&[&gone]), ("Delete a file".to_owned(), 1));
+        assert_eq!(titled(&[&gone, &gone]), ("Delete files".to_owned(), 2));
+        let kind = json!({ "type": "add" });
+        let new = json!({ "path": "/w/new", "kind": kind, "diff": "x" });
+        assert_eq!(titled(&[&gone, &new]), ("Edit files".to_owned(), 1));
     }
 
     #[test]
