@@ -68,10 +68,15 @@ fn a_nano_on_another_computer_takes_words_and_no_file() {
 fn words_and_files_go_into_nano() {
     // A nano that puts files into the open one, one that has buffers switched on, and one that asks
     // for them in German.
-    for (words, new_buffer) in
-        [(editor::ENGLISH, false), (editor::ENGLISH, true), (GERMAN, false), (GERMAN, true)]
-    {
-        let editor = Editor { words, new_buffer, ..Editor::nano("a.txt") }.shared();
+    // The last one is set up without its key rows.
+    for (words, new_buffer, no_keys) in [
+        (editor::ENGLISH, false, false),
+        (editor::ENGLISH, true, false),
+        (GERMAN, false, false),
+        (GERMAN, true, false),
+        (editor::ENGLISH, false, true),
+    ] {
+        let editor = Editor { words, new_buffer, no_keys, ..Editor::nano("a.txt") }.shared();
         let mut kr = open(&editor, None);
         let said = kr.say("hello\nyou");
         done(&mut kr, said);
@@ -85,6 +90,66 @@ fn words_and_files_go_into_nano() {
         };
         assert_eq!(title, "b.txt");
     }
+}
+
+/// It would put the file into the one that is open.
+#[test]
+fn a_nano_with_one_buffer_gets_no_file() {
+    let editor = Editor { one_file: true, ..Editor::nano("a.txt") }.shared();
+    let mut kr = open(&editor, None);
+    let said = say(&mut kr, "[todo.txt] buy", &[SENT]);
+    assert_eq!(refused(&mut kr, said).1, "This nano can't open a second file.");
+    let said = kr.say("more");
+    done(&mut kr, said);
+    assert_eq!((editor.borrow().text(), editor.borrow().files()), ("more", vec!["a.txt"]));
+}
+
+/// The first letter would be the answer, and the rest the name of the file or the shell's.
+#[test]
+fn only_a_yes_or_a_no_answers_whether_to_save() {
+    for no_keys in [false, true] {
+        let editor = Editor { modified: true, no_keys, ..Editor::nano("a.txt") }.shared();
+        let mut kr = open(&editor, Some("nano"));
+        let exit = kr.run("exit", None);
+        done(&mut kr, exit);
+        for words in ["no, wait", "yes please", "notes"] {
+            let said = kr.say(words);
+            assert_eq!(refused(&mut kr, said).0, Why::NotNow, "{words}");
+        }
+        assert_eq!(kr.all_typed(), "\x18");
+        // A button of the text, and a page of it, are too late now. nano takes the key for a page
+        // for a yes.
+        let late = kr.run("find", Some("function"));
+        assert_eq!(refused(&mut kr, late).0, Why::NotNow);
+        let page = kr.wish(Wish::Scroll { rows: -40 });
+        assert_eq!(refused(&mut kr, page).0, Why::NotNow);
+        let yes = kr.say("Yes");
+        done(&mut kr, yes);
+        // Tapped twice, and it asks for the name by now.
+        let again = kr.run("yes", None);
+        assert_eq!(refused(&mut kr, again).0, Why::NotNow);
+        // Another name takes the place of the old one.
+        let name = kr.say("b.txt");
+        done(&mut kr, name);
+        assert_eq!(editor.borrow().files(), ["b.txt"]);
+        assert!(editor.borrow().gone && !editor.borrow().discarded);
+    }
+}
+
+#[test]
+fn a_stop_ends_the_way_to_the_new_file() {
+    let editor = Editor { modified: true, ..Editor::pico("a.txt") }.shared();
+    let mut kr = open(&editor, Some("nano"));
+    let said = say(&mut kr, "[todo.txt]", &[SENT]);
+    refused(&mut kr, said);
+    // pico asks nothing any more, as while a slow disk writes.
+    editor.borrow_mut().slow = true;
+    let opens = kr.run("save-open", None);
+    let stop = kr.wish(Wish::Stop);
+    kr.until("an answer", |kr| kr.did(stop).is_some());
+    assert!(matches!(kr.did(stop), Some(Did::Plain)));
+    assert_eq!(refused(&mut kr, opens).0, Why::NotNow);
+    assert!(kr.at_prompt.is_none());
 }
 
 #[test]
@@ -171,6 +236,11 @@ fn a_picture_is_no_text() {
     kr.files.insert(SENT.to_owned(), b"\x89PNG\0\0".to_vec());
     let said = say(&mut kr, "", &[SENT]);
     assert_eq!(refused(&mut kr, said).1, "nano can only open text files.");
+    // One that is gone by now doesn't end what is open either.
+    kr.files.remove(SENT);
+    let said = say(&mut kr, "", &[SENT]);
+    assert_eq!(refused(&mut kr, said).0, Why::NotNow);
+    assert!(!editor.borrow().gone);
 }
 
 #[test]
@@ -181,8 +251,6 @@ fn a_button_is_for_what_nano_asks_now() {
     done(&mut kr, exit);
     kr.pass(Duration::from_millis(100));
     assert_eq!(buttons(&kr), ["yes", "no", "cancel"]);
-    let said = kr.say("[x]");
-    done(&mut kr, said);
     let cancel = kr.run("cancel", None);
     done(&mut kr, cancel);
     kr.pass(Duration::from_millis(100));
@@ -215,6 +283,7 @@ fn a_nano_without_a_title_is_shown_as_it_is() {
     let editor = Editor::nano("a.txt").shared();
     let mut kr = open(&editor, Some("nano"));
     kr.draw("just text");
+    kr.pass(Duration::from_millis(100));
     assert!(matches!(kr.shows.screen, Some(Shown::Plain)));
     let said = kr.say("more");
     assert!(matches!(kr.did(said), Some(Did::Plain)));

@@ -12,7 +12,7 @@ use files::Held;
 use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{Did, Not, On, Program, Role, Shown, Type, Typed, Wish};
 use kr_plugin::sync::watch;
-use kr_plugin::time::{Duration, timeout};
+use kr_plugin::time::{Duration, Instant, timeout};
 use kr_plugin::{Cx, Event, Events, Started, View, no, select, spawn, text};
 use screen::{Nano, Prompt, Reader};
 use std::rc::Rc;
@@ -32,6 +32,8 @@ struct Here {
     held: watch::Sender<Option<Held>>,
     /// It runs on another computer, over ssh.
     away: bool,
+    /// So long the phone waits for what is being done.
+    by: Instant,
     /// The program has ended.
     over: bool,
 }
@@ -43,14 +45,15 @@ async fn start(started: Started) {
     let (held, waits) = watch::channel(files::kept(&saved));
     cx.takes_files(!away);
     spawn(show(cx.clone(), Rc::clone(&reader), waits));
-    let mut here = Here { cx, reader, events, held, away, over: false };
+    let mut here = Here { cx, reader, events, held, away, by: Instant::now(), over: false };
     if let Some(parcel) = parcel {
         here.arrives(parcel).await;
     }
     while !here.over
         && let Some(event) = here.events.next().await
     {
-        if let Event::Person { id, wish, done, .. } = event {
+        if let Event::Person { id, by, wish, done } = event {
+            here.by = by;
             // None: the next nano has it.
             if let Some(did) = here.person(id, wish).await {
                 done.send(did);
@@ -74,9 +77,10 @@ async fn show(cx: Cx, reader: Rc<Reader>, mut held: watch::Receiver<Option<Held>
                     last = Some(buttons);
                 }
             }
-            // It hasn't drawn yet.
-            None if last.is_none() && view.text_rows().iter().all(String::is_empty) => {}
-            // It is set up to draw no title, or something else draws here now.
+            // It hasn't drawn yet, and what was there before it is no news. For one that is set up to
+            // draw no title, the host doesn't wait long.
+            None if last.is_none() => {}
+            // Something else draws here now.
             None => cx.shows(Shown::Plain),
         }
         let more = select! {
@@ -95,7 +99,7 @@ impl Here {
             && button == "forget"
         {
             // The message that waited with its file was deleted on a phone.
-            self.holds(None);
+            self.holds(None).await;
             return Some(Did::Done);
         }
         let view = self.cx.screen();
@@ -105,6 +109,12 @@ impl Here {
             Wish::Open { files } => return self.says(id, &nano, String::new(), files).await,
             Wish::Run { button, .. } if button == "save-open" => {
                 return self.save_and_open(id).await;
+            }
+            // One that it showed before could answer what it asks now.
+            Wish::Run { button, .. }
+                if !buttons::of(&nano, false).iter().any(|now| now.id == button) =>
+            {
+                something_else()
             }
             Wish::Run { button, value } => {
                 let value = value.unwrap_or_default();
@@ -117,6 +127,10 @@ impl Here {
                 did(self.press(id, nano.prompt, |nano, view| moves::to(nano, view, row, col)).await)
             }
             Wish::MoveTo { .. } => no(Why::NotNow, "Answer nano or close its help first."),
+            // To some of its questions the key for another page says yes.
+            Wish::Scroll { .. } if !matches!(nano.prompt, Prompt::Text | Prompt::Help) => {
+                no(Why::NotNow, "Answer nano first.")
+            }
             Wish::Scroll { rows } => {
                 let keys = |nano: &Nano, view: &View| Some(moves::scroll(nano, view, rows));
                 did(self.press(id, nano.prompt, keys).await)
@@ -159,13 +173,53 @@ impl Here {
             _ if text::unnamed(&words, &files) => {
                 no(Why::NotNow, "Answer nano first, then send the file.")
             }
+            // The first letter would be the answer, and the rest something else.
+            Prompt::YesNo => {
+                let words = words.trim().to_lowercase();
+                let key = match words.as_str() {
+                    "yes" => "y",
+                    "no" => "n",
+                    key if key.chars().count() == 1 => key,
+                    _ => {
+                        return Some(no(
+                            Why::NotNow,
+                            "nano asks for yes or no. Answer that first.",
+                        ));
+                    }
+                };
+                did(self.press(person, Prompt::YesNo, |_, _| Some(key.into())).await)
+            }
             prompt => {
+                if prompt == Prompt::Name
+                    && let Err(did) = self.clears_name(person).await
+                {
+                    return Some(did);
+                }
                 let words = text::with_files(&words, &files, |file| file.path.clone());
                 // One line, and its Enter.
                 let words = format!("{}\r", words.replace(['\n', '\r', '\t'], " "));
                 did(self.type_at(person, prompt, true, |_, _| Some(words.clone().into())).await)
             }
         })
+    }
+
+    /// A new name takes the place of the one that is there. Of a long one nano shows only a part.
+    async fn clears_name(&self, person: u64) -> Result<(), Did> {
+        let name = |nano: Nano| (nano.prompt == Prompt::Name).then(|| nano.answer().to_owned());
+        for _ in 0..TRIES {
+            let Some(now) = self.reader.read(&self.cx.screen()).and_then(name) else { break };
+            if now.is_empty() {
+                return Ok(());
+            }
+            let keys = format!("\x05{}", "\x7f".repeat(now.chars().count()));
+            let typed =
+                self.press(person, Prompt::Name, |_, _| Some(keys.clone().into_bytes())).await;
+            if typed != Typed::Read {
+                return Err(did(typed));
+            }
+            self.sees(files::ASKS, |nano| name(nano).filter(|new| *new != now)).await;
+        }
+        Err(something_else())
     }
 
     /// Words for the text.
@@ -196,10 +250,15 @@ impl Here {
         what: impl Fn(&Nano, &View) -> Option<Vec<u8>>,
     ) -> Typed {
         let mut screens = self.cx.screens();
+        let mut file = None;
         for _ in 0..TRIES {
             let view = screens.borrow_and_update().clone();
             let nano = self.reader.read(&view).filter(|nano| nano.prompt == at);
             let Some(nano) = nano else { break };
+            // Not into another one of its files.
+            if *file.get_or_insert_with(|| nano.title.clone()) != nano.title {
+                break;
+            }
             let Some(bytes) = what(&nano, &view) else { break };
             let on = On::Person { person };
             let how = Type { on, words, only: nano.only(&view), ..Type::default() };
@@ -236,6 +295,10 @@ fn did(typed: Typed) -> Did {
             Did::Unsure { text: "nano may have only a part of that. Look at its text.".to_owned() }
         }
         Typed::No { why: Not::Gone } => no(Why::Gone, "nano isn't there any more."),
-        Typed::No { .. } => no(Why::NotNow, "nano showed something else, so nothing was typed."),
+        Typed::No { .. } => something_else(),
     }
+}
+
+fn something_else() -> Did {
+    no(Why::NotNow, "nano showed something else, so nothing was typed.")
 }

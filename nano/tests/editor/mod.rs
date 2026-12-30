@@ -24,11 +24,19 @@ pub struct Editor {
     pub pico: bool,
     pub words: [&'static str; 2],
     pub new_buffer: bool,
+    /// It was built to have one file open, so that nothing switches that on.
+    pub one_file: bool,
+    /// It is set up without its key rows.
+    pub no_keys: bool,
     /// It says from the second file on which one shows, in place of its name.
     pub several: bool,
     pub cannot_save: bool,
+    /// It doesn't get to its question.
+    pub slow: bool,
     /// It has left.
     pub gone: bool,
+    /// And without saving what was open.
+    pub discarded: bool,
     pub modified: bool,
     /// Each file that it has open, with its text. The last one shows.
     pub open: Vec<(String, String)>,
@@ -45,9 +53,13 @@ impl Editor {
             pico: false,
             words: ENGLISH,
             new_buffer: false,
+            one_file: false,
+            no_keys: false,
             several: false,
             cannot_save: false,
+            slow: false,
             gone: false,
+            discarded: false,
             modified: false,
             open: vec![(file.to_owned(), String::new())],
             asks: Asks::Nothing,
@@ -91,6 +103,7 @@ impl Editor {
     fn key(&mut self, key: &str) {
         match (self.asks, key) {
             (Asks::Nothing, "\x12") => self.asks = Asks::Read,
+            (Asks::Nothing, "\x18") if self.slow => {}
             (Asks::Nothing, "\x18") if self.modified => self.asks = Asks::Save,
             (Asks::Nothing, "\x18") => self.gone = true,
             (Asks::Nothing, key) => {
@@ -98,6 +111,7 @@ impl Editor {
                 self.open.last_mut().unwrap().1.push_str(key);
             }
             (_, "\x03") => self.asks = Asks::Nothing,
+            (Asks::Read, "\x1bf") if self.one_file => {}
             (Asks::Read, "\x1bf") => self.new_buffer = !self.new_buffer,
             (Asks::Read, "\r") => {
                 let file = std::mem::take(&mut self.typed);
@@ -107,12 +121,25 @@ impl Editor {
                 (self.asks, self.modified) = (Asks::Nothing, false);
             }
             (Asks::Read, key) => self.typed.push_str(key),
-            (Asks::Save, "y") => self.asks = Asks::Name,
-            (Asks::Save, _) => {}
-            (Asks::Name, _) if self.cannot_save => {
-                (self.asks, self.message) = (Asks::Nothing, "Cannot open file for writing");
+            (Asks::Save, "y") => {
+                self.asks = Asks::Name;
+                self.typed.clone_from(&self.open.last().unwrap().0);
             }
-            (Asks::Name, _) => self.gone = true,
+            // The changes are lost.
+            (Asks::Save, "n") => (self.gone, self.discarded) = (true, true),
+            (Asks::Save, _) => {}
+            (Asks::Name, "\r") => {
+                let name = std::mem::take(&mut self.typed);
+                if self.cannot_save {
+                    (self.asks, self.message) = (Asks::Nothing, "Cannot open file for writing");
+                } else {
+                    self.open.last_mut().unwrap().0 = name;
+                    self.gone = true;
+                }
+            }
+            (Asks::Name, "\x05") => {}
+            (Asks::Name, "\x7f") => drop(self.typed.pop()),
+            (Asks::Name, key) => self.typed.push_str(key),
         }
     }
 
@@ -135,7 +162,8 @@ impl Editor {
             let line = text.split('\r').next_back().unwrap();
             screen.cursor =
                 ((first + text.split('\r').count() - 1) as u16, line.chars().count() as u16);
-            rows[21] = match self.asks {
+            let bottom = if self.no_keys { 23 } else { 21 };
+            rows[bottom] = match self.asks {
                 Asks::Nothing if self.message.is_empty() => String::new(),
                 Asks::Nothing => format!("            [ {} ]", self.message),
                 Asks::Read => {
@@ -144,13 +172,19 @@ impl Editor {
                 Asks::Save => {
                     "Save modified buffer (ANSWERING \"No\" WILL DESTROY CHANGES) ?".to_owned()
                 }
-                Asks::Name => format!("File Name to write : {file}"),
+                Asks::Name => format!("File Name to write : {}", self.typed),
             };
             if self.asks != Asks::Nothing {
-                screen.cursor = (21, 40);
+                screen.cursor = (bottom as u16, 40);
             }
-            "^G Help      ^O Write Out".clone_into(&mut rows[22]);
-            "^X Exit      ^R Read File".clone_into(&mut rows[23]);
+            let keys = match self.asks {
+                _ if self.no_keys => None,
+                Asks::Save => Some(["             Y Yes", "^C Cancel    N No"]),
+                _ => Some(["^G Help      ^O Write Out", "^X Exit      ^R Read File"]),
+            };
+            for (row, keys) in (22..).zip(keys.into_iter().flatten()) {
+                keys.clone_into(&mut rows[row]);
+            }
         }
         let rows = rows.into_iter().map(|text| Row { text, ..Row::default() });
         screen.rows = (0..).zip(rows).filter(|(_, row)| !row.text.is_empty()).collect();

@@ -6,13 +6,19 @@ use kr_plugin::View;
 use kr_plugin::api::{Only, Shown};
 use std::cell::Cell;
 
+/// How its questions with yes and no begin, for one that shows no keys.
+const YES_NO: [&str; 4] =
+    ["Save modified buffer", "Replace this instance", "File exists", "Save file under"];
+/// And those for the name of the file, which stands behind them already.
+const NAMES: [&str; 3] = ["File Name to", "Write to File", "Write Selection"];
+
 /// What nano waits for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Prompt {
     /// Nothing: the person edits the text.
     #[default]
     Text,
-    /// "Save modified buffer?" and other questions with yes and no.
+    /// "Save modified buffer?" and all else that one key answers.
     YesNo,
     /// The name to write the file as.
     Name,
@@ -72,12 +78,11 @@ impl Reader {
                 self.old.set(Some(pico || major.is_some_and(|major| major < 5)));
                 name
             }
-            None if !has_keys(&rows) => return None,
             // With more than one file it says which one shows, and beside a long name nothing.
-            None => match which(head) {
-                Some(name) => name,
-                None if self.own && self.old.get().is_some() => head,
-                None => return None,
+            None => match (which(head), has_keys(&rows), self.old.get().is_some()) {
+                (Some(name), keys, known) if keys || known => name,
+                (None, true, true) if self.own => head,
+                _ => return None,
             },
         };
         Some(text(view, &rows, pico, self.old.get().unwrap_or(false), name))
@@ -86,11 +91,15 @@ impl Reader {
 
 /// The two rows at the bottom name keys.
 fn has_keys(rows: &[String]) -> bool {
-    let keys = |row: &String| {
-        let row = row.trim_start();
-        ["^", "M-", "Y ", "N "].iter().any(|start| row.starts_with(start))
-    };
-    rows.len() >= 8 && rows[rows.len() - 2..].iter().any(keys)
+    let keys = |row: &String| ["^", "M-"].iter().any(|start| row.trim_start().starts_with(start));
+    rows.len() >= 8 && (rows[rows.len() - 2..].iter().any(keys) || names_letters(rows))
+}
+
+/// In every language a question with yes and no has a letter for each in these rows.
+fn names_letters(rows: &[String]) -> bool {
+    let [.., yes, no] = rows else { return false };
+    let mut yes = yes.trim_start().chars();
+    yes.next().is_some_and(char::is_alphabetic) && yes.next() == Some(' ') && no.contains("^C")
 }
 
 /// What stands behind `[2/3]`.
@@ -114,21 +123,19 @@ fn text(view: &View, rows: &[String], pico: bool, old: bool, name: &str) -> Nano
     // pico and nano before version 5 leave a row empty under the title.
     let first = 1 + usize::from(old && rows.get(1).is_some_and(String::is_empty));
     let height = rows.len();
+    // Set up without its key rows, it asks and tells in the last one.
     let help = has_keys(rows);
-    let message = rows.last().is_some_and(|row| row.trim_start().starts_with("[ "));
-    let bottom = if help { height - 3 } else { height - usize::from(message) };
+    let bottom = height - if help { 3 } else { 1 };
     let line = rows.get(bottom).map_or("", String::as_str);
     // A message is centred in brackets. A question starts at the left.
-    let asks = !line.is_empty() && !line.starts_with([' ', '[']) && (help || message);
+    let asks = !line.is_empty() && !line.starts_with([' ', '[']);
     let status = line.trim().trim_start_matches("[ ").trim_end_matches(" ]").to_owned();
     let prompt = match () {
         () if !asks => Prompt::Text,
-        () if status.starts_with("Save modified buffer") || status.contains("this instance?") => {
+        () if help && names_letters(rows) || YES_NO.iter().any(|ask| status.starts_with(ask)) => {
             Prompt::YesNo
         }
-        () if status.starts_with("File Name to") || status.starts_with("Write Selection") => {
-            Prompt::Name
-        }
+        () if NAMES.iter().any(|ask| status.starts_with(ask)) => Prompt::Name,
         () => Prompt::Line,
     };
 
@@ -172,6 +179,11 @@ impl Nano {
             title: self.title.clone(),
             status: self.status.clone(),
         }
+    }
+
+    /// What stands behind its question already.
+    pub fn answer(&self) -> &str {
+        self.status.split_once(": ").map_or("", |(_, answer)| answer)
     }
 
     /// Keys go in only while nano still asks what they answer.

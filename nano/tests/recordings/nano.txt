@@ -16,7 +16,7 @@ title "notes.txt", status "", cursor Some((1, 28)), top 1, Text
 |line 2 of the notes
 |line 3 of the notes
 == after 1300 bytes
-title "notes.txt", status "Write to File: notes.txt", cursor None, top 1, Line
+title "notes.txt", status "Write to File: notes.txt", cursor None, top 1, Name
 |hello from nano 中文
 |second line with a tab  hereline 1 of the notes
 |line 2 of the notes
