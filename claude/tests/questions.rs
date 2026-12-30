@@ -7,6 +7,7 @@ mod support;
 use kr_plugin::api::talk::{Answer, AskWhat, QuestionReply, SessionState, What};
 use kr_plugin::api::{Desk, Over, Taken};
 use kr_plugin::time::{Duration, now};
+use serde_json::json;
 use support::Scene;
 
 fn run(command: &str) -> String {
@@ -340,6 +341,30 @@ fn a_no_without_words_ends_the_turn() {
     scene.to("says: Say hello.");
     scene.kr.say("Say hello.");
     scene.finish();
+}
+
+/// The state of a version from before this was a plugin, which had these fields.
+#[test]
+fn an_update_from_before_the_plugin_loses_nothing() {
+    let mut scene = Scene::open("permission_by_phone");
+    scene.to("asks for a command");
+    scene.kr.say(&run("touch one.txt && echo made"));
+    scene.to("the dialog stands");
+    let ask = scene.asked();
+    let rows = scene.in_short();
+    let (_, kept) = scene.kr.saved.take().unwrap();
+    let mut kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    let fields = kept.as_object_mut().unwrap();
+    assert!(fields.remove("working").is_some() && fields.remove("behind").is_some());
+    fields.extend([("later".into(), json!([])), ("card".into(), json!(null))]);
+    scene.kr.saved = Some((0, kept.to_string().into_bytes()));
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(1));
+    assert_eq!(scene.in_short(), rows);
+    assert!(scene.kr.shows.commands.iter().flatten().any(|button| button.id == "model"));
+    assert!(scene.kr.answer_to_what_it_saw(&ask, Answer::Allow { always: None }));
+    scene.to("denied with words");
+    assert_eq!(scene.in_short(), ["me", "ran", "asked -> Allowed", "claude"]);
 }
 
 #[test]

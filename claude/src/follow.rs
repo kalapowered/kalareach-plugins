@@ -79,7 +79,7 @@ const NOT_READY: Duration = Duration::from_secs(20);
 /// follows at once.
 const CALM: Duration = Duration::from_millis(600);
 /// The rows of what waits for that begin like this. The rows of Claude Code's own queue don't.
-const LATER: &str = "later:";
+const LATER: &str = "later-";
 
 /// What a turn begins with that no person asked for: work in the background has ended, or another
 /// agent says something.
@@ -223,6 +223,9 @@ fn taken_after_waiting(before: &Entry, now: &Entry) -> bool {
 
 /// The number of [`Kept`]'s shape.
 pub const KEPT: u32 = 1;
+/// The shape from before this was a plugin, which has the same fields and two more. Remove it once no
+/// version up to 0.1.1923 is updated any more.
+pub const KEPT_BEFORE: u32 = 0;
 
 /// What the next instance for the same process needs.
 #[derive(Default, Serialize, Deserialize)]

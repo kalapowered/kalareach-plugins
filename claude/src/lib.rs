@@ -33,7 +33,7 @@ mod watch;
 mod yes_no;
 
 use behind::Place;
-use follow::{Follow, KEPT};
+use follow::{Follow, KEPT, KEPT_BEFORE};
 use kr_plugin::api::Role;
 use kr_plugin::api::call::{Answer, Call};
 use kr_plugin::sync::mpsc;
@@ -54,7 +54,7 @@ async fn start(started: Started) {
     let mut follow = new();
     let mut place = None;
     let mut first = None;
-    if !saved.is_empty() && program.saved == Some(KEPT) {
+    if !saved.is_empty() && matches!(program.saved, Some(KEPT | KEPT_BEFORE)) {
         follow.restore(&saved).await;
         // One in a pane goes on there.
         place = follow.behind.is_some().then_some(Place::Pane);
