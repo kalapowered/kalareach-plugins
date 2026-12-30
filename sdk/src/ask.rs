@@ -6,6 +6,8 @@ use crate::api::talk::{Answer, Ask, AskWhat, Files};
 use crate::api::{On, Over, Taken, Want};
 use crate::host;
 use crate::instance::{HERE, OpenAsk, closed};
+use std::cell::Cell;
+use std::rc::Rc;
 use tokio::sync::oneshot;
 
 /// An open question, held by whoever asked. Dropping it takes the question back from every phone.
@@ -17,6 +19,8 @@ pub struct AskTicket {
     answer: Option<oneshot::Receiver<Answer>>,
     /// Nothing more is to be said about it.
     over: bool,
+    /// What became of a phone's answer is said.
+    told: Rc<Cell<bool>>,
 }
 
 /// Puts it on the phones, in the place of what it asked before.
@@ -30,7 +34,7 @@ fn asks(ask: &Ask) -> (u64, oneshot::Receiver<Answer>) {
 impl AskTicket {
     pub(crate) fn new(ask: Ask) -> AskTicket {
         let (of, answer) = asks(&ask);
-        AskTicket { ask, of, answer: Some(answer), over: false }
+        AskTicket { ask, of, answer: Some(answer), over: false, told: Rc::default() }
     }
 
     pub fn id(&self) -> &str {
@@ -43,7 +47,8 @@ impl AskTicket {
         self.answer = None;
         // From here on its end is told with the answer.
         self.over = answer.is_some();
-        answer.map(|answer| Reply { answer, ask: self.ask.id.clone(), of: self.of, told: false })
+        let (ask, told) = (self.ask.id.clone(), Rc::clone(&self.told));
+        answer.map(|answer| Reply { answer, ask, of: self.of, told })
     }
 
     /// Asks something else in its place. An answer to what was there before doesn't count, also when
@@ -58,10 +63,13 @@ impl AskTicket {
     }
 
     /// The person answered in the program itself. When a phone's answer has come too, that one was
-    /// too late: every phone hears who was faster, and you need say nothing of the answer.
+    /// too late: every phone hears who was faster, and what you say of the answer after this counts
+    /// no more. If you have said already what became of it, this does nothing.
     pub fn answered_here(mut self, reply: impl Into<String>) {
         self.over = true;
-        self.take_back(Over::Here { reply: reply.into() });
+        if !self.told.replace(true) {
+            self.take_back(Over::Here { reply: reply.into() });
+        }
     }
 
     fn take_back(&self, how: Over) {
@@ -102,7 +110,7 @@ pub struct Reply {
     ask: String,
     /// The request that asked it.
     of: u64,
-    told: bool,
+    told: Rc<Cell<bool>>,
 }
 
 impl Reply {
@@ -135,17 +143,15 @@ impl Reply {
         self.tell(Taken::Refused { text: why.into(), over: true });
     }
 
-    fn tell(mut self, how: Taken) {
-        self.told = true;
-        host::tell(Want::Answered { ask: self.ask.clone(), of: self.of, how }, &[]);
+    fn tell(&self, how: Taken) {
+        if !self.told.replace(true) {
+            host::tell(Want::Answered { ask: self.ask.clone(), of: self.of, how }, &[]);
+        }
     }
 }
 
 impl Drop for Reply {
     fn drop(&mut self) {
-        if !self.told {
-            let (ask, of) = (std::mem::take(&mut self.ask), self.of);
-            host::tell(Want::Answered { ask, of, how: Taken::Unsure }, &[]);
-        }
+        self.tell(Taken::Unsure);
     }
 }

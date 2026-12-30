@@ -1087,10 +1087,6 @@ impl Kr {
                 }
                 self.reply(id, Reply::Done);
             }
-            // The desk was faster, and every phone has heard that.
-            Want::Answered { ask, .. } if self.unasked.iter().any(|(one, _)| *one == ask) => {
-                self.reply(id, Reply::Done);
-            }
             Want::Answered { ask, of, how } => {
                 let last = self.asked.get(&ask) == Some(&of);
                 let answered = last && self.answering.remove(&ask).is_some();
