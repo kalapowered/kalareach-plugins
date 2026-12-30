@@ -96,7 +96,7 @@ pub fn card(view: &View, waits: &str) -> Option<Card> {
         // The empty ones too: words that come up in one of them make it another question, and only
         // these rows are compared before a key goes in.
         rows: (first..screen.len()).filter_map(|at| u16::try_from(at).ok()).collect(),
-        says: shown(&rows),
+        says: shown(&unbroken(&rows, view.cols())),
         text: waits.to_owned(),
         keys: dialog_keys(&rows),
         types: BTreeMap::new(),
@@ -121,6 +121,32 @@ pub fn card(view: &View, waits: &str) -> Option<Card> {
         card.keys.retain(|key| !["enter", "up", "down", "left", "right"].contains(&&**key));
     }
     Some(card)
+}
+
+/// The rows with each paragraph in one, where Codex broke it only because its terminal is this wide:
+/// the next word had no room. A phone breaks it anew.
+fn unbroken(rows: &[String], cols: usize) -> Vec<String> {
+    // Codex leaves this much free at the right.
+    const MARGIN: usize = 2;
+    let indent = |row: &str| row.len() - row.trim_start().len();
+    let mut whole: Vec<String> = Vec::new();
+    let mut above = String::new();
+    for row in rows {
+        let next = row.split_whitespace().next().unwrap_or_default();
+        let full = above.trim_end().chars().count() + 1 + next.chars().count() + MARGIN > cols;
+        // An entry of a list starts a row of its own, however long the one above it is.
+        let prose = next.starts_with(char::is_alphabetic) && above.trim().contains(' ');
+        match whole.last_mut() {
+            Some(last) if full && prose && indent(row) == indent(&above) => {
+                last.truncate(last.trim_end().len());
+                last.push(' ');
+                last.push_str(row.trim_start());
+            }
+            _ => whole.push(row.clone()),
+        }
+        above.clone_from(row);
+    }
+    whole
 }
 
 /// Rows in place of the screen's, which has none that are empty on a card.
@@ -663,6 +689,34 @@ mod tests {
         assert!(!is_up(&rows("› 1. Update now\n  2. Skip\n  enter continue · esc skip"), None));
         assert!(!is_up(&rows("› fix it\n  Waiting for startup · esc cancel"), Some(0)));
         assert!(is_up(&rows("» Ask Codex to do anything\n  gpt-6 · ~/work"), Some(0)));
+    }
+
+    #[test]
+    fn a_paragraph_is_broken_by_the_phone() {
+        let whole = "  Trust this folder? Codex can read, edit, and run files here, subject to your \
+                     permission settings. Folder settings can run code automatically, even without a \
+                     model request. Continue only if you trust these files. Your trust decision will \
+                     be saved.";
+        // As 0.180.0 draws it.
+        let at_80 = "  Folder access\n  /home/sam/w\n\n  Trust this folder? Codex can read, edit, and \
+                     run files here, subject to your\n  permission settings. Folder settings can run \
+                     code automatically, even\n  without a model request. Continue only if you trust \
+                     these files. Your trust\n  decision will be saved.\n\n› 1. Trust and continue\n  \
+                     2. Back to Agent Command Center";
+        let at_60 = "  Folder access\n  /home/sam/w\n\n  Trust this folder? Codex can read, edit, and \
+                     run files\n  here, subject to your permission settings. Folder\n  settings can run \
+                     code automatically, even without a\n  model request. Continue only if you trust \
+                     these files.\n  Your trust decision will be saved.\n\n› 1. Trust and continue\n  \
+                     2. Back to Agent Command Center";
+        let choices = ["› 1. Trust and continue", "  2. Back to Agent Command Center"];
+        for (screen, cols) in [(at_80, 80), (at_60, 60)] {
+            let says = shown(&unbroken(&rows(screen), cols));
+            assert_eq!(says[..3], ["  Folder access", "  /home/sam/w", whole], "at {cols}");
+            assert_eq!(says[3..], choices);
+        }
+        // What fills its row and is a choice, or what stood in rows of its own, stays so.
+        let list = "  1. Balances speed and depth\n  2. Greater depth\n  Skip\n  Until later";
+        assert_eq!(unbroken(&rows(list), 30), rows(list));
     }
 
     #[test]
