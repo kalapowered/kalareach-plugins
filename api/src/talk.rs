@@ -138,7 +138,9 @@ pub enum SessionState {
     NeedsYou {
         since: Millis,
     },
-    /// Its last line comes just before or after this, so that a push can say it.
+    /// A turn has ended, now and not before this instance began: a phone rings for it if the turn was
+    /// long. It says the [`crate::Show::line`] that comes with this or just before: how the answer
+    /// begins. Without one it says "Finished".
     Finished {
         at: Millis,
         #[serde(default)]
@@ -315,6 +317,7 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QuestionReply {
     pub question: String,
+    /// The [`Choice::id`] of each that was picked.
     #[serde(default)]
     pub choices: Vec<String>,
     #[serde(default)]

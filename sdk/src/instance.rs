@@ -40,7 +40,7 @@ pub enum Event {
     Phones,
     /// The messages that wait are others now, and not by what this plugin did.
     Waits,
-    /// A person wants something. `id` is for [`crate::api::Type::person`].
+    /// A person wants something. `id` is for [`crate::api::On::Person`].
     Person {
         id: u64,
         /// So long the phone waits. After it nothing is typed or sent for this any more.

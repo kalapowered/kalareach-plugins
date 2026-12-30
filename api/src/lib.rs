@@ -368,6 +368,7 @@ pub enum Wish {
     /// One of its buttons: "model" of `claude/model`.
     Run {
         button: String,
+        /// The [`talk::Choice::id`] of what was picked, or the line that was typed.
         #[serde(default)]
         value: Option<String>,
     },
@@ -559,7 +560,7 @@ pub enum Want {
         name: String,
     },
 
-    // ---- Files: only those of its program (`[files]` in the manifest), of the session's folder,
+    // ---- Files: only those of its program (`[allow] config` in the manifest), of the session's folder,
     // ---- of uploads and of its own folder. Never one on another computer.
     /// [`Reply::Bytes`]
     Read {

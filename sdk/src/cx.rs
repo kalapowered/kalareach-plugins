@@ -124,6 +124,9 @@ impl Cx {
         host::show(show);
     }
 
+    /// What it is about now. Everything that phones show outlives this instance: items, buttons, the
+    /// line and the state. So after a restart say a state only for what is new since then. "Finished"
+    /// once more for an old answer would ring on the phone once more.
     pub fn state(&self, state: SessionState) {
         self.show(Show { state: Some(state), ..Show::default() });
     }
@@ -301,6 +304,11 @@ impl Cx {
     // ---- Questions
 
     /// Asks the person. The id must never have been used for another question.
+    ///
+    /// The question shows on phones, and not in the conversation. Where it should stay there, put a
+    /// [`crate::api::talk::What::Asked`] with the same id. When you read a log that was written before this instance
+    /// began, read to its end first ([`crate::stream::Stream::lines_now`] gives nothing more then),
+    /// and ask only what is still open there: the answer can stand further down.
     pub fn ask(&self, ask: Ask) -> AskTicket {
         AskTicket::new(ask)
     }
