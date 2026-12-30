@@ -175,7 +175,7 @@ pub fn stand_in(name: &str, args: &[&str]) -> StandIn {
         env: BTreeMap::new(),
         program: format!("/usr/local/bin/{name}"),
         real: format!("/usr/local/bin/{name}"),
-        screen: format!("unix:///home/me/.kalareach/run/{name}/screen"),
+        screen: format!("/home/me/.kalareach/run/{name}/1.screen"),
         proxy: Some("http://127.0.0.1:4711".to_owned()),
         group: 4242,
     }

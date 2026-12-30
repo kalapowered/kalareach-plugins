@@ -43,21 +43,22 @@ pub async fn run(about: StandIn, home: &str, mut events: Events) {
     let mut show = Show::new(&about, plan, current);
     let begun = Instant::now();
     let mut quiet = true;
-    while let Some(event) = select! {
-        event = events.next() => event,
-        () = sleep_until(begun + QUIET), if quiet && !show.started => {
-            quiet = false;
-            tell(Act::Say { text: "Starting Codex ...".to_owned() }, &[]);
-            continue;
-        }
-        () = sleep_until(begun + READY), if !show.started => {
-            // In the middle of its first start it may hold a lock that the plain Codex after it
-            // would wait for. Its input closes, and it ends by itself.
-            let _ = act(Act::EndServer { leave: true }, &[]).await;
-            return plain().await;
-        }
-    } {
-        let Event::StandIn(happened, tail) = event else { continue };
+    loop {
+        let event = select! {
+            event = events.next() => event,
+            () = sleep_until(begun + QUIET), if quiet && !show.started => {
+                quiet = false;
+                tell(Act::Say { text: "Starting Codex ...".to_owned() }, &[]);
+                continue;
+            }
+            () = sleep_until(begun + READY), if !show.started => {
+                // In the middle of its first start it may hold a lock that the plain Codex after it
+                // would wait for. Its input closes, and it ends by itself.
+                let _ = act(Act::EndServer { leave: true }, &[]).await;
+                return plain().await;
+            }
+        };
+        let Some(Event::StandIn(happened, tail)) = event else { return };
         let goes_on = match happened {
             Happened::Signal { code, .. } => leave(code, None).await,
             Happened::Ended { side: Side::Screen, code } => show.ended(code).await,
