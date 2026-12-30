@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+/// So many pages of its queue are read: one that never ends isn't one.
+const PAGES: usize = 50;
+
 const STARTING: &str = "Codex isn't ready yet. Look at the terminal.";
 
 /// The conversation that a person's words go to.
@@ -91,7 +94,7 @@ async fn hand_over(
 }
 
 /// Starts a turn with this, or queues it behind the one that runs, or interrupts that one.
-async fn give(shared: &Shared, id: &str, message: &Message, now: bool) -> Result<(), Refused> {
+async fn give(shared: &Rc<Shared>, id: &str, message: &Message, now: bool) -> Result<(), Refused> {
     let input: Value = serde_json::from_str(&message.send).unwrap_or_default();
     let thread = &message.conversation;
     let on = On::Message { item: id.to_owned() };
@@ -102,6 +105,7 @@ async fn give(shared: &Shared, id: &str, message: &Message, now: bool) -> Result
         // Another one came to the screen in this moment.
         shown.ok_or(Refused::Stopped)?.turn.clone()
     };
+    let mut stopped = false;
     if let Some(turn) = turn {
         if !now {
             return shared.call(on, "thread/queue/add", params).await.map(drop);
@@ -115,10 +119,20 @@ async fn give(shared: &Shared, id: &str, message: &Message, now: bool) -> Result
             }
             // It may have finished in the meantime, and then there is nothing to interrupt.
             Err(_) => shared.state().replacing = None,
-            Ok(_) => {}
+            Ok(_) => stopped = true,
         }
     }
-    let started = shared.call(on, "turn/start", params).await?;
+    let started = match shared.call(on, "turn/start", params).await {
+        Ok(started) => started,
+        Err(refused) => {
+            // The turn before is stopped, and nothing came in its place: so what waits is held.
+            if stopped && !refused.unsure() && shared.cx.shows_held() {
+                shared.state().replacing = None;
+                spawn(hold(shared.clone(), thread.clone(), shared.cx.queued(thread)));
+            }
+            return Err(refused);
+        }
+    };
     shared.state().begun = started["turn"]["id"].as_str().map(str::to_owned);
     // It is what that turn is about.
     shared.cx.took(id);
@@ -130,7 +144,7 @@ async fn give(shared: &Shared, id: &str, message: &Message, now: bool) -> Result
 pub async fn listed(shared: &Shared, thread: &str) -> Option<Vec<(String, Value)>> {
     let mut queue = Vec::new();
     let mut params = json!({ "threadId": thread, "limit": 100 });
-    loop {
+    for _ in 0..PAGES {
         let mut page = shared.read("thread/queue/list", params.clone()).await.ok()?;
         for one in page["data"].as_array_mut()?.iter_mut() {
             if let Some(message) = one["clientUserMessageId"].as_str().map(str::to_owned) {
@@ -138,11 +152,12 @@ pub async fn listed(shared: &Shared, thread: &str) -> Option<Vec<(String, Value)
             }
         }
         let next = page["nextCursor"].take();
-        if next.is_null() || next == params["cursor"] {
+        if next.is_null() {
             return Some(queue);
         }
         params["cursor"] = next;
     }
+    None
 }
 
 /// Takes what waits out of Codex's queue. Left there, Codex would run it after whatever turn came
@@ -171,21 +186,43 @@ pub async fn hold(shared: Rc<Shared>, thread: String, mut ids: Vec<String>) {
     }
 }
 
+/// The messages that wait and aren't being sent right now.
+pub fn at_rest(shared: &Shared, thread: &str) -> Vec<String> {
+    let mut all = shared.cx.queued(thread);
+    all.retain(|id| !shared.state().flying.contains_key(id));
+    all
+}
+
 /// Messages that were on their way when the main process before this one ended, or when `kr codex`
 /// couldn't be reached. All of the conversation was read, from `oldest` on, and those of them that
-/// Codex has said it took don't wait any more. One that isn't in its `queue` either never got there,
-/// so it is the person's to send again.
-pub fn settle(shared: &Shared, thread: &str, queue: &HashSet<String>, oldest: Option<u64>) {
+/// Codex has said it took don't wait any more. `ours` were [`at_rest`] before its `queue` was read:
+/// one of those that isn't in it either never got there, so it is the person's to send again.
+pub fn settle(
+    shared: &Rc<Shared>,
+    thread: &str,
+    ours: &[String],
+    queue: &HashSet<String>,
+    oldest: Option<u64>,
+) {
     // An app from before shows a held message as one that waits, with no way to send it.
     if !shared.cx.shows_held() {
         return;
     }
-    for id in shared.cx.queued(thread) {
-        let flying = shared.state().flying.contains_key(&id);
+    let mut waits = at_rest(shared, thread);
+    waits.retain(|id| ours.contains(id));
+    let (there, lost): (Vec<String>, Vec<String>) =
+        waits.into_iter().partition(|id| queue.contains(id));
+    for id in lost {
         let unread =
             oldest.is_some_and(|oldest| written_at(&id).is_none_or(|written| written < oldest));
-        if !flying && !unread && !queue.contains(&id) {
+        if !unread {
             shared.cx.hold(&id);
         }
+    }
+    // Codex takes up what waits as soon as a turn is done. Where none runs, somebody stopped the
+    // last one while we were away, or looked at another conversation.
+    let runs = shared.state().thread.as_ref().is_some_and(|thread| thread.turn.is_some());
+    if !runs && !there.is_empty() {
+        spawn(hold(shared.clone(), thread.to_owned(), there));
     }
 }

@@ -18,6 +18,8 @@ use std::ops::Range;
 
 /// How many items of an earlier conversation are shown: as far as a phone can scroll back.
 const HISTORY: usize = 1000;
+/// How many rows they may be. `kr` takes 1,024 things at once from a plugin, and there is more.
+const ROWS: usize = 800;
 /// How long the reading of them may take. What has come by then is shown.
 const READING: Duration = Duration::from_secs(10);
 /// The most items that the server gives at once.
@@ -32,9 +34,9 @@ pub struct History {
     made: Vec<MadeBack>,
     /// There are older ones, which weren't read.
     more: bool,
-    /// The messages of ours that wait in Codex's queue, if it could be read whole. That was before
-    /// the items were, so one that Codex has taken since is among those.
-    queue: Option<HashSet<String>>,
+    /// The messages of ours that waited, and those that wait in Codex's queue, if it could be read
+    /// whole. That was before the items were, so one that Codex has taken since is among those.
+    queue: Option<(Vec<String>, HashSet<String>)>,
 }
 
 /// An item of a conversation that is read back.
@@ -75,12 +77,13 @@ impl Follow {
         // The turn that goes on gives its files when it is over.
         let going = shared.state().thread.as_ref().and_then(|thread| thread.turn.clone());
         self.tasks.spawn(async move {
-            let ours = !shared.cx.queued(&thread).is_empty();
-            let queue = match ours {
-                true => queue::listed(&shared, &thread).await,
-                false => None,
+            let ours = queue::at_rest(&shared, &thread);
+            let queue = match ours.is_empty() {
+                true => None,
+                false => queue::listed(&shared, &thread).await,
             };
-            let queue = queue.map(|queue| queue.into_iter().map(|(message, _)| message).collect());
+            let queue =
+                queue.map(|queue| (ours, queue.into_iter().map(|(message, _)| message).collect()));
             // A conversation that nothing was said in yet has no history to give.
             let read = history(&shared, &thread).await;
             // Not knowing what is in it, nobody can say of a message that it isn't.
@@ -93,9 +96,18 @@ impl Follow {
     }
 
     pub fn history(&mut self, read: History) {
-        let History { thread, items: listed, made, more, queue } = read;
+        let History { thread, items: mut listed, mut made, mut more, queue } = read;
         if self.thread.as_deref() != Some(&thread) {
             return;
+        }
+        let first = self.first_that_fits(&listed);
+        if first > 0 {
+            more = true;
+            listed.drain(..first);
+            made.retain(|made| made.items.start >= first);
+            for made in &mut made {
+                made.items = made.items.start - first..made.items.end - first;
+            }
         }
         let oldest = listed.iter().find_map(|listed| listed.at);
         let items: Vec<Value> = listed.into_iter().map(|listed| listed.item).collect();
@@ -137,6 +149,9 @@ impl Follow {
         made.reverse();
         for (at, item) in items.iter().enumerate() {
             if held[at] || !older(at) {
+                if !held[at] {
+                    self.catches_up(item);
+                }
                 let done = item["status"] != "inProgress";
                 self.show(item, done);
                 if !done {
@@ -155,13 +170,41 @@ impl Follow {
                 }
             }
         }
-        if let Some(queue) = queue {
-            queue::settle(&self.shared, &thread, &queue, oldest.filter(|_| more));
+        if let Some((ours, queue)) = queue {
+            queue::settle(&self.shared, &thread, &ours, &queue, oldest.filter(|_| more));
         }
         for message in self.loading.take().into_iter().flatten() {
             self.server(message);
         }
         self.publish();
+    }
+
+    /// From which item on they all have room: one can be a row for each of many files.
+    fn first_that_fits(&self, listed: &[Listed]) -> usize {
+        let mut room = ROWS;
+        let too_many = |listed: &Listed| {
+            let rows = items::shown(&listed.item, true, &self.folder).len();
+            let full = rows > room;
+            room = room.saturating_sub(rows);
+            full
+        };
+        listed.iter().rposition(too_many).map_or(0, |at| at + 1)
+    }
+
+    /// Something that was said while we were away can answer what still waits on the phones, and a
+    /// plan that the turn has made is asked about at its end.
+    fn catches_up(&mut self, item: &Value) {
+        match item["type"].as_str() {
+            Some("userMessage") => {
+                self.answered_in_passing(item);
+                self.plan_answered(item);
+                self.plan = None;
+            }
+            Some("plan") if self.since.is_some() => {
+                self.plan = item["text"].as_str().map(str::to_owned);
+            }
+            _ => {}
+        }
     }
 
     /// Whether the conversation has this item of Codex's.
