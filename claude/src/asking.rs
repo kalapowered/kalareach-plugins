@@ -135,7 +135,7 @@ impl Follow {
             // The keys may be for another pane.
             && self.behind.is_none()
             && desk.window
-            && desk.last.is_some_and(|typed| now().saturating_sub(typed) < AT_DESK)
+            && desk.last.is_some_and(|typed| now().checked_sub(typed).is_some_and(|since| since < AT_DESK))
         {
             spawn(unless_at_desk(self.cx.clone(), desk, me, asks));
             return;

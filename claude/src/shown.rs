@@ -244,7 +244,10 @@ impl Turn {
                 return Typed::No { why: Not::Screen };
             }
             let mut only = self.stands(&rows);
-            let drawn = desk.last.is_none_or(|last| now() >= last + DRAWS);
+            let drawn = desk.last.is_none_or(|last| {
+                // None: the clock was put back since.
+                now().checked_sub(last).is_none_or(|since| since >= DRAWS)
+            });
             let last = Instant::now() >= end;
             // A mouse that moves counts as typed too. It has changed nothing here in all this time.
             let still = *before.get_or_insert_with(|| only.rows.clone()) == only.rows;
