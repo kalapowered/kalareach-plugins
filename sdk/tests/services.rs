@@ -266,13 +266,13 @@ fn what_a_plugin_keeps_is_there_after_a_restart() {
         assert_eq!(cx.kept("small").await.as_deref(), Some("value"));
         cx.keep("small", None);
         assert_eq!(cx.kept("small").await, None);
-        // The first file and these are as many as there may be.
-        for one in 1..OWN_FILES {
+        // The two that are there and these are as many as there may be.
+        for one in 2..OWN_FILES {
             fs::write(&one.to_string(), b"").await.unwrap();
         }
         assert_eq!(fs::write("more", b"").await.unwrap_err().error, Error::TooLarge);
         fs::write("not-now", b"yes").await.unwrap();
-        for one in 1..OWN_FILES {
+        for one in 2..OWN_FILES {
             fs::remove(&one.to_string()).await.unwrap();
         }
     }
