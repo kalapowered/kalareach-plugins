@@ -207,6 +207,18 @@ pub(crate) fn settled(id: u64) {
     });
 }
 
+/// No answer comes to what the request with this number asked, and whoever waits for one hears so.
+pub(crate) fn no_answer(of: u64) {
+    // Not there any more while a thread of a test ends.
+    let _ = HERE.try_with(|here| {
+        let mut asks = here.asks.borrow_mut();
+        let ask = asks.iter().find(|(_, open)| open.of == of).map(|(ask, _)| ask.clone());
+        let open = ask.and_then(|ask| asks.remove(&ask));
+        drop(asks);
+        drop(open);
+    });
+}
+
 pub(crate) fn begin(start: &Start) -> Events {
     let (events, heard) = mpsc::unbounded_channel();
     HERE.with(|here| {

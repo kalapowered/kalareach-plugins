@@ -71,12 +71,12 @@ pub(crate) fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Host, Os, Role, Start, pack};
-    use crate::{begin, no_calls};
+    use crate::api::talk::{Ask, AskWhat};
+    use crate::api::{Error, Event, Host, Os, Reply, Role, Start, pack};
+    use crate::{Started, begin, no_calls, spawn};
+    use serde_json::json;
 
-    #[test]
-    fn whoever_runs_it_gets_its_lines() {
-        let start = |_| begin(async { crate::warning!("no {}", "book") });
+    fn starts(start: fn(Started)) -> Native {
         let host = Host {
             os: Os::Linux,
             version: String::new(),
@@ -92,7 +92,39 @@ mod tests {
         let start_with = pack(&Start { host, role, can: Vec::new() }, &[]).unwrap();
         let mut native = Native::new(Plugin { manifest: "", start, call: no_calls });
         native.start(&start_with);
+        native
+    }
+
+    #[test]
+    fn whoever_runs_it_gets_its_lines() {
+        let mut native = starts(|_| begin(async { crate::warning!("no {}", "book") }));
         assert_eq!(native.logged(), [(Level::Warn, "no book".to_owned())]);
         assert!(native.logged().is_empty());
+    }
+
+    /// `kr` can be older than the plugin, or newer.
+    #[test]
+    fn a_question_that_gets_no_answer_that_it_knows_is_over() {
+        let mut native = starts(|started| {
+            for id in ["one", "two"] {
+                let what = AskWhat::InTerminal { text: "Look".to_owned() };
+                let (id, name, folder) = (id.to_owned(), None, None);
+                let ask = Ask { id: id.clone(), name, folder, what, files: None, hook: None };
+                let mut ticket = started.cx.ask(ask);
+                spawn(async move {
+                    let none = ticket.reply().await.is_none();
+                    crate::info!("{id} is over: {none}");
+                });
+            }
+        });
+        let words = "a word of a later version".to_owned();
+        let reply = Reply::Failed { error: Error::NotAllowed, words };
+        native.handle(&pack(&Event::Reply { to: 1, reply }, &[]).unwrap());
+        let last = |native: &mut Native| native.logged().pop().map(|(_, line)| line);
+        assert_eq!(last(&mut native).as_deref(), Some("one is over: true"));
+        let answer =
+            json!({ "event": "answer", "ask": "two", "of": 2, "answer": { "is": "maybe" } });
+        native.handle(&pack(&answer, &[]).unwrap());
+        assert_eq!(last(&mut native).as_deref(), Some("two is over: true"));
     }
 }

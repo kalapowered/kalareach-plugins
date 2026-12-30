@@ -41,7 +41,9 @@ impl AskTicket {
         &self.ask.id
     }
 
-    /// Waits for the first answer. None if there was one already.
+    /// Waits for the first answer. None if there was one already, and if none can come: another
+    /// version of `kr` doesn't know what you ask, or you don't know what the person answered. Then
+    /// the program goes on asking at the computer, so let its hook go.
     pub async fn reply(&mut self) -> Option<Reply> {
         let answer = self.answer.as_mut()?.await.ok();
         self.answer = None;

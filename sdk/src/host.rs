@@ -213,6 +213,11 @@ pub(crate) fn deliver(message: &[u8]) {
                 let to = event["to"].as_u64().unwrap_or_default();
                 answered(to, Reply::Failed { error: Error::Unknown, words }, &[]);
             }
+            // A person's answer names the request that asked.
+            Some((event, _)) if event["of"].is_u64() => {
+                crate::warning!("a person's answer is of a kind that this plugin doesn't know");
+                instance::no_answer(event["of"].as_u64().unwrap_or_default());
+            }
             _ => crate::warning!("kr said something that this plugin doesn't know"),
         },
     }
@@ -260,6 +265,8 @@ fn answered(to: u64, reply: Reply, tail: &[u8]) {
             unwanted(&reply);
             if let Reply::Failed { error, words } = reply {
                 crate::info!("kr didn't do request {to}: {error:?} {words}");
+                // An older `kr` may not know what was asked.
+                instance::no_answer(to);
             }
         }
     }
