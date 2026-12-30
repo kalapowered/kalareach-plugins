@@ -267,6 +267,8 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
             let by = Instant::now() + Duration::from_millis(left);
             here.tell(Event::Person { id, by, wish, done });
         }
+        // `kr` tells a new instance of every hook that waits, also of one that was on its way.
+        Told::Hook(about) if here.hooks.borrow().contains_key(&about.id) => {}
         Told::Hook(about) => {
             let reply = HookReply::new(&about);
             here.tell(Event::Hook(Hook { about, event: tail.to_vec(), reply }));

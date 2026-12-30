@@ -3,7 +3,7 @@
 //! A whole plugin against a `kr` of the test: `examples/small`.
 
 use kr_plugin::api::talk::{Answer, SessionState, What};
-use kr_plugin::api::{Did, Not, Over, Row, Stands, Taken, Typed, call};
+use kr_plugin::api::{Did, Event as Told, Hook, Not, Over, Row, Stands, Taken, Typed, call};
 use kr_plugin::native;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -170,4 +170,22 @@ fn a_guard_of_the_typing_holds() {
     let said = kr.say("one");
     assert!(matches!(kr.did(said), Some(Did::No { .. })));
     assert_eq!(kr.all_typed(), "");
+}
+
+/// `kr` tells a new instance of every hook that waits. One that was on its way comes twice then.
+#[test]
+fn a_hook_that_comes_twice_is_one_question() {
+    let mut kr = small();
+    let event = json!({ "command": "make" });
+    // Which of two tasks is first is a matter of luck.
+    for _ in 0..20 {
+        let hook = kr.hook("May", &event);
+        let (id, env) = (hook.clone(), Default::default());
+        let again = Hook { id, name: "May".to_owned(), pid: 1, env, since: 0, waits: true };
+        kr.event(Told::Hook(again), event.to_string().as_bytes());
+        assert_eq!(kr.print_of(&hook), None, "it still waits");
+        let ask = kr.asks[0].id.clone();
+        kr.answer(&ask, Answer::Allow { always: None });
+        assert_eq!(kr.print_of(&hook), Some(&br#"{"allow":true}"#[..]));
+    }
 }
