@@ -6,6 +6,7 @@
 
 use super::cut;
 use super::streams::{From, MOST, Next, Stream};
+use crate::api::manifest::Manifest;
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
 use crate::api::talk::{Answer, Ask, AskWhat, What, Why};
 use crate::api::{
@@ -19,12 +20,15 @@ use crate::plugin::Plugin;
 use crate::time::{Duration, Instant, now};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+const HOME: &str = "/home/me";
 /// So many messages without a rest are a plugin that goes round in circles.
 const CIRCLE: usize = 100_000;
 /// So long a plugin has to say that it is on a Stop.
 const KEY: Duration = Duration::from_millis(300);
 /// So long the questions of the last instance stay without a word of the next one.
 const ASKS: Duration = Duration::from_secs(10);
+/// So long words wait for a program that is slow to start and hasn't said that it is ready.
+const READY: Duration = Duration::from_secs(20);
 /// A message that is taken sooner never shows as one that waits.
 const SEEN: Duration = Duration::from_millis(300);
 
@@ -97,8 +101,13 @@ pub struct Kr {
     pub processes: BTreeMap<u32, Process>,
     /// All texts that may name web pages on this computer.
     pub links: Vec<String>,
+    /// Paths that the plugin wanted to look at, and that `kr` keeps from it: `[allow]` in the
+    /// manifest doesn't name them.
+    pub refused: Vec<String>,
     /// Everything that was asked for, for what has no field here.
     pub wants: Vec<Want>,
+
+    manifest: Manifest,
 
     screen: Screen,
     /// The rows that the plugin has.
@@ -112,8 +121,9 @@ pub struct Kr {
     /// The last Stop and when `kr` presses the key for it, and those for which it has.
     key_by: Option<(u64, Instant)>,
     pressed: Vec<u64>,
-    stop_key: Vec<u8>,
     config: BTreeMap<String, String>,
+    /// Words for a program that isn't ready, and until when they wait for that.
+    early_words: Vec<(u64, Instant, Event)>,
     /// Until when the phone waits.
     wished: HashMap<u64, Instant>,
     /// The wishes for which `kr` has answered by itself.
@@ -196,16 +206,42 @@ pub fn stand_in(name: &str, args: &[&str]) -> StandIn {
     }
 }
 
+/// The manifest, as `kr` reads it.
+fn read(plugin: &Plugin) -> Manifest {
+    let manifest = toml::from_str(plugin.manifest);
+    let manifest: Manifest = manifest.unwrap_or_else(|why| panic!("the manifest: {why}"));
+    assert_eq!(manifest.version, 2, "the manifest: `kr` reads version 2");
+    let runs = manifest.interface == Some(INTERFACE);
+    assert!(runs, "the manifest: `kr` never runs the code without `interface = {INTERFACE}`");
+    manifest
+}
+
 impl Kr {
     /// The plugin runs in the terminal in the place of its program.
-    pub fn in_place(plugin: Plugin, stand_in: StandIn) -> Kr {
+    pub fn in_place(plugin: Plugin, mut stand_in: StandIn) -> Kr {
         let mut kr = Kr::new(plugin, program("a stand-in"));
+        let rules = kr.manifest.stand_in.as_ref();
+        let rules = rules.expect("the manifest has no [stand_in], so `kr` never stands in for it");
+        for name in stand_in.env.keys() {
+            assert!(rules.env.contains(name), "the manifest has no {name} in `env` of [stand_in]");
+        }
+        stand_in.proxy = stand_in.proxy.filter(|_| rules.proxy);
         kr.stand_in = Some(stand_in);
         kr
     }
 
     /// The plugin follows this program from now on. The clock stands at the start of a test's time.
+    ///
+    /// # Panics
+    /// If `kr` couldn't read the manifest, or wouldn't run the code for what it says.
     pub fn new(plugin: Plugin, program: Program) -> Kr {
+        let manifest = read(&plugin);
+        // As it is where the person has moved nothing.
+        let folder = |(variable, folder): (&String, &String)| {
+            let below = folder.strip_prefix("~/").map(|below| format!("{HOME}/{below}"));
+            (variable.clone(), below.unwrap_or_else(|| folder.clone()))
+        };
+        let config = manifest.allow.config.iter().map(folder).collect();
         let native = Native::in_a_test(plugin);
         let screen = Screen { cols: 80, lines: 24, cursor_shown: true, ..Screen::default() };
         let mut kr = Kr {
@@ -240,7 +276,9 @@ impl Kr {
             saved: None,
             processes: BTreeMap::new(),
             links: Vec::new(),
+            refused: Vec::new(),
             wants: Vec::new(),
+            manifest,
             screen,
             sent: BTreeMap::new(),
             desk: Desk { window: true, ..Desk::default() },
@@ -249,8 +287,8 @@ impl Kr {
             stopped_at: 0,
             key_by: None,
             pressed: Vec::new(),
-            stop_key: b"\x03".to_vec(),
-            config: BTreeMap::new(),
+            config,
+            early_words: Vec::new(),
             given_up: HashSet::new(),
             later: false,
             serve_is: 0,
@@ -284,14 +322,11 @@ impl Kr {
         self
     }
 
-    /// The key that the manifest names for a Stop (`[session] stop`), if it isn't Ctrl+C. Empty: none.
-    pub fn stops_with(mut self, key: &[u8]) -> Kr {
-        self.stop_key = key.to_vec();
-        self
-    }
-
-    /// Where a folder of the program is that the manifest names in `allow.config`.
+    /// The person has moved this folder of the program, which the manifest names in `[allow] config`.
+    #[track_caller]
     pub fn config(mut self, variable: &str, folder: &str) -> Kr {
+        let named = self.manifest.allow.config.contains_key(variable);
+        assert!(named, "the manifest has no {variable} in `config` of [allow]");
         self.config.insert(variable.to_owned(), folder.to_owned());
         self
     }
@@ -327,10 +362,10 @@ impl Kr {
         let host = Host {
             os: Os::Linux,
             version: "0.1.0".to_owned(),
-            root: "/home/me/.kalareach".to_owned(),
-            program: "/home/me/.kalareach/bin/kr".to_owned(),
-            home: "/home/me".to_owned(),
-            uploads: "/home/me/.kalareach/uploads".to_owned(),
+            root: format!("{HOME}/.kalareach"),
+            program: format!("{HOME}/.kalareach/bin/kr"),
+            home: HOME.to_owned(),
+            uploads: format!("{HOME}/.kalareach/uploads"),
             config: self.config.clone(),
             off: false,
         };
@@ -371,6 +406,7 @@ impl Kr {
             self.did.insert(id, Did::No { why: Why::NotNow, text });
             self.given_up.insert(id);
         }
+        self.early_words.clear();
         self.answering.clear();
         self.may_print.clear();
         self.asked_before = self.asks.iter().map(|ask| ask.id.clone()).collect();
@@ -400,7 +436,8 @@ impl Kr {
         self.settle();
     }
 
-    /// The program draws this, from the top left on. All other rows are empty.
+    /// The program draws this, from the top left on. All other rows are empty, and the cursor stays
+    /// where it was: [`Kr::change`] moves it.
     pub fn draw(&mut self, text: &str) {
         self.change(|screen| {
             screen.rows = (0..).zip(text.lines()).map(|(at, line)| (at, row(line))).collect();
@@ -424,6 +461,7 @@ impl Kr {
             if let Some((stop, _)) = self.key_by.take_if(due) {
                 self.press_stop(stop);
             }
+            self.words_for_a_ready_one();
             let late = self.wished.iter().filter(|(id, by)| **by <= at && self.waits_for(**id));
             for id in late.map(|(id, _)| *id).collect::<Vec<_>>() {
                 let text = "Nobody can tell whether that worked.".to_owned();
@@ -453,7 +491,9 @@ impl Kr {
     fn next_moment(&self) -> Option<Instant> {
         let alarms = self.alarms.iter().map(|(at, _)| *at);
         let wishes = self.wished.iter().filter(|(id, _)| self.waits_for(**id)).map(|(_, by)| *by);
-        alarms.chain(wishes).chain(self.key_by.map(|(_, by)| by)).chain(self.asks_end).min()
+        let early = self.early_words.iter().map(|(_, until, _)| *until);
+        let once = self.key_by.map(|(_, by)| by).into_iter().chain(self.asks_end);
+        alarms.chain(wishes).chain(early).chain(once).min()
     }
 
     /// Nobody has said yet what came of this wish.
@@ -474,15 +514,52 @@ impl Kr {
         }
     }
 
-    /// The person wants this. The number is for [`Kr::did`].
+    /// The words that came before the program was ready.
+    fn words_for_a_ready_one(&mut self) {
+        let now = Instant::now();
+        for (id, until, event) in std::mem::take(&mut self.early_words) {
+            let text = if id < self.stopped {
+                "It was stopped before it took this."
+            } else if self.is_ready() {
+                self.tell(event);
+                continue;
+            } else if until <= now {
+                "It is still starting. Send this again in a moment."
+            } else {
+                self.early_words.push((id, until, event));
+                continue;
+            };
+            self.did.insert(id, Did::No { why: Why::NotNow, text: text.to_owned() });
+            self.given_up.insert(id);
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        self.shows.ready.unwrap_or(!self.manifest.program.slow)
+    }
+
+    /// The person wants this. The number is for [`Kr::did`]. Words wait as long as the program isn't
+    /// ready: the manifest says that it is `slow`, and the plugin hasn't said [`Show::ready`].
+    #[track_caller]
     pub fn wish(&mut self, wish: Wish) -> u64 {
+        if let Wish::Keys { keys } = &wish {
+            let takes = &self.manifest.screen.takes;
+            let ours = matches!(&keys[..], [key] if takes.contains(key));
+            assert!(ours, "`kr` types {keys:?} itself: they aren't in `takes` of [screen]");
+        }
         self.count += 1;
         let id = self.count;
         // So long the phone waits.
         let time = Duration::from_secs(if matches!(wish, Wish::Run { .. }) { 5 } else { 40 });
         self.wished.insert(id, Instant::now() + time);
         let by = now() + time.as_millis() as u64;
-        self.event(Event::Person { id, by, wish }, &[]);
+        let words = matches!(wish, Wish::Say { .. } | Wish::SendHeld { .. });
+        let event = Event::Person { id, by, wish };
+        if words && !self.is_ready() {
+            self.early_words.push((id, Instant::now() + READY, event));
+        } else {
+            self.event(event, &[]);
+        }
         id
     }
 
@@ -495,7 +572,8 @@ impl Kr {
     }
 
     /// Stop: what waits is held, and what was asked for before isn't typed any more. If the plugin
-    /// doesn't say within 300 ms that it is on it, `kr` presses the key, see [`Kr::stops_with`].
+    /// doesn't say within 300 ms that it is on it, `kr` presses the key: `stop` of `[screen]` in the
+    /// manifest, or Ctrl+C.
     pub fn stop(&mut self) -> u64 {
         self.key_by = Some((self.count + 1, Instant::now() + KEY));
         self.stops()
@@ -511,7 +589,16 @@ impl Kr {
         self.pressed.push(stop);
         self.given_up.insert(stop);
         self.did.entry(stop).or_insert(Did::Done);
-        self.press_bytes(self.stop_key.clone(), On::Stop);
+        self.press_the_stop_key();
+    }
+
+    fn press_the_stop_key(&mut self) {
+        let key = self.manifest.screen.stop.as_deref().unwrap_or("ctrl+c");
+        if !key.is_empty() {
+            let bytes = crate::keys::bytes(key, self.screen.app_cursor);
+            let bytes = bytes.unwrap_or_else(|| panic!("`stop` of [screen]: {key} is no key"));
+            self.press_bytes(bytes, On::Stop);
+        }
     }
 
     fn stops(&mut self) -> u64 {
@@ -535,16 +622,23 @@ impl Kr {
     }
 
     /// The program ran a hook that waits for an answer. Its id is for [`Kr::print_of`].
+    #[track_caller]
     pub fn hook(&mut self, name: &str, event: &serde_json::Value) -> String {
         self.hook_with(name, event, true)
     }
 
     /// The same for one that only tells.
+    #[track_caller]
     pub fn hook_tells(&mut self, name: &str, event: &serde_json::Value) {
         self.hook_with(name, event, false);
     }
 
+    #[track_caller]
     fn hook_with(&mut self, name: &str, event: &serde_json::Value, waits: bool) -> String {
+        let rules = self.manifest.hooks.as_ref();
+        let rules = rules.expect("the manifest has no [hooks], so `kr` never tells of one");
+        let named = rules.wait.iter().any(|one| one == name);
+        assert_eq!(waits, named, "whether {name} waits for an answer is `wait` of [hooks]");
         self.count += 1;
         let id = format!("hook-{}", self.count);
         let (name, pid) = (name.to_owned(), self.program.process.pid);
@@ -818,7 +912,7 @@ impl Kr {
         let new = screen.rows.iter().filter(|(at, row)| self.sent.get(at) != Some(row));
         changed.extend(new.map(|(at, row)| (*at, row.clone())));
         self.sent = std::mem::replace(&mut screen.rows, changed);
-        if self.program.front.is_some() {
+        if self.program.front.is_some() && self.manifest.screen.events {
             self.tell(Event::Screen(screen));
         }
     }
@@ -879,6 +973,7 @@ impl Kr {
             }
             Want::Show(show) => {
                 merge(&mut self.shows, show);
+                self.words_for_a_ready_one();
                 self.reply(id, Reply::Done);
             }
             // The phone has heard something by then.
@@ -889,7 +984,7 @@ impl Kr {
                 assert!(self.wished.contains_key(&person), "nobody wished {person}");
                 let stop = self.key_by.take_if(|(stop, _)| *stop == person);
                 if stop.is_some() && matches!(how, Did::Plain) {
-                    self.press_bytes(self.stop_key.clone(), On::Stop);
+                    self.press_the_stop_key();
                 }
                 let twice = self.did.insert(person, how);
                 assert!(twice.is_none(), "the plugin answered wish {person} twice: {twice:?}");
@@ -1040,6 +1135,16 @@ impl Kr {
                 let value = self.kept.get(&name).cloned();
                 self.reply(id, Reply::Kept { value });
             }
+            Want::Read { path, .. }
+            | Want::Follow { path, .. }
+            | Want::LineBefore { path, .. }
+            | Want::Look { path }
+            | Want::List { path }
+                if !self.may_read(&path) =>
+            {
+                self.fail(id, Error::NotAllowed, "it isn't for this plugin");
+                self.refused.push(path);
+            }
             Want::Read { path, from, most } => match self.files.get(&path) {
                 Some(bytes) => {
                     let from = bytes.len().min(from as usize);
@@ -1095,6 +1200,8 @@ impl Kr {
                 self.reply(id, Reply::Done);
             }
             Want::Run(run) => {
+                let allowed = self.manifest.allow.run.contains(&run.args);
+                assert!(allowed, "the manifest has no {:?} in `run` of [allow]", run.args);
                 let (bytes, exit) = (self.on_run)(&run, &tail);
                 self.open(id, 0, Stream::said(bytes, Some(Some(exit))));
             }
@@ -1105,6 +1212,9 @@ impl Kr {
             Want::Links { text } => {
                 self.links.push(text);
                 self.reply(id, Reply::Done);
+            }
+            Want::Http(_) | Want::HttpStream(_) if !self.manifest.allow.http => {
+                panic!("the manifest has no `http = true` in [allow]");
             }
             Want::Http(Http { on, .. }) | Want::HttpStream(Http { on, .. })
                 if self.over(&on).is_some() =>
@@ -1264,8 +1374,35 @@ impl Kr {
         })
     }
 
+    /// What the manifest leaves open to the plugin, and what is its own.
+    fn may_read(&self, path: &str) -> bool {
+        let odd = |part| part == "." || part == "..";
+        if !path.starts_with('/') || path.split('/').any(odd) {
+            return false;
+        }
+        let allow = &self.manifest.allow;
+        let folder = match &self.stand_in {
+            Some(stand_in) => &stand_in.folder,
+            None => &self.program.folder,
+        };
+        let above = std::iter::successors(Some(folder.as_str()), |folder| {
+            folder.rsplit_once('/').map(|(above, _)| above)
+        });
+        let above = above.flat_map(|folder| allow.above.iter().map(move |name| join(folder, name)));
+        let config = self.config.values().flat_map(|folder| {
+            let whole = allow.read.is_empty().then(|| folder.clone());
+            whole.into_iter().chain(allow.read.iter().map(move |name| join(folder, name)))
+        });
+        let ours = ["uploads", "plugin-files"].map(|name| format!("{HOME}/.kalareach/{name}"));
+        let mut all = above.chain(config).chain(ours).chain([folder.clone()]);
+        all.any(|one| {
+            path.strip_prefix(&one).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    }
+
     fn types(&mut self, how: &Type, tail: Vec<u8>) -> Typed {
         let words = String::from_utf8_lossy(&tail);
+        assert!(self.manifest.allow.types, "the manifest has no `types = true` in [allow]");
         let Only { rows, picture, printed, .. } = &how.only;
         assert!(how.on != On::Nobody, "nobody wanted {words:?} typed: say what it is `on`");
         assert!(
@@ -1370,8 +1507,15 @@ impl std::fmt::Debug for Kr {
         for (at, row) in &self.screen.rows {
             writeln!(f, "  {at:2} {}", row.text)?;
         }
+        if !self.refused.is_empty() {
+            writeln!(f, "not in `config` or `above` of [allow]: {:?}", self.refused)?;
+        }
         write!(f, "interface: {INTERFACE}")
     }
+}
+
+fn join(folder: &str, name: &str) -> String {
+    format!("{}/{name}", folder.trim_end_matches('/'))
 }
 
 fn row(text: &str) -> Row {

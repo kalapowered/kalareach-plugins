@@ -32,7 +32,7 @@ fn answers(call: Call, quote: fn(&str) -> String) -> Answer {
 }
 
 fn plugin(call: fn(Call) -> Answer) -> Plugin {
-    Plugin { start: |_| begin(async {}), call }
+    Plugin { manifest: whole::MANIFEST, start: |_| begin(async {}), call }
 }
 
 #[test]

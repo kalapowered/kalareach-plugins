@@ -11,6 +11,12 @@ agent = true
 events = true
 stop = "esc"
 
+# The program tells of it by `kr hook small`, and waits for an answer to this one.
+[hooks]
+name = "event"
+pid = "SMALL_PID"
+wait = ["May"]
+
 [allow]
 types = true
 config = { SMALL_HOME = "~/.small" }

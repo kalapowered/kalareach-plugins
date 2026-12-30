@@ -21,6 +21,8 @@ pub struct Started {
 /// The two ways into a plugin. [`crate::plugin!`] makes it.
 #[derive(Clone, Copy)]
 pub struct Plugin {
+    /// What `kr` reads before any code runs.
+    pub manifest: &'static str,
     pub start: fn(Started),
     pub call: fn(call::Call) -> call::Answer,
 }
@@ -101,6 +103,7 @@ macro_rules! plugin {
         /// This plugin, linked in.
         pub fn plugin() -> $crate::Plugin {
             $crate::Plugin {
+                manifest: MANIFEST,
                 start: $crate::plugin!(@start $($start)?),
                 call: $crate::plugin!(@call $($call)?),
             }

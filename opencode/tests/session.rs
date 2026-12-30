@@ -16,7 +16,7 @@ fn follows(server: &Shared) -> Kr {
     let mut program = program("opencode");
     program.process.stand_in = true;
     let answers = server.clone();
-    let kr = Kr::new(kr_opencode::plugin(), program).stops_with(b"");
+    let kr = Kr::new(kr_opencode::plugin(), program);
     kr.on_http(move |http, body| answers.borrow_mut().answer(http, body)).start()
 }
 
@@ -205,10 +205,13 @@ fn a_slow_start_says_so_and_can_be_stopped() {
     let mut kr = follows(&server::new());
     kr.stand_in_says("{\"kind\":\"starting\"}\n");
     assert_eq!(kr.shows.line.as_deref(), Some("OpenCode is starting"));
+    // Words wait for it, but not for ever.
     let say = kr.say("hello");
-    assert!(matches!(kr.did(say), Some(Did::No { .. })));
+    assert!(kr.did(say).is_none());
     let stop = kr.wish(Wish::Stop);
     assert_eq!(kr.has, [stop]);
+    kr.pass(Duration::from_secs(21));
+    assert!(matches!(kr.did(say), Some(Did::No { .. })));
 }
 
 #[test]

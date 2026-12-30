@@ -17,16 +17,14 @@ const BOOK: &str = "/home/me/.small/book.jsonl";
 /// With its prompt on the screen. It shows what is typed there, and takes all of it away when it reads
 /// the line.
 fn small() -> Kr {
-    let kr = Kr::new(small::plugin(), program("small"))
-        .config("SMALL_HOME", "/home/me/.small")
-        .on_type(|screen, bytes| match bytes {
-            b"\r" => screen.rows.clear(),
-            b"\x1b" => {}
-            words => {
-                let text = format!("> {}", String::from_utf8_lossy(words));
-                screen.rows.insert(0, Row { text, ..Row::default() });
-            }
-        });
+    let kr = Kr::new(small::plugin(), program("small")).on_type(|screen, bytes| match bytes {
+        b"\r" => screen.rows.clear(),
+        b"\x1b" => {}
+        words => {
+            let text = format!("> {}", String::from_utf8_lossy(words));
+            screen.rows.insert(0, Row { text, ..Row::default() });
+        }
+    });
     let mut kr = kr.start();
     kr.draw(">");
     kr

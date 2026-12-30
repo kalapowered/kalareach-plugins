@@ -89,7 +89,7 @@ mod tests {
         };
         let role = Role::Program(crate::testing::program("small"));
         let start_with = pack(&Start { host, role, can: Vec::new() }, &[]).unwrap();
-        let mut native = Native::new(Plugin { start, call: no_calls });
+        let mut native = Native::new(Plugin { manifest: "", start, call: no_calls });
         native.start(&start_with);
         assert_eq!(native.logged(), [(Level::Warn, "no book".to_owned())]);
         assert!(native.logged().is_empty());

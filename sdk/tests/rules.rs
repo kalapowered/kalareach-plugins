@@ -5,7 +5,7 @@
 
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Said, What};
 use kr_plugin::api::{
-    Card, Desk, Did, Event as Told, Message, Not, On, Over, Taken, Type, Typed, Wish,
+    Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed, Wish,
 };
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, Instant, sleep};
@@ -13,9 +13,15 @@ use kr_plugin::{Event, Plugin, Started, begin, no_calls};
 use serde_json::json;
 use std::cell::Cell;
 
+const MANIFEST: &str = include_str!("../examples/small/small.toml");
+
 macro_rules! kr {
-    ($task:expr) => {{
-        let plugin = Plugin { start: |started| begin($task(started)), call: no_calls };
+    ($task:expr) => {
+        kr!($task, MANIFEST)
+    };
+    ($task:expr, $manifest:expr) => {{
+        let start = |started| begin($task(started));
+        let plugin = Plugin { manifest: $manifest, start, call: no_calls };
         let mut kr = Kr::new(plugin, program("small")).start();
         kr.draw("> ");
         kr
@@ -110,7 +116,7 @@ fn typing_ends_with_what_it_is_for() {
     kr.pass(Duration::from_secs(10));
     assert_eq!(kr.shows.line, Some(format!("{0} {0}", no(Not::Stopped))));
     // It never said that it is on that Stop, so the host has pressed the key.
-    assert_eq!(kr.all_typed(), "x\x03");
+    assert_eq!(kr.all_typed(), "x\x1b");
 }
 
 #[test]
@@ -124,7 +130,7 @@ fn a_stop_has_one_key() {
             let _ = done.send(Did::Done);
         }
     }
-    let mut kr = kr!(task).stops_with(b"\x1b");
+    let mut kr = kr!(task);
     let mut stop = || {
         kr.stop();
         kr.pass(Duration::from_secs(2));
@@ -143,7 +149,7 @@ fn a_stop_can_come_too_late_for_a_plugin_that_waits_for_nothing() {
             }
         }
     }
-    let mut kr = kr!(task).stops_with(b"\x1b");
+    let mut kr = kr!(task);
     let stop = kr.stop_late();
     kr.pass(Duration::from_secs(2));
     assert_eq!(kr.shows.line.as_deref(), Some("false"));
@@ -369,4 +375,94 @@ fn a_loop_that_misses_the_end_does_not_spin() {
     }
     let mut kr = kr!(task);
     kr.end();
+}
+
+/// The manifest of these tests with this in the place of that.
+fn manifest(old: &str, new: &str) -> &'static str {
+    assert!(MANIFEST.contains(old), "{old} isn't in it");
+    MANIFEST.replacen(old, new, 1).leak()
+}
+
+async fn nothing(_: Started) {}
+
+#[test]
+#[should_panic(expected = "without `interface = 1`")]
+fn code_never_runs_when_the_manifest_says_nothing_of_it() {
+    kr!(nothing, manifest("interface = 1", ""));
+}
+
+#[test]
+#[should_panic(expected = "`types = true`")]
+fn typing_needs_a_word_in_the_manifest() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Person { id, .. } = event else { continue };
+            let (on, only) = (On::Person { person: id }, started.cx.screen().only([0]));
+            started.cx.type_if(b"y", Type { on, only, ..Type::default() }).await;
+        }
+    }
+    let mut kr = kr!(task, manifest("types = true", ""));
+    kr.say("yes");
+}
+
+#[test]
+fn the_screen_comes_only_to_a_plugin_that_asks_for_it() {
+    async fn task(started: Started) {
+        let mut screens = started.cx.screens();
+        while screens.changed().await.is_ok() {
+            started.cx.line(started.cx.screen().row(0));
+        }
+    }
+    assert_eq!(kr!(task).shows.line.as_deref(), Some(">"));
+    assert_eq!(kr!(task, manifest("events = true", "")).shows.line, None);
+}
+
+#[test]
+fn only_what_the_manifest_names_can_be_read() {
+    async fn task(started: Started) {
+        let mut said = Vec::new();
+        for path in ["/home/me/.small/book", "/work/a", "/work/../etc/passwd", "/home/me/.ssh/id"] {
+            said.push(match kr_plugin::fs::read(path, 100).await {
+                Ok(bytes) => String::from_utf8(bytes).unwrap(),
+                Err(failed) => format!("{:?}", failed.error),
+            });
+        }
+        started.cx.line(said.join(" "));
+    }
+    let start = |started| begin(task(started));
+    let mut kr = Kr::new(Plugin { manifest: MANIFEST, start, call: no_calls }, program("small"));
+    for path in ["/home/me/.small/book", "/work/a", "/etc/passwd", "/home/me/.ssh/id"] {
+        kr = kr.file(path, "yes");
+    }
+    let kr = kr.start();
+    assert_eq!(kr.shows.line.as_deref(), Some("yes yes NotAllowed NotAllowed"));
+    assert_eq!(kr.refused, ["/work/../etc/passwd", "/home/me/.ssh/id"]);
+}
+
+#[test]
+fn words_wait_for_a_program_that_is_slow_to_start() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            match event {
+                Event::Person { done, .. } => drop(done.send(Did::Done)),
+                Event::Desk if started.cx.desk().keys > 0 => {
+                    started.cx.show(Show { ready: Some(true), ..Show::default() });
+                }
+                _ => {}
+            }
+        }
+    }
+    let slow = manifest("agent = true", "agent = true\nslow = true");
+    let mut kr = kr!(task, slow);
+    let (words, button) = (kr.say("hello"), kr.run("model", None));
+    kr.pass(Duration::from_secs(1));
+    assert!(kr.did(words).is_none());
+    assert!(matches!(kr.did(button), Some(Did::Done)));
+    kr.typed_at_the_desk();
+    assert!(matches!(kr.did(words), Some(Did::Done)));
+    // It never says so.
+    let mut kr = kr!(task, slow);
+    let words = kr.say("hello");
+    kr.pass(Duration::from_secs(21));
+    assert!(matches!(kr.did(words), Some(Did::No { .. })));
 }

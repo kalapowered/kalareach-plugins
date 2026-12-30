@@ -60,6 +60,6 @@ fn call(call: Call) -> Answer {
 /// an instance that has.
 #[cfg(test)]
 fn begun() -> kr_plugin::testing::Kr {
-    let idle = kr_plugin::Plugin { start: |_| {}, call: kr_plugin::no_calls };
+    let idle = kr_plugin::Plugin { start: |_| {}, ..plugin() };
     kr_plugin::testing::Kr::new(idle, kr_plugin::testing::program("opencode")).start()
 }

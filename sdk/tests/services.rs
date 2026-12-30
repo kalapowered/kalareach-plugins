@@ -22,8 +22,25 @@ fn said(kr: &Kr) -> &str {
     kr.written.get("said").map_or("", |words| std::str::from_utf8(words).unwrap())
 }
 
+const MANIFEST: &str = r#"
+    version = 2
+    interface = 1
+    name = "Small"
+    [program]
+    commands = ["small"]
+    [stand_in]
+    command = "small"
+    [allow]
+    run = [["--version"]]
+    http = true
+"#;
+
+fn plugin(start: fn(Started)) -> Plugin {
+    Plugin { manifest: MANIFEST, start, call: no_calls }
+}
+
 fn kr(start: fn(Started)) -> Kr {
-    Kr::new(Plugin { start, call: no_calls }, program("small"))
+    Kr::new(plugin(start), program("small"))
 }
 
 macro_rules! plugin {
@@ -223,7 +240,7 @@ fn a_stand_in_passes_on_what_its_sides_say() {
             stand_in::tell(Act::Tell, method.unwrap_or_default().as_bytes());
         }
     }
-    let plugin = Plugin { start: |started| begin(task(started)), call: no_calls };
+    let plugin = plugin(|started| begin(task(started)));
     let mut kr = Kr::in_place(plugin, testing::stand_in("small", &["serve"])).start();
     kr.screen_connects();
     let hello = kr.message(Side::Screen, &serde_json::json!({ "id": 1, "method": "hello" }));
@@ -257,7 +274,7 @@ fn a_late_reply_never_reaches_the_next_screen() {
             }
         }
     }
-    let plugin = Plugin { start: |started| begin(task(started)), call: no_calls };
+    let plugin = plugin(|started| begin(task(started)));
     let mut kr = Kr::in_place(plugin, testing::stand_in("small", &[])).start();
     let first = kr.screen_connects();
     let second = kr.screen_connects();
