@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Asks kr for a session and moves this terminal into it, unless kr says that it is one to be left alone, or
-# KR_OFF is set.
+# Asks kr for a session and moves this terminal into it, unless kr says that it is one to be left
+# alone, or KR_OFF is set.
 
 # Up for less than three minutes, or on a Mac: logged in for less than that.
 function __kr_just_started
