@@ -16,7 +16,8 @@ const KEPT: usize = 16;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     id: String,
-    /// When the hook of its first piece started.
+    /// When the hook of its first piece started. A version from before plugins says nothing of it.
+    #[serde(default)]
     since: u64,
     parts: BTreeMap<u64, String>,
     writing: bool,

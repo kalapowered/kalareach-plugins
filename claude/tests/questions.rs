@@ -367,7 +367,19 @@ fn an_update_from_before_the_plugin_loses_nothing() {
     let typed = json!({
         "serial": 7, "id": later, "words": "And then say apple.", "files": [], "at": 1, "taken": false,
     });
-    fields.extend([("later".into(), json!([typed])), ("card".into(), json!(null))]);
+    // A reply that Claude Code was still writing, and a message that it had taken.
+    let reply = json!({
+        "id": "m", "parts": {"0": "I will"}, "writing": true, "whole": false, "done": false,
+    });
+    let sent = json!({
+        "serial": 6, "id": null, "words": "Say pear.", "files": [], "at": 1, "taken": true,
+    });
+    fields.extend([
+        ("later".into(), json!([typed])),
+        ("card".into(), json!(null)),
+        ("unwritten".into(), json!([reply])),
+        ("typed".into(), json!([sent])),
+    ]);
     // `kr` takes what waits from before plugins for what is on its way.
     scene.kr.waits[0].stands = Stands::Sent;
     scene.kr.saved = Some((0, kept.to_string().into_bytes()));
