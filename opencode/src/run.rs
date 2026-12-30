@@ -153,6 +153,7 @@ impl Run {
             password: self.password.clone(),
             folder: self.folder.clone(),
             quits: true,
+            picks: self.plan.first != self.plan.again && self.shows.is_none(),
         });
         if self.stage == Stage::Slow {
             self.tell(&Up::Starting);

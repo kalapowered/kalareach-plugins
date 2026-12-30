@@ -45,6 +45,8 @@ pub struct State {
     pub joined: bool,
     /// It takes `Down::Quit`.
     pub quits: bool,
+    /// The words that OpenCode was started with pick or begin a conversation.
+    pub picks: bool,
     /// The server, once that one has said where it is.
     pub api: Option<Api>,
     /// It is not up yet: all there is to do is to stop.

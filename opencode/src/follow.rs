@@ -24,6 +24,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+/// How long words wait for the screen to say which conversation the command line picked. One that
+/// isn't there any more never comes.
+const PICKS: Duration = Duration::from_secs(15);
+
 /// What our own tasks bring back.
 pub enum News {
     /// The event stream is open, or open again: what happened before it is read from the server.
@@ -91,6 +95,8 @@ pub struct Follow {
     catalog: Catalog,
     /// When to read the catalog again.
     pub stale: Option<Instant>,
+    /// Until when words wait for the conversation that the command line picks.
+    ready_by: Option<Instant>,
     /// The task that reads the event stream.
     listening: Option<AbortHandle>,
     pub tasks: JoinSet<()>,
@@ -145,6 +151,7 @@ async fn follow(
             Some(session) = shown.recv() => follow.screen(session),
             () = at(follow.flush) => follow.flush(),
             () = at(follow.stale) => follow.load_catalog(),
+            () = at(follow.ready_by) => follow.ready(),
             () = follow.turns.next() => follow.publish(),
             Some(_) = follow.tasks.join_next() => continue,
         }
@@ -202,6 +209,7 @@ impl Follow {
             loads: 0,
             catalog: Catalog::default(),
             stale: None,
+            ready_by: None,
             listening: None,
             tasks: JoinSet::new(),
             news,
@@ -210,13 +218,13 @@ impl Follow {
 
     fn up(&mut self, up: Up) {
         match up {
-            Up::Hello { instance, url, password, folder, quits } => {
+            Up::Hello { instance, url, password, folder, quits, picks } => {
                 let Some(api) = Api::new(&url, &password, &folder) else { return };
                 self.turns.instance = instance;
                 {
                     let mut state = self.shared.state();
                     state.api = Some(api.clone());
-                    (state.joined, state.quits) = (true, quits);
+                    (state.joined, state.quits, state.picks) = (true, quits, picks);
                 }
                 self.stop_listening();
                 self.listening = Some(self.tasks.spawn(listen(api, self.news.clone())));
@@ -338,6 +346,9 @@ impl Follow {
             state.moved += u64::from(here.is_some_and(|here| here != session));
         }
         self.screen(session);
+        if self.ready_by.is_some() {
+            self.ready();
+        }
     }
 
     /// Another conversation came to the screen. It takes over once we know what it is.
@@ -396,10 +407,23 @@ impl Follow {
         }
     }
 
+    /// Words from a phone have somewhere to go now.
+    fn ready(&mut self) {
+        self.ready_by = None;
+        self.cx.ready(true);
+    }
+
     /// The events start again here, so what they would have told us is read once.
     fn open(&mut self) {
         self.started();
-        self.cx.ready(true);
+        let waits = {
+            let state = self.shared.state();
+            state.picks && state.current().is_none()
+        };
+        match waits {
+            true => self.ready_by = Some(Instant::now() + PICKS),
+            false => self.ready(),
+        }
         if let Some(api) = self.shared.api() {
             self.turns.reload(api.clone());
             // Nobody heard whether the turn that somebody stopped is over.

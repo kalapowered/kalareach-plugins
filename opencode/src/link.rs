@@ -29,6 +29,10 @@ pub enum Up {
         /// It takes [`Down::Quit`]. One that started before `kr` was updated may not.
         #[serde(default)]
         quits: bool,
+        /// The words that OpenCode was started with pick or begin a conversation, and its screen
+        /// hasn't said which. What a phone says waits for that.
+        #[serde(default)]
+        picks: bool,
     },
     /// Another conversation is on the screen.
     Screen { session: String },
