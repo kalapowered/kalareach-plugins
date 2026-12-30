@@ -1224,10 +1224,10 @@ impl Kr {
         if bytes.is_empty() || self.program.front.is_none() {
             return;
         }
-        let before = format!("{:?}", self.screen);
+        let before = self.screen.clone();
         (self.on_type)(&mut self.screen, &bytes);
         self.typed.push(Typing { bytes, on });
-        if before != format!("{:?}", self.screen) {
+        if before != self.screen {
             self.send_screen();
         }
     }
