@@ -81,7 +81,8 @@ pub enum Act {
     ///
     /// `change`: words of a head, its address too, and what the server gets in their place: our
     /// password, and the server's. A request that comes without ours stays without, so the server
-    /// turns it away. Never add one: any user of this computer can find the port.
+    /// turns it away. Never add one: any user of this computer can find the port. A request is known by
+    /// our words, so there has to be one, and each has 16 bytes at least.
     ///
     /// Again after another server came: the target is tied to the process of the server, and when that
     /// ends every connection ends in the same step, because its port may be anybody's then.
