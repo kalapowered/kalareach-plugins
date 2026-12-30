@@ -191,11 +191,12 @@ impl Work {
     fn carry_out(&mut self, message: Message) -> Result<(), Stop> {
         self.hear(&message);
         // The screen asks for a title with the person's own words in it. These are no steps.
-        let title = self.server.with(&self.thread, |thread| thread.ephemeral);
+        let (title, first) =
+            self.server.with(&self.thread, |t| (t.ephemeral, t.first().to_owned()));
         let steps = if title {
             vec![Step::Say(r#"{"title":"A test"}"#.into())]
         } else {
-            script::steps(&message.text())
+            script::steps(&message.text(), &first)
         };
         let silent = !matches!(steps.last(), Some(Step::Say(_)));
         for step in steps {

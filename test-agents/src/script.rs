@@ -3,7 +3,9 @@
 //! What an agent does with a message. A test writes it into the message itself, so that it steers
 //! the agent the same way from the desk, from a phone and through a plugin.
 //!
-//! A line that starts with `do ` is a step. Any other text is answered with `You said: …`.
+//! A line that starts with `do ` is a step. Plain English works too, as far as the rounds with the
+//! real agents ask for something: "Run the command: sleep 8. Then reply with exactly one word: PLUM".
+//! Any other text is answered with `You said: …`.
 //!
 //! ```text
 //! do say Two words
@@ -51,9 +53,39 @@ pub enum Step {
     Next(String, Fault),
 }
 
-pub fn steps(text: &str) -> Vec<Step> {
+/// `first` is what the person said first in this conversation.
+pub fn steps(text: &str, first: &str) -> Vec<Step> {
     let steps: Vec<Step> = text.lines().filter_map(|line| step(line.trim())).collect();
+    if !steps.is_empty() {
+        return steps;
+    }
+    let steps = english(if text.contains("ask for first") { first } else { text });
     if steps.is_empty() { vec![Step::Say(format!("You said: {}", text.trim()))] } else { steps }
+}
+
+/// A command, a word to reply with, or both.
+fn english(text: &str) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut rest = text;
+    if let Some((_, after)) = text.split_once("Run ")
+        && let Some((_, after)) = after.split_once([':'])
+    {
+        let after = after.trim_start();
+        let end = [". Then", " . ", ". Reply", "\n"].iter().filter_map(|end| after.find(end)).min();
+        let command = &after[..end.unwrap_or(after.len())];
+        // The rounds have a rule that this one is asked about.
+        let ask = command.starts_with("touch ") || command.starts_with("New-Item ");
+        steps.push(if ask { Step::Ask(command.into()) } else { Step::Run(command.into()) });
+        rest = &after[command.len()..];
+    }
+    if let Some((_, after)) = rest.split_once("eply with ") {
+        let words = ["exactly ", "one word: ", "the word "];
+        let word =
+            words.iter().fold(after, |after, word| after.strip_prefix(word).unwrap_or(after));
+        let word: String = word.chars().take_while(|one| one.is_alphanumeric()).collect();
+        steps.push(Step::Say(word));
+    }
+    steps
 }
 
 fn step(line: &str) -> Option<Step> {

@@ -102,6 +102,12 @@ impl Thread {
         }
     }
 
+    /// What the person said first.
+    pub fn first(&self) -> &str {
+        let mut items = self.turns.iter().flat_map(|turn| &turn.items);
+        items.find_map(|item| item["content"][0]["text"].as_str()).unwrap_or_default()
+    }
+
     pub fn read_state(&self) -> Value {
         let unread = self.unread.as_ref().map(|turn| json!({ "type": "turn", "turnId": turn }));
         json!({ "firstUnread": unread, "revision": self.revision })
@@ -110,8 +116,6 @@ impl Thread {
     /// As the server describes it.
     pub fn shape(&self, shapes: &Shapes, turns: bool) -> Value {
         let cwd = &self.settings["cwd"];
-        let first = self.turns.iter().flat_map(|turn| &turn.items);
-        let first = first.map(|item| &item["content"][0]["text"]).find(|text| text.is_string());
         let turns = self.turns.iter().filter(|_| turns);
         with(
             shapes.says("thread/started")["thread"].take(),
@@ -120,7 +124,7 @@ impl Thread {
                 ("sessionId", json!(self.id)),
                 ("forkedFromId", json!(self.forked_from)),
                 ("name", json!(self.name)),
-                ("preview", json!(first.and_then(Value::as_str).unwrap_or_default())),
+                ("preview", json!(self.first())),
                 ("ephemeral", json!(self.ephemeral)),
                 ("model", self.settings["model"].clone()),
                 ("cwd", cwd.clone()),
