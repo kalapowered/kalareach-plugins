@@ -5,8 +5,8 @@
 mod code;
 
 pub use code::{CODED, SERIAL, WAITING, files, modules, native};
-pub use kr_plugin::log::Level;
-pub use kr_plugin::native::Native;
+/// What runs one that is linked in.
+pub use kr_plugin as sdk;
 
 // `MANIFESTS`, from `build.rs`: the id and the text of each.
 include!(concat!(env!("OUT_DIR"), "/manifests.rs"));
