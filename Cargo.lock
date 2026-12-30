@@ -362,6 +362,7 @@ dependencies = [
  "kr-powershell",
  "kr-sh",
  "kr-zsh",
+ "toml",
 ]
 
 [[package]]

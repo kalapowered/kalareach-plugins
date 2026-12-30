@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 kr-bash = { path = "../bash" }
+kr-claude = { path = "../claude" }
 kr-cmd = { path = "../cmd" }
 kr-codex = { path = "../codex" }
 kr-fish = { path = "../fish" }
@@ -20,6 +21,9 @@ kr-zsh = { path = "../zsh" }
 
 [build-dependencies]
 flate2 = "1"
+
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [lints]
 workspace = true
