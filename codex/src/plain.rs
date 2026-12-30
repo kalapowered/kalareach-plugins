@@ -94,7 +94,7 @@ pub async fn run(cx: &Cx, events: &mut Events, program: &Program) {
             Event::Person { id, wish, done, .. } => {
                 let plain = plain.clone();
                 spawn(async move {
-                    let _ = done.send(plain.act(id, &wish).await);
+                    done.send(plain.act(id, &wish).await);
                 });
             }
             Event::Screen | Event::Front => plain.look(),

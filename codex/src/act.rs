@@ -62,7 +62,7 @@ impl Acts {
             Wish::Stop => "stop",
             Wish::Run { button, .. } => button.as_str(),
             Wish::Output { item } => {
-                let _ = done.send(match ways.shared.output(item) {
+                done.send(match ways.shared.output(item) {
                     Some(text) => Did::Text { text },
                     None => no(Why::NothingThere, "That output isn't kept any more."),
                 });
@@ -74,13 +74,13 @@ impl Acts {
             "stop" => {
                 ways.stopped.set(self.count.get());
                 spawn(async move {
-                    let _ = done.send(ways.stop(person, matches!(wish, Wish::Stop)).await);
+                    done.send(ways.stop(person, matches!(wish, Wish::Stop)).await);
                 });
             }
             // Also before there is a conversation, as at the trust question.
             "quit" => {
                 spawn(async move {
-                    let _ = done.send(Act { shared: &ways.shared, person }.quit().await);
+                    done.send(Act { shared: &ways.shared, person }.quit().await);
                 });
             }
             _ => {
@@ -96,7 +96,7 @@ impl Ways {
         while let Some(Wished { number, person, wish, done }) = next.recv().await {
             let _busy = self.busy.lock().await;
             let act = Act { shared: &self.shared, person };
-            let _ = done.send(match number <= self.stopped.get() {
+            done.send(match number <= self.stopped.get() {
                 true => act.overtaken(&wish),
                 false => act.act(&wish).await,
             });

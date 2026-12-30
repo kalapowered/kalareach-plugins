@@ -19,7 +19,7 @@ pub const NOT_NOW: &str = "not-now";
 const DECLINED: &str = "sandbox-not-now";
 
 pub fn decline(shared: &Shared) {
-    shared.cx.keep(DECLINED, Some("yes".to_owned()));
+    shared.cx.keep(DECLINED, Some("yes"));
 }
 
 /// How the sandbox can be set up, where it isn't.
