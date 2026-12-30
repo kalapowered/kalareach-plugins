@@ -104,6 +104,9 @@ pub enum RunState {
     Failed,
     /// Denied, or stopped by a person.
     Stopped,
+    /// It is over, and the program says of it what the module doesn't know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A file on this computer. A module fills in the path, in full, and the host the rest when it takes
