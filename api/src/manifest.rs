@@ -489,7 +489,8 @@ pub struct Session {
     pub set: BTreeMap<String, String>,
     /// Added to a list of paths, after what the person has in it.
     pub add: BTreeMap<String, String>,
-    /// Taken away only from this program. `{none}`: set to nothing.
+    /// Taken away from this program, and from the others that hide something: the shells' scripts
+    /// know one list for all of them. `{none}`: set to nothing.
     pub hide: BTreeMap<String, String>,
 }
 

@@ -49,6 +49,22 @@ fn buttons(kr: &Kr) -> Vec<String> {
 }
 
 #[test]
+fn a_nano_on_another_computer_takes_words_and_no_file() {
+    let editor = Editor::nano("a.txt").shared();
+    let mut program = program("ssh");
+    (program.drawn, program.away) = (true, true);
+    let reads = editor.clone();
+    let kr = Kr::new(kr_nano::plugin(), program)
+        .on_type(move |screen, bytes| reads.borrow_mut().reads(screen, bytes));
+    let mut kr = kr.start();
+    kr.change(|screen| editor.borrow().draw(screen));
+    let file = say(&mut kr, "[todo.txt]", &[SENT]);
+    assert_eq!(refused(&mut kr, file).0, Why::Unsupported);
+    let words = say(&mut kr, "hello", &[]);
+    done(&mut kr, words);
+}
+
+#[test]
 fn words_and_files_go_into_nano() {
     // A nano that puts files into the open one, one that has buffers switched on, and one that asks
     // for them in German.

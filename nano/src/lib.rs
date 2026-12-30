@@ -30,18 +30,20 @@ struct Here {
     events: Events,
     /// The message whose file waits for the open one to be saved.
     held: watch::Sender<Option<Held>>,
+    /// It runs on another computer, over ssh.
+    away: bool,
     /// The program has ended.
     over: bool,
 }
 
 async fn start(started: Started) {
     let Started { cx, events, start, saved, parcel } = started;
-    let Role::Program(Program { drawn, .. }) = start.role else { return };
+    let Role::Program(Program { drawn, away, .. }) = start.role else { return };
     let reader = Rc::new(Reader::new(!drawn));
     let (held, waits) = watch::channel(files::kept(&saved));
-    cx.takes_files(true);
+    cx.takes_files(!away);
     spawn(show(cx.clone(), Rc::clone(&reader), waits));
-    let mut here = Here { cx, reader, events, held, over: false };
+    let mut here = Here { cx, reader, events, held, away, over: false };
     if let Some(parcel) = parcel {
         here.arrives(parcel).await;
     }
@@ -131,6 +133,12 @@ impl Here {
         mut words: String,
         files: Vec<FileRef>,
     ) -> Option<Did> {
+        if self.away && !files.is_empty() {
+            return Some(no(
+                Why::Unsupported,
+                "This nano runs on another computer, without the file.",
+            ));
+        }
         Some(match nano.prompt {
             Prompt::Text if nano.pico && !files.is_empty() => {
                 return self.open_instead(person, nano, words, files).await;
