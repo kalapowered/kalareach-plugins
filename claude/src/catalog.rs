@@ -3,7 +3,7 @@
 //! Which models and commands this Claude Code has: what it answers a program that drives it, with
 //! no call to a model. The person's own commands and skills are in it.
 
-use kr_plugin::api::{Process, Run};
+use kr_plugin::api::Run;
 use kr_plugin::io::{AsyncBufReadExt, BufReader};
 use kr_plugin::{fs, path, process};
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ pub struct Catalog {
 }
 
 /// `config` is Claude Code's own folder, where the person's commands for every project are.
-pub async fn fetch(process: &Process, folder: &str, config: &str) -> Option<Catalog> {
+pub async fn fetch(folder: &str, config: &str) -> Option<Catalog> {
     let args = [
         "-p",
         "--input-format",

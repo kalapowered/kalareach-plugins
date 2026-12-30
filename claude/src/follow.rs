@@ -24,7 +24,6 @@ use kr_plugin::{Cx, Done, Event, Events, Hook, file_ref, no, path, select, spawn
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::rc::Rc;
 
 /// The one of the two modes that asks more. An empty one is not known.
 fn stricter<'a>(one: &'a str, other: &'a str) -> &'a str {
@@ -300,7 +299,7 @@ pub struct Follow {
     pub about: Option<sessions::Process>,
     pub path: Option<String>,
     /// The transcript as it grows.
-    lines: Option<Lines>,
+    pub lines: Option<Lines>,
     /// Where it was started, which is where it finds the conversation again.
     folder: Option<String>,
     pub read: u64,
@@ -894,13 +893,13 @@ impl Follow {
     }
 
     fn ask_catalog(&self, folder: String) {
-        let (process, me, home) = (self.process.clone(), self.me.clone(), self.home.clone());
+        let (me, home) = (self.me.clone(), self.home.clone());
         let mut config = self.moved.config.clone();
         if config.is_empty() {
             config = path::here().join(&home, ".claude");
         }
         spawn(async move {
-            if let Some(catalog) = catalog::fetch(&process, &folder, &config).await
+            if let Some(catalog) = catalog::fetch(&folder, &config).await
                 && let Some(me) = me.upgrade()
             {
                 let _ = me.send(Msg::Catalog(catalog));
@@ -1185,9 +1184,8 @@ impl Follow {
         }
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
         if let Some(conversation) = self.conversation().filter(|id| id.bytes().all(plain)) {
-            let opens = format!("--resume {conversation}");
             let folder = self.folder.clone().unwrap_or_else(|| self.cx.folder());
-            self.cx.goes_on_in(&folder, "Claude Code", &opens);
+            self.cx.goes_on_in(&folder, "Claude Code", &["--resume", &conversation]);
         }
     }
 
@@ -1595,7 +1593,8 @@ impl Follow {
                     let message = Message { conversation, said, send: String::new() };
                     self.cx.queue(&entry.id, message);
                     // It is in Claude Code's own queue, and only a Stop of ours gets it out again.
-                    self.cx.sending(&entry.id);
+                    let (cx, id) = (self.cx.clone(), entry.id.clone());
+                    spawn(async move { cx.sending(&id).await });
                     return;
                 }
             } else if self.cx.is_held(&entry.id) {

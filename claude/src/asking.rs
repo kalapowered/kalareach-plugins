@@ -546,15 +546,23 @@ async fn wait(
                     let (input, ways) = (&event["tool_input"], &event["permission_suggestions"]);
                     let output = ask::output(&reply.answer, tool, input, ways, &back);
                     let words = ask::in_words(&reply.answer);
-                    if asks.reply.send(output).await {
-                        reply.taken();
-                        End::Taken(words)
-                    } else {
-                        late = Some(reply);
-                        match heard.try_recv() {
-                            // Too late by a moment: it was the desk.
-                            Ok(News::Over(how)) => End::Over(how),
-                            _ => End::HookGone,
+                    match asks.reply.send(output).await {
+                        Some(true) => {
+                            reply.taken();
+                            End::Taken(words)
+                        }
+                        // Claude Code's next word about the call says it.
+                        None => {
+                            reply.unsure();
+                            End::Over(None)
+                        }
+                        Some(false) => {
+                            late = Some(reply);
+                            match heard.try_recv() {
+                                // Too late by a moment: it was the desk.
+                                Ok(News::Over(how)) => End::Over(how),
+                                _ => End::HookGone,
+                            }
                         }
                     }
                 }

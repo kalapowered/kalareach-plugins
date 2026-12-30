@@ -437,7 +437,9 @@ async fn claimed(
     };
     let message = cx.claim(id, &conversation)?;
     let files = files_of(&message);
-    cx.sending(id);
+    if !cx.sending(id).await {
+        return Err(no(Why::NotNow, UNTAKEN));
+    }
     let what = (message.said.text.as_str(), files.as_slice());
     let how = How { draft, idle, now: false };
     Ok(type_told(screen, me, Some(id.to_owned()), what, how).await)

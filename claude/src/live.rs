@@ -169,7 +169,7 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::Live;
-    use kr_wire::What;
+    use kr_plugin::api::talk::What;
     use serde_json::json;
 
     #[test]

@@ -4,7 +4,7 @@
 
 use crate::follow::{Changed, Follow, Msg};
 use crate::held::{self, By};
-use crate::say::{How, Said, UNTAKEN};
+use crate::say::{How, UNTAKEN};
 use crate::shown::{On, Turn};
 use crate::{drive, say, screen};
 use kr_plugin::api::Did;

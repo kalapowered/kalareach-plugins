@@ -3,6 +3,8 @@
 //! What only Claude Code's screen says: the dialogs that have no hook, the permission mode, and
 //! the pickers for the model and the effort. A version that draws them otherwise is left alone.
 
+use std::ops::Range;
+
 /// A dialog that no hook reports and that we know, told by words that are on it: it gets a better
 /// sentence than the rest.
 pub struct Dialog {
@@ -308,7 +310,7 @@ pub fn input(rows: &[String]) -> bool {
 /// A dialog that Claude Code draws above its prompt while a turn goes on, such as the list of
 /// models: it takes the keys, though the prompt and its footer stay below it. Its rows, from the
 /// rule above it.
-pub fn panel(rows: &[String]) -> Option<&[String]> {
+pub fn panel(rows: &[String]) -> Option<Range<usize>> {
     let (top, _) = box_of(rows)?;
     let width = rows[top].trim().chars().count();
     let end = rows[..top].iter().rposition(|row| !row.trim().is_empty())? + 1;
@@ -321,16 +323,18 @@ pub fn panel(rows: &[String]) -> Option<&[String]> {
     // A rule as wide as the prompt's: what is said in the conversation has none above it. The
     // first one, as a dialog may draw more inside itself.
     let rule = |row: &String| row.starts_with("────") && row.trim_end().chars().count() >= width;
-    Some(&rows[rows[..end].iter().position(rule)?..end])
+    Some(rows[..end].iter().position(rule)?..end)
 }
 
 /// What a card shows of a screen that waits for a key: all that is below the first rule across it.
 /// Claude Code draws a dialog below such a rule, and the conversation has none. A dialog may draw
 /// more rules inside, and what is above those is asked about too.
-pub fn below_the_rule(rows: &[String]) -> &[String] {
+pub fn asked_about(rows: &[String]) -> Range<usize> {
+    let part = panel(rows).unwrap_or(0..rows.len());
     let drawn = |rows: &[String]| rows.iter().any(|row| !row.trim().is_empty());
-    let at = rows.iter().position(|row| rule_across(row)).filter(|at| drawn(&rows[at + 1..]));
-    &rows[at.map_or(0, |at| at + 1)..]
+    let rule = rows[part.clone()].iter().position(|row| rule_across(row));
+    let below = rule.map(|at| part.start + at + 1).filter(|at| drawn(&rows[*at..part.end]));
+    below.unwrap_or(part.start)..part.end
 }
 
 fn rule_across(row: &str) -> bool {
@@ -905,15 +909,14 @@ mod tests {
             "● Bash(sleep 90)\n✶ Misting…\n{rule}\n   Submit feedback\n   >\n \
              enter to continue · esc to cancel\n{rule}\n❯\n{rule}\n  manual mode on"
         );
-        assert_eq!(panel(&rows(&open)).map(<[String]>::len), Some(4));
+        assert_eq!(panel(&rows(&open)).map(|rows| rows.len()), Some(4));
         // Where a dialog began can be told, unless it is too tall for the screen.
         let tall = rows("  and a part of it\n ❯ 1. Yes\n   2. No\n enter to confirm");
         assert!(!top_in_view(&tall));
         assert!(top_in_view(&rows("\n Do you want this?\n ❯ 1. Yes")));
         // A rule inside a dialog cuts none of it off.
         let ruled = rows(&format!("● hi\n{rule}\n Delete these?\n{rule}\n ❯ 1. Yes\n   2. No"));
-        assert_eq!(below_the_rule(&ruled)[0], " Delete these?");
-        assert_eq!(below_the_rule(&ruled).len(), 4);
+        assert_eq!(asked_about(&ruled), 2..6);
         assert!(!input(&rows(&open)));
         // Words of the conversation, and a box of the side that takes no keys.
         let said = format!("● Press esc to cancel it.\n{rule}\n❯\n{rule}\n  manual mode on");
