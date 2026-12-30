@@ -169,8 +169,9 @@ fn a_message_that_never_got_there_is_kept_for_the_person() {
 fn a_permission_is_answered_from_either_side() {
     let server = server::new();
     let mut kr = opened(&server);
+    let page = "https://example.com/";
     let asked =
-        |id: &str| json!({ "id": id, "action": "bash", "resources": ["ls -la"], "save": ["ls *"] });
+        |id: &str| json!({ "id": id, "action": "webfetch", "resources": [page], "save": [page] });
     event(&mut kr, "permission.asked", asked("per_1"));
     kr.pass(Duration::from_millis(400));
     assert_eq!(kr.asks.len(), 1);
