@@ -6,7 +6,7 @@
 # too. (Git Bash says nothing useful about who owns a folder.)
 if [ -x {kr} ] && [[ -O {root} || $OSTYPE == msys || $OSTYPE == cygwin ]]; then
   __kr_bin={bin}
-  # Git Bash has `C:\Users\a` as `/c/Users/a` in PATH, because that is split at colons.
+  # Git Bash has `C:\a` as `/c/a` in PATH, because that is split at colons.
   if [[ $__kr_bin == [A-Za-z]:* ]]; then
     __kr_bin=${__kr_bin//\\//}
     __kr_bin=/${__kr_bin,}

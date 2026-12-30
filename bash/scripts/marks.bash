@@ -10,7 +10,7 @@ __kr_marks=1 __kr_installed= __kr_ran=0 __kr_waiting= __kr_saved= __kr_point=0 _
 __kr_number= __kr_line= __kr_history= __kr_stood= __kr_stood_at=0
 __kr_c=('' '' ';more=1')
 __kr_shims={root}/shims
-# Git Bash has `C:\Users\a` as `/c/Users/a` in PATH, because that is split at colons.
+# Git Bash has `C:\a` as `/c/a` in PATH, because that is split at colons.
 if [[ $__kr_shims == [A-Za-z]:* ]]; then
   __kr_shims=${__kr_shims//\\//}
   __kr_shims=/${__kr_shims,}

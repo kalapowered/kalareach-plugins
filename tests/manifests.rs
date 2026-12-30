@@ -3,7 +3,7 @@
 //! `kr` leaves out a plugin whose manifest it can't read. Nothing else here would say so.
 
 use kr_plugin::api::{INTERFACE, manifest::Manifest};
-use kr_plugins::{CODED, MANIFESTS};
+use kr_plugins::{CODED, MANIFESTS, files};
 use toml::{Table, Value};
 
 /// One that got code has its file beside that, and no longer in `programs/`.
@@ -39,5 +39,17 @@ fn lost(at: &str, written: &Value, read: &Value) {
             written.iter().zip(read).for_each(|(written, read)| lost(at, written, read));
         }
         _ => {}
+    }
+}
+
+/// A release looks in the finished programs for folders of the computer that built them. An example in
+/// a file that is in there as it is would look like one.
+#[test]
+fn no_file_names_a_folder_of_somebody() {
+    let scripts = CODED.iter().flat_map(|id| files(id));
+    for (name, text) in MANIFESTS.iter().chain(scripts) {
+        for folder in ["/Users/", "/Volumes/", "/home/", r"\Users\"] {
+            assert!(!text.contains(folder), "{name} names something in {folder}");
+        }
     }
 }
