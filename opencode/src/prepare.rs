@@ -81,6 +81,16 @@ impl Prepare {
         self.server.set(self.server.get() + 1);
     }
 
+    /// OpenCode ends from here on.
+    pub fn ends(&self) {
+        self.over.set(true);
+    }
+
+    /// OpenCode ends, so no more work goes to it.
+    pub fn over(&self) -> bool {
+        self.over.get()
+    }
+
     pub async fn session(&self, session: &str) {
         let ready = self.ready.borrow_mut().entry(session.to_owned()).or_default().clone();
         let work = async {
@@ -138,7 +148,6 @@ impl Prepare {
 
     /// Takes our instruction back, so that it isn't there in OpenCode without KalaReach.
     pub async fn take_back(&self) {
-        self.over.set(true);
         // One that is just being told could be told after it was taken back.
         let telling: Vec<Ready> = self.ready.borrow().values().cloned().collect();
         let settled = async {

@@ -366,7 +366,9 @@ impl Run {
                 false if prepare.settled(&session).await => sleep(ARRIVES).await,
                 false => {}
             }
-            tell(yes, &[]);
+            // Words for one that ends would stay unanswered, and whoever sent them would think that
+            // they are on their way.
+            tell(Act::Let { head, pass: !(starts && prepare.over()) }, &[]);
         });
     }
 
@@ -393,6 +395,7 @@ impl Run {
         if matches!(code, 0 | 130) && !told {
             self.tell(&Up::Left);
         }
+        self.prepare.ends();
         let _ = act(Act::EndScreen, &[]).await;
         // It goes through the proxy, so its requests come here too.
         let prepare = self.prepare.clone();
@@ -402,8 +405,10 @@ impl Run {
             kr_plugin::select! {
                 () = &mut back => break,
                 event = self.events.next() => match event {
-                    Some(Event::StandIn(Happened::Head { head, .. }, _)) => {
-                        tell(Act::Let { head, pass: true }, &[]);
+                    Some(Event::StandIn(Happened::Head { head, method, path, .. }, _)) => {
+                        let path = path.split('?').next().unwrap_or_default();
+                        let pass = requests::starts(&method, path).is_none();
+                        tell(Act::Let { head, pass }, &[]);
                     }
                     None => break,
                     Some(_) => {}

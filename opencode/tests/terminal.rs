@@ -4,6 +4,7 @@
 
 mod server;
 
+use kr_plugin::api::Event;
 use kr_plugin::api::stand_in::{Act, Happened, Side};
 use kr_plugin::testing::{Kr, stand_in};
 use kr_plugin::time::Duration;
@@ -95,6 +96,31 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
     assert_eq!(server.borrow_mut().take(&format!("DELETE {entry}")).len(), 1);
     assert!(kr.written.is_empty());
     assert!(matches!(last(&kr), Act::Leave { code: 0, text: None }));
+}
+
+#[test]
+fn no_words_go_to_an_opencode_that_ends() {
+    let (mut kr, _) = drawn(&server::new(), &[]);
+    kr.main_joins();
+    asks(&mut kr, 1, "POST /api/session/ses_1/prompt", false);
+    // Somebody quits, and in the same moment a phone says something and looks at something.
+    let head = |head: u64, method: &str, path: &str| {
+        let (method, path) = (method.to_owned(), path.to_owned());
+        let headers = vec![("x-kalareach".to_owned(), "1".to_owned())];
+        Event::StandIn(Happened::Head { head, method, path, headers })
+    };
+    kr.at_once(vec![
+        Event::StandIn(Happened::Signal { code: 143, gone: false }),
+        head(2, "POST", "/api/session/ses_1/prompt"),
+        head(3, "GET", "/api/session/ses_1"),
+    ]);
+    let lets = |number| {
+        kr.acts.iter().find_map(|(act, _)| match act {
+            Act::Let { head, pass } if *head == number => Some(*pass),
+            _ => None,
+        })
+    };
+    assert_eq!((lets(2), lets(3)), (Some(false), Some(true)));
 }
 
 #[test]
