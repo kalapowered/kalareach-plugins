@@ -46,8 +46,10 @@ pub fn note(made: &mut Made, item: &Value, folder: &str, began: Option<u64>) {
         }
         "commandExecution" => {
             let folder = item["cwd"].as_str().unwrap_or(folder).to_owned();
-            if let (Some(command), Some(at)) = (item["command"].as_str(), began) {
-                made.ran.push(Command { command: items::unwrapped(command), folder, at });
+            if let (Some(line), Some(at)) = (item["command"].as_str(), began) {
+                let (shell, command) = items::in_shell(line).unzip();
+                let command = command.unwrap_or_else(|| line.to_owned());
+                made.ran.push(Command { command, shell, folder, at });
             }
         }
         "imageView" => made.shown.extend(item["path"].as_str().map(str::to_owned)),
@@ -89,6 +91,7 @@ mod tests {
         let ran = &made.ran[0];
         let script = "cat > p.py <<'PY'\nsave(\"a.pdf\")\nPY\npython3 ../plot.py";
         assert_eq!((&*ran.command, &*ran.folder, ran.at), (script, "/w/out", 1000));
+        assert_eq!(ran.shell.as_deref(), Some("zsh"));
         // Without its time, what a command names may have been there before.
         let mut made = Made::default();
         note(&mut made, &items[3], "/w", None);

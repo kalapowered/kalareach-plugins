@@ -227,25 +227,29 @@ fn explored(actions: &Value) -> Option<String> {
 
 /// The command inside `/bin/zsh -lc '...'`, or on Windows `pwsh.exe -Command '...'`.
 pub fn unwrapped(line: &str) -> String {
+    in_shell(line).map_or_else(|| line.to_owned(), |(_, script)| script)
+}
+
+/// The name of the shell that such a line starts, and the command inside.
+pub fn in_shell(line: &str) -> Option<(String, String)> {
     // Codex writes the words of the command as a POSIX shell would read them.
-    let words = shlex::split(line).unwrap_or_default();
-    if let [shell, between @ .., flag, script] = words.as_slice() {
-        let posix_name = shell.rsplit('/').next().unwrap_or_default();
-        let name = shell.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
-        let posix = matches!(posix_name, "sh" | "bash" | "zsh" | "fish")
-            && between.is_empty()
-            && matches!(flag.as_str(), "-c" | "-lc");
-        // Only flags that change nothing about the script: any other stays in view.
-        let power = matches!(name.as_str(), "pwsh.exe" | "powershell.exe")
-            && flag.eq_ignore_ascii_case("-command")
-            && between.iter().all(|flag| {
-                flag.eq_ignore_ascii_case("-nologo") || flag.eq_ignore_ascii_case("-noprofile")
-            });
-        if posix || power {
-            return script.clone();
-        }
+    let words = shlex::split(line)?;
+    let [shell, between @ .., flag, script] = words.as_slice() else { return None };
+    let posix_name = shell.rsplit('/').next().unwrap_or_default();
+    let name = shell.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    if matches!(posix_name, "sh" | "bash" | "zsh" | "fish")
+        && between.is_empty()
+        && matches!(flag.as_str(), "-c" | "-lc")
+    {
+        return Some((posix_name.to_owned(), script.clone()));
     }
-    line.to_owned()
+    // Only flags that change nothing about the script: any other stays in view.
+    let nothing = |flag: &String| {
+        flag.eq_ignore_ascii_case("-nologo") || flag.eq_ignore_ascii_case("-noprofile")
+    };
+    let name = name.strip_suffix(".exe").filter(|name| matches!(*name, "pwsh" | "powershell"))?;
+    (flag.eq_ignore_ascii_case("-command") && between.iter().all(nothing))
+        .then(|| (name.to_owned(), script.clone()))
 }
 
 fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
