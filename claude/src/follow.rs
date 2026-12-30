@@ -1398,11 +1398,7 @@ impl Follow {
         let mut place = start;
         let follow = fs::Follow::new(path).from(start).every(LOOK).cut(CUT);
         self.lines = follow.open().await.ok();
-        loop {
-            // A piece at a time, so that the whole of it is never in memory.
-            let Some(batch) = written_by_now(&mut self.lines).await else {
-                return (entries, place);
-            };
+        for batch in written_by_now(&mut self.lines).await {
             for (at, line) in batch.lines() {
                 let read = self.reading.line(at, &String::from_utf8_lossy(line));
                 // What left the queue before the saved place has its row already.
@@ -1431,6 +1427,7 @@ impl Follow {
             }
             place = end_of_batch(&batch);
         }
+        (entries, place)
     }
 
     /// The new lines of the transcript, up to this moment.
