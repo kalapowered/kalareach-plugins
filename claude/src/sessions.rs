@@ -22,6 +22,8 @@ pub struct Process {
     /// "busy", "waiting", "shell" for a command in the background, or "idle". It is "busy" at rest
     /// too while a subagent works in the background.
     pub status: Option<String>,
+    /// The folder that it works in.
+    pub cwd: Option<String>,
     /// The conversation that it is in.
     pub session_id: Option<String>,
 }

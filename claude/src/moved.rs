@@ -5,6 +5,7 @@
 //! runs it on. Its hooks are ours, and what the phone sends must not reach another conversation.
 
 use crate::follow::Follow;
+use crate::sessions::Process;
 use crate::{screen, sessions};
 use kr_plugin::api::talk::What;
 use kr_plugin::process;
@@ -43,41 +44,50 @@ impl Follow {
         if self.moved.strangers.get(&pid).is_some_and(|since| since.elapsed() < AGAIN) {
             return false;
         }
+        let theirs = sessions::of(&config, pid).await.unwrap_or_default();
         let viewer = self.moved.viewer.or(self.owner);
         let shows = match viewer {
             Some(viewer) => sessions::of(&config, viewer).await.unwrap_or_default().parked_job_id,
             None => None,
         };
-        let ours = match shows {
-            Some(job) => {
-                let theirs = sessions::of(&config, pid).await.unwrap_or_default();
-                let same = theirs.job_id == Some(job);
-                if same {
-                    self.moved.viewer = viewer;
-                    self.moved.name = theirs.name.unwrap_or_default();
-                    // The same conversation in another file: nothing to say about that.
-                    self.path = None;
-                    self.calls.clear();
-                }
-                same
+        let ours = match (&theirs.job_id, &shows) {
+            (job, Some(shown)) => job.as_ref() == Some(shown),
+            // `claude agents` and `claude attach` write nothing down about what they show. A Claude
+            // Code with a conversation of its own shows that one.
+            (Some(_), None) => {
+                (self.moved.viewer.is_some() || !self.owner_lives().await) && self.shows(&theirs)
             }
-            None => {
-                let free = pid == self.process.pid || !self.owner_lives().await;
-                if free {
-                    self.moved.viewer = None;
-                }
-                free
-            }
+            (None, None) => pid == self.process.pid || !self.owner_lives().await,
         };
-        if ours {
-            self.owner = Some(pid);
-            self.about = None;
-            self.moved.config = config;
-            self.moved.strangers.clear();
-        } else {
+        if !ours {
             self.moved.strangers.insert(pid, Instant::now());
+            return false;
         }
-        ours
+        // The one that was shown before goes on without us.
+        self.pass_on_asks().await;
+        self.moved.viewer = match (&theirs.job_id, shows) {
+            (None, _) => None,
+            (Some(_), Some(_)) => viewer,
+            (Some(_), None) => Some(self.process.pid),
+        };
+        if theirs.job_id.is_some() {
+            self.moved.name = theirs.name.unwrap_or_default();
+            // The same conversation in another file: nothing to say about that.
+            self.path = None;
+            self.calls.clear();
+        }
+        self.owner = Some(pid);
+        self.about = None;
+        self.moved.config = config;
+        self.moved.strangers.clear();
+        true
+    }
+
+    /// Whether the conversation of this process is the one on the screen, by its name.
+    fn shows(&self, theirs: &Process) -> bool {
+        let rows = self.screen.rows();
+        let shown = screen::called(&rows).filter(|_| !screen::list(&rows));
+        shown.zip(theirs.name.as_deref()).is_some_and(|(shown, name)| is_name(shown, name))
     }
 
     /// Whether the process whose hooks count still runs.
@@ -104,8 +114,9 @@ impl Follow {
         let rows = self.screen.rows();
         let found = if screen::list(&rows) {
             Some(Some(LIST))
-        } else if screen::prompt(&rows).is_some() {
-            let ours = match screen::above(&rows).filter(|_| self.moved.viewer.is_some()) {
+        } else if screen::prompt(&rows).is_some() || screen::called(&rows).is_some() {
+            let shown = screen::called(&rows).or_else(|| screen::above(&rows));
+            let ours = match shown.filter(|_| self.moved.viewer.is_some()) {
                 Some(shown) => self.is_called(shown).await,
                 None => true,
             };
@@ -129,12 +140,7 @@ impl Follow {
     }
 
     async fn is_called(&mut self, shown: &str) -> bool {
-        // Only a name that has no room is cut. "shop" is another conversation than "shop tests".
-        let is = |name: &str| match shown.strip_suffix('…') {
-            Some(cut) => name.trim_start().starts_with(cut.trim_end()),
-            None => name.trim() == shown,
-        };
-        if !is(&self.moved.name) {
+        if !is_name(shown, &self.moved.name) {
             // Claude Code names a conversation when it has read enough of it.
             self.read_about().await;
             let name = self.about.as_ref().and_then(|about| about.name.clone());
@@ -144,7 +150,7 @@ impl Follow {
         // somebody has called so.
         let job = self.about.as_ref().and_then(|about| about.job_id.as_ref());
         let unnamed = self.moved.name.is_empty() || Some(&self.moved.name) == job;
-        is(&self.moved.name) || shown == screen::ULTRACODE && unnamed
+        is_name(shown, &self.moved.name) || shown == screen::ULTRACODE && unnamed
     }
 
     /// Says in Conversation that the terminal shows something else, once it stays.
@@ -172,6 +178,14 @@ impl Follow {
             let what = What::Note { text: text.to_owned(), bad: false };
             self.cx.put("claude:left", what);
         }
+    }
+}
+
+/// Only a name that has no room is cut. "shop" is another conversation than "shop tests".
+fn is_name(shown: &str, name: &str) -> bool {
+    match shown.strip_suffix('…') {
+        Some(cut) => name.trim_start().starts_with(cut.trim_end()),
+        None => name.trim() == shown,
     }
 }
 

@@ -501,6 +501,14 @@ pub fn named(rows: &[String]) -> Option<&str> {
     above(rows).filter(|name| *name != ULTRACODE)
 }
 
+/// The name of the conversation that is on the screen. While that asks something, it stands in the
+/// last row, below the question.
+pub fn called(rows: &[String]) -> Option<&str> {
+    let last = rows.iter().rev().find(|row| !row.trim().is_empty())?;
+    let below = in_rule(last).filter(|_| last.trim_end().ends_with(" ─"));
+    below.or_else(|| named(rows))
+}
+
 /// What stands in the rule above the prompt: a name, or that Ultracode is on where there is none.
 pub fn above(rows: &[String]) -> Option<&str> {
     let (top, _) = box_of(rows)?;

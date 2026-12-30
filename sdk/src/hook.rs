@@ -28,9 +28,8 @@ impl Hook {
     }
 
     /// It isn't about the process that this instance follows: another one gets it.
-    pub fn pass_on(mut self) {
-        self.reply.open = false;
-        host::tell(Want::PassOn { hook: self.about.id.clone() }, &[]);
+    pub fn pass_on(self) {
+        self.reply.pass_on();
     }
 }
 
@@ -75,6 +74,13 @@ impl HookReply {
             Over::Now(printed) => printed,
             Over::NotYet => None,
         }
+    }
+
+    /// Another instance answers it, and gets all other hooks of that process with it: as
+    /// [`Hook::pass_on`], for one that you have asked about already. Take the question back first.
+    pub fn pass_on(mut self) {
+        self.open = false;
+        host::tell(Want::PassOn { hook: self.hook.clone() }, &[]);
     }
 
     /// Ends when the hook is gone, for example because the person answered at the computer. One that

@@ -277,9 +277,10 @@ pub enum Event {
         wish: Wish,
     },
     /// A hook of its program. The bytes of the event are the tail, as they came. One from a process
-    /// that no instance follows comes first to the instance in front, and counts as taken, with all
-    /// later ones of that process, unless this one says [`Want::PassOn`] within a second. One that
-    /// waits comes again to the next instance, with the same id.
+    /// that isn't in this terminal comes first to the instance in front, which may show what that
+    /// process does, and counts as taken, with all later ones of that process, until this one says
+    /// [`Want::PassOn`]: within a second for one that doesn't wait. Two seconds later the instance is
+    /// asked again. One that waits comes again to the next instance, with the same id.
     Hook(Hook),
     /// The hook's process has printed the answer, or is gone without; `printed` is None where nobody
     /// can say which. An ask that belongs to it stays open for one more second, so that the module can
@@ -575,7 +576,8 @@ pub enum Want {
         #[serde(default)]
         on: On,
     },
-    /// The hook isn't about this process. Another instance gets it, a new one if need be.
+    /// The hook isn't about this process, or no longer. Another instance gets it, a new one if need
+    /// be, with all others of that process that are open.
     PassOn {
         hook: String,
     },

@@ -12,7 +12,7 @@ use crate::follow::{Follow, Msg};
 use crate::shown::Screen;
 use kr_plugin::api::Desk;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
-use kr_plugin::sync::mpsc;
+use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::text::short;
 use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
 use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, select, spawn};
@@ -41,6 +41,8 @@ const PERSON: u64 = 86_400_000;
 /// A hook of the person's own may allow it while the dialog is up. A phone that rang for that would
 /// have nothing to ask, so a question comes there this much later.
 const ALLOWS: Duration = Duration::from_millis(400);
+/// How long an answer that is on its way may hold up what happens to the others.
+const GIVES: Duration = Duration::from_secs(1);
 /// The most of a reason that a card shows.
 const REASON: usize = 2000;
 
@@ -50,6 +52,7 @@ pub struct Asks {
     from: String,
     /// When its process started.
     since: u64,
+    pid: u32,
     event: Value,
     reply: HookReply,
 }
@@ -57,7 +60,7 @@ pub struct Asks {
 impl Asks {
     pub fn new(hook: Hook, event: Value) -> Asks {
         let Hook { about, reply, .. } = hook;
-        Asks { from: about.id, since: about.since, event, reply }
+        Asks { from: about.id, since: about.since, pid: about.pid, event, reply }
     }
 
     /// Whether the hook has asked for this many milliseconds.
@@ -102,6 +105,8 @@ enum News {
     Over(Option<String>),
     /// The desk says why Claude Code asks, which the card doesn't have.
     Why(String),
+    /// Another instance is to ask it. Says when that has it.
+    Elsewhere(oneshot::Sender<()>),
 }
 
 impl Open {
@@ -177,6 +182,11 @@ impl Follow {
     }
 
     pub fn ask_phones(&mut self, asks: Asks) {
+        // Another conversation is shown since.
+        if self.behind.is_none() && self.owner.is_some_and(|owner| owner != asks.pid) {
+            self.asking.remove(&asks.from);
+            return asks.reply.pass_on();
+        }
         let call = asks.event[CALL].as_str().map(str::to_owned);
         // A hook of the person's own allowed it, or somebody at the desk was quick. Dropping the
         // hook leaves it at that.
@@ -434,6 +444,34 @@ impl Follow {
         self.asks.values_mut().for_each(|open| open.settle(None));
     }
 
+    /// Whoever asks goes on without the Claude Code in front, or behind another conversation there.
+    /// Its own instance gets the questions, so that a phone can still answer them.
+    pub async fn pass_on_asks(&mut self) {
+        if self.asks.is_empty() {
+            return;
+        }
+        let mut given = Vec::new();
+        for (ask, open) in &mut self.asks {
+            let Some(news) = open.news.take() else { continue };
+            // Before the other instance has it: that one writes the same row again.
+            let Open { item, title, detail, .. } = &*open;
+            let (title, detail) = (title.clone(), detail.clone());
+            let reply = Some("Asked again".to_owned());
+            self.cx.put(item.clone(), What::Asked { ask: ask.clone(), title, detail, reply });
+            let (gives, is_given) = oneshot::channel();
+            let _ = news.send(News::Elsewhere(gives));
+            given.push((ask.clone(), is_given));
+        }
+        for (ask, is_given) in given {
+            // Otherwise a phone has answered it by now.
+            if let Ok(Ok(())) = timeout(GIVES, is_given).await {
+                self.asks.remove(&ask);
+            }
+        }
+        self.palette();
+        self.keep();
+    }
+
     /// Claude Code is gone, and nothing more comes from this follower.
     pub fn close_asks(&mut self) {
         for (ask, mut open) in std::mem::take(&mut self.asks) {
@@ -565,6 +603,7 @@ enum End {
     HookGone,
     Over(Option<String>),
     Why(String),
+    Elsewhere(oneshot::Sender<()>),
 }
 
 impl From<Option<News>> for End {
@@ -572,6 +611,7 @@ impl From<Option<News>> for End {
         match news {
             Some(News::Why(why)) => End::Why(why),
             Some(News::Over(how)) => End::Over(how),
+            Some(News::Elsewhere(given)) => End::Elsewhere(given),
             None => End::Over(None),
         }
     }
@@ -660,13 +700,19 @@ async fn wait(
             }
         }
         End::Why(why) => return again(asks, why),
+        End::Elsewhere(given) => {
+            drop(ticket);
+            asks.reply.pass_on();
+            let _ = given.send(());
+            return;
+        }
         end => end,
     };
     let too_late = matches!(end, End::TooLate);
     let reply = match end {
         End::Taken(words) => Some(words),
         End::Unsure(words) => Some(format!("{words}, but it may not have arrived")),
-        End::TooLate | End::Phone(_) | End::Over(None) | End::Why(_) => None,
+        End::TooLate | End::Phone(_) | End::Over(None) | End::Why(_) | End::Elsewhere(_) => None,
         // Claude Code also ends a hook that has waited as long as it may. Its dialog is still open
         // then, and nobody has decided.
         End::HookGone if waited_out => None,

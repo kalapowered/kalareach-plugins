@@ -6,12 +6,12 @@
 
 #![allow(dead_code)]
 
+use kr_plugin::api::Row;
 use kr_plugin::api::talk::{Ask, RunState, What};
-use kr_plugin::api::{Event, Hook, Row};
 use kr_plugin::testing::{Kr, program};
-use kr_plugin::time::{Duration, now};
+use kr_plugin::time::Duration;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
 /// How long the plugin may take to type or to print what the scene has next.
@@ -325,10 +325,7 @@ impl Scene {
         let pid = hook["pid"].as_u64().unwrap() as u32;
         if pid != self.pid {
             // Of another Claude Code.
-            let id = hook["id"].as_str().unwrap().to_owned();
-            let (name, env) = (name.to_owned(), BTreeMap::new());
-            let hook = Hook { id, name, pid, env, since: now(), waits: false };
-            self.kr.event(Event::Hook(hook), event.to_string().as_bytes());
+            self.kr.hook_of(pid, name, event);
         } else if name == "PermissionRequest" {
             let id = self.kr.hook(name, event);
             self.hooks.insert(hook["id"].as_str().unwrap().to_owned(), id);

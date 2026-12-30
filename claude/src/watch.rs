@@ -22,6 +22,9 @@ impl Follow {
     /// Claude Code has ended, and nothing more comes from it.
     pub async fn is_over(&mut self) {
         self.left_behind().await;
+        if self.moved.viewer.is_some() && self.owner_lives().await {
+            self.pass_on_asks().await;
+        }
         self.close_asks();
         self.drop_waiting("Claude Code was closed before it took this.");
         self.hold_unsent();

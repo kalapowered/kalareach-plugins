@@ -32,7 +32,6 @@ mod transcript;
 mod watch;
 mod yes_no;
 
-use behind::Place;
 use follow::{Follow, KEPT, KEPT_BEFORE};
 use kr_plugin::api::Role;
 use kr_plugin::api::call::{Answer, Call};
@@ -52,36 +51,23 @@ async fn start(started: Started) {
     let (mail, mut inbox) = mpsc::unbounded_channel();
     let new = || Follow::new(cx.clone(), mail.downgrade(), start.host.home.clone());
     let mut follow = new();
-    let mut place = None;
+    let mut behind = false;
     let mut first = None;
     if !saved.is_empty() && matches!(program.saved, Some(KEPT | KEPT_BEFORE)) {
         follow.restore(&saved, program.saved == Some(KEPT_BEFORE)).await;
         // One in a pane goes on there.
-        place = follow.behind.is_some().then_some(Place::Pane);
+        behind = follow.behind.is_some();
     } else if program.front.is_none() {
         let Some(begun) = begins(&mut events).await else { return };
         first = begun;
-        if let Some(hook) = &first {
-            place = follow.place(hook).await;
-        }
+        behind = first.is_some() && follow.is_behind().await;
     }
-    match place.filter(|_| cx.front().is_none()) {
-        Some(Place::Pane) => {
-            if !follow.run_behind(first.take(), &mut inbox, &mut events).await {
-                return;
-            }
-            // Its whole conversation is followed from here on.
-            follow = new();
+    if behind && cx.front().is_none() {
+        if !follow.run_behind(first.take(), &mut inbox, &mut events).await {
+            return;
         }
-        Some(Place::Unknown) => {
-            if let Some(hook) = first.take() {
-                hook.pass_on();
-            }
-            if !comes_to_front(&mut events).await {
-                return;
-            }
-        }
-        None => {}
+        // Its whole conversation is followed from here on.
+        follow = new();
     }
     follow.run(first, inbox, events).await;
 }
@@ -95,18 +81,6 @@ async fn begins(events: &mut Events) -> Option<Option<Hook>> {
             Event::Front => return Some(None),
             Event::Ended => return None,
             _ => {}
-        }
-    }
-}
-
-/// The computer alone shows it until then. False: it has ended.
-async fn comes_to_front(events: &mut Events) -> bool {
-    loop {
-        match events.next().await {
-            Some(Event::Front) => return true,
-            Some(Event::Ended) | None => return false,
-            Some(Event::Hook(hook)) => hook.pass_on(),
-            Some(_) => {}
         }
     }
 }
