@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'PHP'
+
+[program]
+commands = ['php']
+stays = false
+takes_value = ['-r', '-c', '-d', '-t']
+scripts = { endings = ['.php'], code = ['-r', '-l'] }
+
+[start]
+offer = false

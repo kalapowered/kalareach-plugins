@@ -6,7 +6,10 @@ name = 'xvfb-run'
 commands = ['xvfb-run']
 stays = false
 leads = true
-takes_value = ['-efnpsw', '--error-file', '--auth-file', '--server-num', '--xauth-protocol', '--server-args', '--wait']
+takes_value = [
+    '-e', '-f', '-n', '-p', '-s', '-w', '--error-file', '--auth-file', '--server-num',
+    '--xauth-protocol', '--server-args', '--wait',
+]
 
 [start]
 offer = false

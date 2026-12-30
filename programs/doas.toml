@@ -6,7 +6,7 @@ name = 'doas'
 commands = ['doas']
 stays = false
 leads = true
-takes_value = ['-auC']
+takes_value = ['-a', '-u', '-C']
 shows = [{ has = ['-s'] }]
 as_somebody = true
 asks_password = true

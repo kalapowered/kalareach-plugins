@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Languages'
+
+[program]
+commands = ['gnuplot', 'ipython', 'lua', 'osascript', 'py', 'pypy', 'Rscript', 'ts-node']
+stays = false
+takes_value = ['-e', '-l', '-W', '-X']
+scripts = { endings = ['.gp', '.ipy', '.lua', '.scpt', '.py', '.R', '.ts'], code = ['-e', '-c'] }
+
+[start]
+offer = false

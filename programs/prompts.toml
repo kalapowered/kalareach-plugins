@@ -3,7 +3,7 @@ version = 2
 name = 'Interpreters'
 
 [program]
-commands = ['irb', 'ghci', 'julia', 'R', 'iex', 'erl', 'gdb', 'lldb', 'bc']
+commands = ['irb', 'ghci', 'R', 'iex', 'erl', 'gdb', 'lldb', 'bc']
 stays = false
 shows = true
 # Nothing says whether it runs a script or waits.

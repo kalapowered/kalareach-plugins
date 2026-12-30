@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Runners'
+
+[program]
+# `uv run bot.py`, also with a command, as in `uv run python bot.py`.
+commands = ['conda', 'hatch', 'pdm', 'pipenv', 'pixi', 'poetry', 'rye', 'uv', 'uvx']
+stays = false
+leads = true
+takes_value = ['-n', '-p', '--name', '--python', '--with', '--package', '--from']
+
+[start]
+offer = false

@@ -6,7 +6,8 @@ order = 41
 [program]
 commands = ['node', 'nodejs']
 leaves = [{ has = ['-e', '--eval', '-p', '--print'] }]
-scripts = { endings = ['.js', '.mjs', '.cjs', '.ts'], code = ['-c', '-e', '--eval', '-p', '--print'] }
+takes_value = ['-r', '-e', '-p', '-C', '--import', '--require', '--eval', '--print']
+scripts = { endings = ['.js', '.mjs', '.cjs', '.ts'], code = ['-c', '--check', '-e', '--eval', '-p', '--print', '--test'] }
 
 [screen]
 quit = '<ctrl+d>'

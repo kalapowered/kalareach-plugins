@@ -6,7 +6,7 @@ name = 'timeout'
 commands = ['timeout']
 stays = false
 leads = true
-takes_value = ['-ks', '--kill-after', '--signal']
+takes_value = ['-k', '-s', '--kill-after', '--signal']
 
 [start]
 offer = false

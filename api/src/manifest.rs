@@ -97,7 +97,8 @@ pub struct Program {
     /// It is there for the person alone and never "working": a debugger, a list to pick from. As
     /// `shows` if this says nothing.
     pub waits: Option<When>,
-    /// Options that take the next word as their value: `--user`, or one letter each, as in `-ug`.
+    /// Options that take the next word as their value: `--user`, `-u`. A letter can also stand in one
+    /// word with others, as in `-iu root`.
     pub takes_value: Vec<String>,
     /// Behind its options begins another command, which then decides: `sudo`, `env`, `npx`.
     pub leads: bool,

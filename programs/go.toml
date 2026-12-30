@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Go and Swift'
+
+[program]
+commands = ['go', 'swift']
+stays = false
+# `go run bot.go` runs one. With these it does something else.
+scripts = { endings = ['.go', '.swift'], code = [
+    'build', 'clean', 'doc', 'env', 'fix', 'fmt', 'generate', 'get', 'install', 'list', 'mod',
+    'package', 'repl', 'test', 'tool', 'version', 'vet', 'work',
+] }
+
+[start]
+offer = false

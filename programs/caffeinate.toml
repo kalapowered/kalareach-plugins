@@ -6,7 +6,7 @@ name = 'caffeinate'
 commands = ['caffeinate']
 stays = false
 leads = true
-takes_value = ['-tw']
+takes_value = ['-t', '-w']
 
 [start]
 offer = false

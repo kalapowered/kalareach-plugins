@@ -3,6 +3,10 @@ version = 2
 # We have nothing for them but their names.
 name = 'Other shells'
 
+[program]
+takes_value = ['-c']
+scripts = { endings = ['.csh', '.tcsh', '.nu', '.xsh', '.elv', '.ion'], code = ['-c', '-n'] }
+
 [start]
 offer = false
 

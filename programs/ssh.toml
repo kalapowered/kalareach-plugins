@@ -6,7 +6,10 @@ name = 'SSH'
 commands = ['ssh']
 stays = false
 gives_terminal = 'away'
-takes_value = ['-bcDEeFIiJLlmOopPQRSWw']
+takes_value = [
+    '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-P',
+    '-Q', '-R', '-S', '-W', '-w',
+]
 # `ssh host make` runs one command there. `ssh host` opens a shell.
 shows = [{ has = ['-t', '-tt'] }, { words = 1 }]
 

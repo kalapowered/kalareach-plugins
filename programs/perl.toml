@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Perl'
+
+[program]
+commands = ['perl']
+stays = false
+takes_value = ['-e', '-E', '-I', '-M', '-m', '-C', '-D', '-F']
+scripts = { endings = ['.pl'], code = ['-e', '-E', '-c'] }
+
+[start]
+offer = false

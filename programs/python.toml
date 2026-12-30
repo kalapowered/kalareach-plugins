@@ -8,6 +8,7 @@ commands = ['python3', 'python']
 # The Python of macOS.
 called = ['Python']
 leaves = [{ has = ['-c'] }]
+takes_value = ['-c', '-W', '-X']
 scripts = { endings = ['.py'], code = ['-c'] }
 # Windows comes with one that only opens the Store. A real one from there has a folder beside it.
 skip = [{ folder = 'WindowsApps', unless = 'PythonSoftware' }]
