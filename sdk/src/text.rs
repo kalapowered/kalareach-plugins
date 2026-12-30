@@ -3,6 +3,7 @@
 //! Small things done to text that more than one plugin needs.
 
 use crate::api::CUT;
+use crate::api::talk::FileRef;
 use std::borrow::Cow;
 
 /// The first line, at most this many characters, with "…" where something is left out.
@@ -31,6 +32,51 @@ pub fn end_of(text: &str, bytes: usize, lines: usize) -> (&str, bool) {
         start += at + 1;
     }
     (&text[start..], start > 0)
+}
+
+/// The name in brackets that stands for an attached file in what a person wrote. A file whose name was
+/// taken got a number, as in `notes-2.txt`, and the text still says `notes.txt`.
+pub fn mention(text: &str, file: &FileRef) -> Option<String> {
+    let name = crate::path::here().name(&file.path).unwrap_or(&file.name);
+    let exact = format!("[{name}]");
+    if text.contains(&exact) {
+        return Some(exact);
+    }
+    let dot = name.rfind('.').filter(|&at| at > 0).unwrap_or(name.len());
+    let (stem, extension) = name.split_at(dot);
+    let (stem, number) = stem.rsplit_once('-')?;
+    number.parse::<u16>().ok()?;
+    let original = format!("[{stem}{extension}]");
+    text.contains(&original).then_some(original)
+}
+
+/// Whether one of the files that came with these words has no name in brackets among them.
+pub fn unnamed(text: &str, files: &[FileRef]) -> bool {
+    // Each name in the text stands for one file only.
+    let mut rest = text.to_owned();
+    files.iter().any(|file| match mention(&rest, file) {
+        Some(name) => {
+            rest = rest.replacen(&name, "", 1);
+            false
+        }
+        None => true,
+    })
+}
+
+/// The words with each file that they name written as the program reads it.
+pub fn with_files(text: &str, files: &[FileRef], write: impl Fn(&FileRef) -> String) -> String {
+    let mut text = text.to_owned();
+    for (at, file) in files.iter().enumerate() {
+        let Some(name) = mention(&text, file) else { continue };
+        // Files that had the same name take one mention each.
+        let mut later = files[at + 1..].iter();
+        let shared = later.any(|next| mention(&text, next).as_ref() == Some(&name));
+        text = match shared {
+            true => text.replacen(&name, &write(file), 1),
+            false => text.replace(&name, &write(file)),
+        };
+    }
+    text
 }
 
 /// The text as it reads, without what tells a terminal how to show it.

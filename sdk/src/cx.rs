@@ -182,10 +182,28 @@ impl Cx {
         host::tell(Want::Reopens { with: None }, &[]);
     }
 
-    /// Starts the program again with a file, once it has left and the shell is back. None takes that
-    /// back.
-    pub fn at_prompt(&self, with: Option<AtPrompt>) {
-        host::tell(Want::AtPrompt { with }, &[]);
+    /// Starts the program again with a file, once it has left and the shell is back. False: `kr`
+    /// can't do that here, so don't make it leave. After it the next instance answers the wish, by
+    /// [`Cx::did`] and the number that the parcel has to have in it. Dropping its [`crate::Done`]
+    /// says nothing then.
+    pub async fn at_prompt(&self, with: AtPrompt) -> bool {
+        let person = with.person;
+        let yes = host::yes(Want::AtPrompt { with: Some(with) }).await.unwrap_or(false);
+        if yes {
+            HERE.with(|here| here.handed_on.set(Some(person)));
+        }
+        yes
+    }
+
+    /// It stays after all, and its wish is this instance's again.
+    pub fn stays(&self) {
+        HERE.with(|here| here.handed_on.set(None));
+        host::tell(Want::AtPrompt { with: None }, &[]);
+    }
+
+    /// The answer to a wish that the instance before this one left for it, see [`Cx::at_prompt`].
+    pub fn did(&self, person: u64, how: Did) {
+        host::tell(Want::Did { person, how }, &[]);
     }
 
     // ---- Messages that wait. `kr` owns them, so they outlive this plugin.

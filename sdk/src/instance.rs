@@ -140,6 +140,8 @@ pub(crate) struct Here {
     events: RefCell<Option<mpsc::UnboundedSender<Event>>>,
     /// The last Stop that the plugin said it is on.
     pub on_it: Cell<u64>,
+    /// The wish that the next instance answers.
+    pub handed_on: Cell<Option<u64>>,
     /// The plugin hasn't heard of the last change of the screen yet.
     drawn: Cell<bool>,
 }
@@ -260,7 +262,18 @@ pub(crate) fn happened(event: Told, tail: &[u8]) {
                 let waits = Waits { item, stands: api::Stands::Waits, message };
                 Change::Is(waits).make(&mut here.waits.borrow_mut());
             }
-            let done = Done { person: id, stops: matches!(wish, Wish::Stop), told: false };
+            let (done, did) = oneshot::channel();
+            let stops = matches!(wish, Wish::Stop);
+            crate::spawn(async move {
+                let how = match did.await {
+                    Ok(how) => how,
+                    Err(_) if HERE.with(|here| here.handed_on.get() == Some(id)) => return,
+                    // Nobody was at this Stop, so the host does it.
+                    Err(_) if stops && HERE.with(|here| here.on_it.get() < id) => Did::Plain,
+                    Err(_) => nobody_knows(),
+                };
+                host::tell(Want::Did { person: id, how }, &[]);
+            });
             let left = by.saturating_sub(now());
             let by = Instant::now() + Duration::from_millis(left);
             here.tell(Event::Person { id, by, wish, done });

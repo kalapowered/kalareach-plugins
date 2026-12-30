@@ -14,6 +14,13 @@ pub struct View {
 }
 
 impl View {
+    /// The whole of one screen, for a test.
+    pub fn of(screen: Screen) -> View {
+        let mut view = View::default();
+        view.draw(screen);
+        view
+    }
+
     /// Draws what changed over what was there.
     pub(crate) fn draw(&mut self, mut new: Screen) {
         let changed = std::mem::take(&mut new.rows);

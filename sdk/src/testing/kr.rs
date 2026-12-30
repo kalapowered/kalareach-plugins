@@ -789,6 +789,32 @@ impl Kr {
         self.native = None;
     }
 
+    /// The program has left, the shell is back and starts it again with the file of
+    /// [`Kr::at_prompt`], which is returned. The screen is empty.
+    ///
+    /// # Panics
+    /// If the plugin asked for no such thing.
+    #[track_caller]
+    pub fn starts_again(&mut self) -> Option<String> {
+        self.event(Event::Ended, &[]);
+        let AtPrompt { file, parcel, .. } = self.at_prompt.take().expect("nothing is to start");
+        let now = Instant::now();
+        self.native = Some(Native::in_a_test(self.plugin));
+        super::pass_to(now);
+        (self.keyboard, self.joined, self.saved) = (false, None, None);
+        self.alarms.clear();
+        self.todo.clear();
+        self.streams.clear();
+        self.screen.rows.clear();
+        self.processes.remove(&self.program.process.pid);
+        self.program.process.pid += 1;
+        self.program.process.args.extend(file.clone());
+        self.processes.insert(self.program.process.pid, self.program.process.clone());
+        self.program.parcel = Some(parcel);
+        self.begin();
+        file
+    }
+
     /// A file grows.
     pub fn append(&mut self, path: &str, bytes: impl AsRef<[u8]>) {
         self.files.entry(path.to_owned()).or_default().extend(bytes.as_ref());
@@ -1150,8 +1176,9 @@ impl Kr {
                 if let Some(AtPrompt { person, .. }) = &with {
                     assert!(self.wished.contains_key(person), "nobody wished {person}");
                 }
-                self.at_prompt = with;
-                self.reply(id, Reply::Done);
+                let can = with.is_none() || self.program.typed.is_some();
+                self.at_prompt = with.filter(|_| can);
+                self.reply(id, if can { Reply::Yes } else { Reply::No });
             }
             Want::Save { format } => {
                 assert!(tail.len() <= 1 << 20, "at most 1 MiB is kept, not {}", tail.len());
