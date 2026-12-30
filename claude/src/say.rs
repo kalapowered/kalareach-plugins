@@ -59,6 +59,11 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     if screen::command_prompt(&rows) {
         return Said::Occupied;
     }
+    // One key at the desk opens the list of conversations, whose prompt starts another one.
+    let name = screen::named(&rows).map(str::to_owned);
+    let here = |rows: &[String]| {
+        screen::input(rows) && !screen::list(rows) && screen::named(rows) == name.as_deref()
+    };
     let mut there = screen::prompt(&rows);
     let ours = screen.last.borrow().clone();
     // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and
@@ -73,24 +78,24 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         if !there.as_deref().is_some_and(empty) {
             return Said::Occupied;
         }
-        if !screen.press(b"\x13").await {
-            return Said::Cut;
+        if let Err(why) = screen.press_on(b"\x13", here).await {
+            return untyped(why);
         }
         sleep(Duration::from_millis(150)).await;
         there = screen::prompt(&screen.rows());
     }
     let mut aside = false;
     if clear {
-        if !screen.press(b"\x03").await {
-            return Said::Cut;
+        if let Err(why) = screen.press_on(b"\x03", here).await {
+            return untyped(why);
         }
         screen.until(DRAW, |rows| screen::prompt(rows) != there).await;
     } else if there.as_deref() != Some("❯") {
         // Whatever stands there is somebody's, or an example that Claude Code shows in an empty
         // prompt, where this key does nothing. Ctrl+S puts it aside, and Claude Code brings it
         // back after the message.
-        if !screen.press(b"\x13").await {
-            return Said::Cut;
+        if let Err(why) = screen.press_on(b"\x13", here).await {
+            return untyped(why);
         }
         sleep(Duration::from_millis(150)).await;
         let left = screen::prompt(&screen.rows());
@@ -106,7 +111,7 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     for file in files {
         // As a file that is dragged in, so that a picture is attached.
         let pasted = format!("\x1b[200~{} \x1b[201~", dragged(file));
-        if !screen.press(pasted.as_bytes()).await {
+        if screen.press_on(pasted.as_bytes(), here).await.is_err() {
             return Said::Cut;
         }
         sleep(Duration::from_millis(150)).await;
@@ -115,10 +120,11 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
     let unless = DIALOG.iter().filter(|dialog| !words.contains(*dialog));
     let unless = unless.map(|dialog| (*dialog).to_owned()).collect();
     // A line break is Ctrl+J, which starts a new line and sends nothing.
-    match screen.write(&words, unless).await {
+    match screen.write(&words, unless, here).await {
         Typed::Read => {}
         // Stopped, or held or forgotten meanwhile.
         Typed::No { why: Not::Stopped | Not::Late } if files.is_empty() => return Said::Stopped,
+        Typed::No { why: Not::Screen } if files.is_empty() => return Said::Held,
         Typed::Part { .. } => {
             // So that the box can be emptied of it, where nothing else stands there.
             sleep(Duration::from_millis(150)).await;
@@ -132,6 +138,11 @@ pub async fn message(screen: &Turn, text: &str, files: &[String], how: How) -> S
         _ => return Said::Cut,
     }
     enter(screen, &words, aside, now).await
+}
+
+/// What becomes of a message whose first key wasn't typed.
+fn untyped(why: Not) -> Said {
+    if why == Not::Screen { Said::Held } else { Said::Cut }
 }
 
 /// Sends what stands in the prompt, once these words are seen there. `aside`: a line of somebody's was

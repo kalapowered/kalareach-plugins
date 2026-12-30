@@ -6,7 +6,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, SessionState, What};
-use kr_plugin::api::{Did, Phones, Stands, Wish};
+use kr_plugin::api::{Did, Not, Phones, Stands, Typed, Wish};
 use kr_plugin::file_ref;
 use kr_plugin::time::Duration;
 use serde_json::json;
@@ -345,4 +345,23 @@ fn a_stop_holds_what_waits_behind_a_question() {
     scene.kr.say("And then say apple.");
     scene.kr.stop();
     assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Held)]);
+}
+
+/// One left arrow at the desk opens the list of conversations, whose prompt starts another one. It
+/// comes up here after the plugin has looked and before it types.
+#[test]
+fn nothing_is_typed_into_the_list_of_conversations() {
+    let mut scene = Scene::open("background");
+    scene.to("ready");
+    scene.kr.say("Say apple.");
+    scene.to("the left arrow");
+    scene.kr.next_typed(Typed::No { why: Not::Screen });
+    let wish = scene.kr.say("This is for the conversation.");
+    scene.to("the list");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    let did = scene.kr.did(wish);
+    assert!(
+        matches!(&did, Some(Did::No { text, .. }) if text.contains("list of conversations")),
+        "{did:?}"
+    );
 }

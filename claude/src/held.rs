@@ -383,9 +383,10 @@ impl Follow {
             };
             let stopped = match turn {
                 None => Stopped::Gone,
-                Some(screen) if closes => match screen.press(ESC).await {
-                    true => Stopped::Rests,
-                    false => Stopped::Gone,
+                // The person sees what it closes, maybe before we do.
+                Some(screen) if closes => match screen.press_on(ESC, |_| true).await {
+                    Ok(()) => Stopped::Rests,
+                    Err(_) => Stopped::Gone,
                 },
                 Some(screen) => match now_of(&me).await {
                     None => Stopped::Gone,

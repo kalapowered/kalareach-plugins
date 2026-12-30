@@ -185,7 +185,9 @@ impl Turn {
     /// Types keys for this Claude Code and nothing else, for what it shows now. False once it reads
     /// no more: what it hadn't read is gone then, and no shell behind it gets it.
     pub async fn press(&self, keys: &[u8]) -> bool {
-        self.press_on(keys, |_| true).await.is_ok()
+        // One key at the desk opens the list of conversations, where these mean something else.
+        let list = screen::list(&self.rows());
+        self.press_on(keys, |rows| screen::list(rows) == list).await.is_ok()
     }
 
     /// The same, as long as this is so. It is looked at once more in the step in which the key is
@@ -208,13 +210,22 @@ impl Turn {
         }
     }
 
-    /// Types words into the prompt that these rows show. A dialog that opens meanwhile ends it.
-    pub async fn write(&self, words: &str, unless: Vec<String>) -> Typed {
+    /// Types words into the prompt, as long as this is so. A dialog that opens meanwhile ends it.
+    pub async fn write(
+        &self,
+        words: &str,
+        unless: Vec<String>,
+        so: impl Fn(&[String]) -> bool,
+    ) -> Typed {
         let mut screens = self.cx.screens();
         let end = Instant::now() + STILL;
         loop {
             screens.mark_unchanged();
-            let only = self.stands(&self.rows());
+            let rows = self.rows();
+            if !so(&rows) {
+                return Typed::No { why: Not::Screen };
+            }
+            let only = self.stands(&rows);
             let unless = unless.clone();
             let how = Type { words: true, by_hand: true, only, unless, ..Type::default() };
             match self.type_as(words.as_bytes(), how).await {

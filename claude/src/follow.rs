@@ -1370,7 +1370,20 @@ impl Follow {
                     Some(Now { draft, idle, .. }) => {
                         let what = (text.as_str(), files.as_slice());
                         let how = How { draft, idle, now: send_now && !idle };
-                        say::did(held::type_told(&screen, &me, None, what, how).await)
+                        let said = held::type_told(&screen, &me, None, what, how).await;
+                        if said == say::Said::Held {
+                            // Something came up. A moment later it can be told what.
+                            let clear = |rows: &[String]| {
+                                screen::list(rows) || screen::dialog(rows).is_some()
+                            };
+                            screen.until(say::DRAW, clear).await;
+                        }
+                        match held::now_of(&me).await {
+                            Some(Now { elsewhere: Some(why), .. }) if said == say::Said::Held => {
+                                no(Why::NotNow, why)
+                            }
+                            _ => say::did(said),
+                        }
                     }
                     None => no(Why::Gone, "Claude Code isn't there any more."),
                 },
