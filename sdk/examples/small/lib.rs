@@ -10,13 +10,13 @@ use kr_plugin::api::{Did, Message, Only, Role, Type, Typed, Wish, call};
 use kr_plugin::fs::{Batch, Follow};
 use kr_plugin::sync::mpsc;
 use kr_plugin::time::{Duration, now, sleep, timeout};
-use kr_plugin::{Cx, Done, Event, Hook, Started, no, select, spawn};
+use kr_plugin::{Cx, Done, Event, Hook, Started, no, path, select, spawn};
 use serde_json::Value;
 
 kr_plugin::plugin!(manifest: "small.toml", start: start, call: call);
 
-/// Where the program writes what was said.
-const BOOK: &str = "/home/me/.small/book.jsonl";
+/// Where the program writes what was said, in the home folder.
+const BOOK: &str = ".small/book.jsonl";
 
 async fn start(started: Started) {
     let Started { cx, mut events, start, .. } = started;
@@ -25,7 +25,8 @@ async fn start(started: Started) {
         return;
     }
     let (lines, mut heard) = mpsc::unbounded_channel();
-    let reader = spawn(follow(lines));
+    let book = path::here().join(&start.host.home, BOOK);
+    let reader = spawn(follow(book, lines));
     loop {
         select! {
             batch = heard.recv() => match batch {
@@ -47,8 +48,8 @@ async fn start(started: Started) {
     reader.abort();
 }
 
-async fn follow(lines: mpsc::UnboundedSender<Batch>) {
-    let Ok(mut book) = Follow::new(BOOK).open().await else { return };
+async fn follow(book: String, lines: mpsc::UnboundedSender<Batch>) {
+    let Ok(mut book) = Follow::new(book).open().await else { return };
     while let Ok(Some(batch)) = book.next().await {
         if lines.send(batch).is_err() {
             return;
