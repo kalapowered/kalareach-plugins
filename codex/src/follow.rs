@@ -13,18 +13,21 @@ use crate::sandbox::{self, Missing};
 use crate::shared::Shared;
 use crate::waiting::{Answered, For};
 use crate::{menus, plain};
-use kr_plugin::api::Program;
 use kr_plugin::api::talk::{AskWhat, SessionState, What};
+use kr_plugin::api::{Program, Stands};
 use kr_plugin::sync::mpsc;
 use kr_plugin::task::{AbortOnDropHandle, JoinSet};
 use kr_plugin::time::{Duration, Instant, now, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Started, spawn};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// How long the asks have to say how they ended, when Codex has.
 const LAST_WORDS: Duration = Duration::from_secs(1);
+
+const NO_MORE: &str = "KalaReach can't show this conversation any more. Codex keeps running: go on \
+    in Terminal.";
 
 /// What our own tasks bring back.
 pub enum News {
@@ -93,14 +96,18 @@ pub struct Follow {
 /// Runs until Codex has ended.
 pub async fn run(started: Started, program: &Program) {
     let Started { cx, mut events, .. } = started;
-    if program.process.stand_in && !follow(&cx, &mut events).await {
-        return;
+    let says = match program.process.stand_in {
+        true => follow(&cx, &mut events).await,
+        false => Some(""),
+    };
+    if let Some(says) = says {
+        plain::run(&cx, &mut events, program, says).await;
     }
-    plain::run(&cx, &mut events, program).await;
 }
 
-/// False once Codex has ended, and true if only its screen can be followed from now on.
-async fn follow(cx: &Cx, events: &mut Events) -> bool {
+/// Nothing once Codex has ended. If only its screen can be followed from now on, what a phone shows
+/// below that.
+async fn follow(cx: &Cx, events: &mut Events) -> Option<&'static str> {
     let (news, mut inbox) = mpsc::unbounded_channel();
     let (told, tells) = mpsc::unbounded_channel();
     let (hears, mut heard) = mpsc::unbounded_channel();
@@ -115,14 +122,20 @@ async fn follow(cx: &Cx, events: &mut Events) -> bool {
                 Some(Event::Person { id, by, wish, done }) => acts.take(id, by, wish, done),
                 // `kr` forgets how to open it again when another program takes its place.
                 Some(Event::Front) if follow.said => follow.goes_on(),
-                Some(Event::Ended) | None => break false,
+                Some(Event::Ended) | None => break None,
                 Some(_) => {}
             },
             Some(heard) = heard.recv() => match heard {
                 Heard::Said(line) => follow.up(&line),
                 Heard::Lost => follow.lost(),
                 // Plain Codex runs. `kr codex` can stay as the program in front, as on Windows.
-                Heard::Plain => break true,
+                Heard::Plain => {
+                    if follow.thread.is_none() {
+                        break Some("");
+                    }
+                    follow.sees_no_more();
+                    break Some(NO_MORE);
+                }
             },
             Some(news) = inbox.recv() => follow.news(news),
             () = at(follow.flush) => follow.flush(),
@@ -134,7 +147,7 @@ async fn follow(cx: &Cx, events: &mut Events) -> bool {
             Some(_) = follow.tasks.join_next() => continue,
         }
         if follow.look_at_the_screen() {
-            break true;
+            break Some("");
         }
     };
     follow.lost();
@@ -227,6 +240,27 @@ impl Follow {
         self.shared.disconnected();
         self.desk.clear();
         self.loading = None;
+    }
+
+    /// Our part in the terminal failed in the middle of a conversation, and plain Codex goes on with
+    /// it. What ran on that server ended with it, and a phone rings for that as for any turn.
+    fn sees_no_more(&mut self) {
+        for mut item in std::mem::take(&mut self.going).into_values() {
+            item["status"] = "interrupted".into();
+            self.show(&item, true);
+        }
+        // Nobody sends these now. One that was on its way may have arrived. An app from before shows
+        // a held message as one that waits.
+        if self.cx.shows_held() {
+            let waits = self.cx.all_waiting().into_iter().filter(|one| one.stands == Stands::Waits);
+            waits.for_each(|one| self.cx.hold(&one.item));
+        }
+        if self.since.is_none() {
+            return self.note(NO_MORE.to_owned(), true);
+        }
+        let turn = self.shared.state().thread.as_ref().and_then(|thread| thread.turn.clone());
+        let error = json!({ "message": NO_MORE });
+        self.turn_over(&json!({ "id": turn, "status": "failed", "error": error }));
     }
 
     fn later(&mut self, message: Value) {

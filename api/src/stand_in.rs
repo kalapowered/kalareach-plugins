@@ -9,7 +9,8 @@
 //! signals on and gives the exit code. If the module is missing, fails, or hasn't said [`Act::Go`]
 //! within 10 seconds, the host becomes the plain program with the arguments as the person gave
 //! them, once. The module can ask for the same with [`Act::Plain`] until its first [`Act::Later`].
-//! After that a failure ends the screen, puts the terminal back and says how to go on.
+//! After that a failure ends what runs here, puts the terminal back and becomes the plain program with
+//! the words that open the same conversation, or says how to go on where there are none.
 //!
 //! It never comes to a module at all when the manifest already says that the words only print
 //! something, outside a session, without a terminal, or while KalaReach is off.
@@ -121,7 +122,16 @@ pub enum Act {
     /// From the first one on, the plain program can't have the person's words any more, because they
     /// may have been said. So send it before you pass on anything that can carry them, with `None`
     /// while there is nothing to go on with.
-    Later { text: Option<String> },
+    ///
+    /// `args`: with these words the plain program goes on with that conversation by itself, or with
+    /// none while there is none. Should this module fail, the host becomes it at once, in the same
+    /// terminal, so that a fault here never takes the person's work away. They say nothing that was
+    /// said before, and allow it no more than it was allowed.
+    Later {
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args: Option<Vec<String>>,
+    },
     /// The tail, one line of JSON, to the instance that follows this program in the main process. On
     /// the socket `run/<plugin>/<group>` there is nothing around it. What was told before the end
     /// still arrives, for at most 2 seconds.

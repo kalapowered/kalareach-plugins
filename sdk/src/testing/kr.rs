@@ -158,6 +158,8 @@ pub struct Kr {
     may_print: HashSet<String>,
     streams: BTreeMap<u64, Stream>,
     joined: Option<u64>,
+    /// The plain program runs in the place of its stand-in.
+    plainly: bool,
     /// The stand-in has said how to go on by hand, so it can't become the plain program any more.
     later: bool,
     /// The requests that started its server and its screen last.
@@ -320,6 +322,7 @@ impl Kr {
             may_print: HashSet::new(),
             streams: BTreeMap::new(),
             joined: None,
+            plainly: false,
             screen_is: None,
             main_is: None,
             hooks: Vec::new(),
@@ -886,6 +889,12 @@ impl Kr {
         self.settle();
     }
 
+    /// The stand-in fails, and the same process is the plain program from now on.
+    pub fn plain_takes_over(&mut self) {
+        self.plainly = true;
+        self.stand_in_leaves();
+    }
+
     /// What comes of the next thing that is typed. The program doesn't get it, unless it is `Read`.
     pub fn next_typed(&mut self, typed: Typed) {
         self.next_typed.push_back(typed);
@@ -1368,6 +1377,7 @@ impl Kr {
                 }
                 None => self.fail(id, Error::NotSent, "nobody listens there"),
             },
+            Want::Join if self.plainly => self.fail(id, Error::Gone, "nothing stands in for it"),
             Want::Join => {
                 let stream = self.open(id, 0, Stream::said(Vec::new(), None));
                 self.joined = Some(stream);

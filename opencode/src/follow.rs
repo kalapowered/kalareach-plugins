@@ -14,13 +14,13 @@ use crate::screen;
 use crate::shared::{Shared, Stop};
 use crate::turns::Turns;
 use kr_plugin::api::talk::What;
-use kr_plugin::api::{Card, Made, Program};
+use kr_plugin::api::{Card, Made, Program, Stands};
 use kr_plugin::sync::mpsc;
 use kr_plugin::task::{AbortHandle, AbortOnDropHandle, JoinSet};
 use kr_plugin::text::dialog_keys;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
 use kr_plugin::{Cx, Event, Started, spawn};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -145,7 +145,10 @@ async fn follow(
                 }
                 Heard::Said(up) => follow.up(up),
                 Heard::Lost => follow.lost(),
-                Heard::Gone => break true,
+                Heard::Gone => {
+                    follow.sees_no_more();
+                    break true;
+                }
             },
             Some(news) = inbox.recv() => follow.news(news),
             Some(session) = shown.recv() => follow.screen(session),
@@ -272,6 +275,30 @@ impl Follow {
         self.cx.line("");
         let again = "OpenCode runs without KalaReach's view this time. Starting it again may help.";
         self.note_start(other.unwrap_or(again));
+    }
+
+    /// Our part in the terminal failed in the middle of a conversation, and plain OpenCode goes on
+    /// with it. What ran on that server ended with it, and a phone rings for that as for any turn.
+    fn sees_no_more(&mut self) {
+        let Some(session) = self.shared.session() else { return };
+        self.cut_off();
+        // Nobody sends these now. One that was on its way may have arrived. An app from before shows
+        // a held message as one that waits.
+        if self.cx.shows_held() {
+            let waits = self.cx.all_waiting().into_iter().filter(|one| one.stands == Stands::Waits);
+            waits.for_each(|one| self.cx.hold(&one.item));
+        }
+        let text = "KalaReach can't show this conversation any more. OpenCode keeps running: go on \
+            in Terminal.";
+        let what = What::Note { text: text.to_owned(), bad: true };
+        self.cx.put(format!("no-more-{}", self.turns.instance), what);
+        if self.shared.state().working() {
+            let kind = "session.execution.failed";
+            self.shared.state().busy.clear();
+            text.clone_into(&mut self.words);
+            self.turn(kind);
+            self.turns.event(kind, &json!({ "sessionID": session }));
+        }
     }
 
     /// The one in the terminal is gone.

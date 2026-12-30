@@ -31,7 +31,7 @@ pub async fn run(about: StandIn, home: Option<&str>, mut events: Events) {
         },
     };
     let current = resume_cwd.as_deref() == Some("current");
-    let mut relay = Relay::new(&about, !plan.folder && !current);
+    let mut relay = Relay::new(&about, &plan, !plan.folder && !current);
     let serve = Act::Serve {
         args: [vec!["app-server".to_owned()], plan.server.clone()].concat(),
         set: BTreeMap::new(),

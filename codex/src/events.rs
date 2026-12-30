@@ -87,7 +87,7 @@ impl Follow {
         self.publish();
     }
 
-    fn turn_over(&mut self, turn: &Value) {
+    pub fn turn_over(&mut self, turn: &Value) {
         let id = turn["id"].as_str();
         let (replaced, now) = {
             let mut state = self.shared.state();

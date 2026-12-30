@@ -2,8 +2,8 @@
 
 //! Codex followed in the main process. The test is `kr codex` with the server behind it.
 
-use kr_plugin::api::talk::{Answer, AskWhat, DetailIs, FileRef, SessionState, What};
-use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
+use kr_plugin::api::talk::{Answer, AskWhat, DetailIs, FileRef, RunState, SessionState, What};
+use kr_plugin::api::{Did, Phones, Shown, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -658,4 +658,50 @@ fn the_files_of_a_conversation_that_is_opened_again_stand_below_their_turns() {
     codex.kr.until("the history is in", |kr| kr.items.len() > 2);
     let ids: Vec<_> = codex.kr.items.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["m1", "m2", "made-t2-0"], "only at the last turn that names it");
+}
+
+/// The notes that a phone shows as something wrong.
+fn wrong(kr: &Kr) -> Vec<&str> {
+    let of = |(_, what): &'_ (String, What)| matches!(what, What::Note { bad: true, .. });
+    let notes = kr.items.iter().filter(|item| of(item));
+    notes
+        .filter_map(
+            |(_, what)| if let What::Note { text, .. } = what { Some(&**text) } else { None },
+        )
+        .collect()
+}
+
+#[test]
+fn a_phone_hears_that_plain_codex_goes_on_after_a_fault_of_ours() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let running = json!({ "type": "commandExecution", "id": "c1", "command": "sleep 60",
+        "status": "inProgress", "aggregatedOutput": null });
+    codex.item("item/started", "t1", running);
+    assert!(matches!(codex.kr.shows.state, Some(SessionState::Working { .. })));
+    codex.kr.plain_takes_over();
+    codex.kr.pass(Duration::from_secs(3));
+    let words = "KalaReach can't show this conversation any more. Codex keeps running: go on in \
+        Terminal.";
+    assert_eq!(wrong(&codex.kr), [words]);
+    // Nothing looks as if it still ran, and the screen comes up in its place.
+    let state = codex.kr.shows.state;
+    assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
+    assert!(matches!(codex.kr.item("c1"), Some(What::Ran(ran)) if ran.state == RunState::Stopped));
+    assert_eq!(codex.kr.shows.line.as_deref(), Some(words), "the push says it");
+    let below = codex.kr.shows.screen.as_ref();
+    assert!(matches!(below, Some(Shown::Rows { status, .. }) if status == words));
+}
+
+#[test]
+fn a_codex_that_was_quit_leaves_no_word_of_a_fault() {
+    let mut codex = Codex::opened();
+    codex.kr.stand_in_leaves();
+    codex.kr.pass(Duration::from_secs(3));
+    assert!(wrong(&codex.kr).is_empty());
+    // Before there was a conversation, nothing is lost.
+    let mut codex = Codex::new();
+    codex.kr.plain_takes_over();
+    codex.kr.pass(Duration::from_secs(3));
+    assert!(wrong(&codex.kr).is_empty());
 }

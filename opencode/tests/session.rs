@@ -4,7 +4,7 @@
 
 mod server;
 
-use kr_plugin::api::talk::{Answer, AskWhat, SessionState, What};
+use kr_plugin::api::talk::{Answer, AskWhat, RunState, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -483,4 +483,35 @@ fn words_with_a_refusal_that_got_nowhere_come_back() {
     assert_eq!(kr.waits.len(), 1);
     assert_eq!(kr.waits[0].message.said.text, "use the other folder");
     assert_eq!(kr.waits[0].stands, Stands::Held);
+}
+
+#[test]
+fn a_phone_hears_that_plain_opencode_goes_on_after_a_fault_of_ours() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let call = json!({ "id": "c1", "name": "shell", "assistantMessageID": "m1" });
+    event(&mut kr, "session.tool.input.started", call);
+    let input =
+        json!({ "id": "c1", "input": { "command": "sleep 60" }, "assistantMessageID": "m1" });
+    event(&mut kr, "session.tool.called", input);
+    assert!(matches!(kr.shows.state, Some(SessionState::Working { .. })));
+    kr.plain_takes_over();
+    kr.pass(Duration::from_secs(3));
+    let words = "KalaReach can't show this conversation any more. OpenCode keeps running: go on in \
+        Terminal.";
+    let notes = kr
+        .items
+        .iter()
+        .filter(|(_, what)| matches!(what, What::Note { text, bad: true } if text == words));
+    assert_eq!(notes.count(), 1);
+    // Nothing looks as if it still ran.
+    let state = kr.shows.state;
+    assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
+    assert_eq!(kr.shows.line.as_deref(), Some(words), "the push says it");
+    let ran = kr.items.iter().find_map(|(_, what)| match what {
+        What::Ran(ran) => Some(ran.state),
+        _ => None,
+    });
+    assert_eq!(ran, Some(RunState::Stopped));
 }

@@ -98,6 +98,18 @@ impl Follow {
         }
     }
 
+    /// Whatever runs has ended with its server, which says nothing of it any more.
+    pub fn cut_off(&mut self) {
+        let calls: Vec<_> =
+            self.calls.iter().map(|(id, call)| (id.clone(), call.row.clone())).collect();
+        for (id, row) in calls {
+            let printed = self.shared.state().outputs.remove(&row).unwrap_or_default();
+            let content = json!([{ "type": "text", "text": printed }]);
+            self.show(&id, "error", &content, &json!({ "type": "aborted" }));
+        }
+        self.calls.clear();
+    }
+
     pub fn ended(&mut self, data: &Value, status: &str) {
         let id = data["id"].as_str().unwrap_or_default();
         let Some(call) = self.calls.get_mut(id) else { return };

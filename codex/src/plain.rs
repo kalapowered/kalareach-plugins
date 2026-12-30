@@ -55,6 +55,7 @@ impl Now {
 
 struct Plain {
     cx: Cx,
+    says: &'static str,
     state: RefCell<State>,
     typing: kr_plugin::sync::Mutex<()>,
 }
@@ -70,8 +71,8 @@ struct State {
     left: Option<(String, u64)>,
 }
 
-/// Runs until it has ended.
-pub async fn run(cx: &Cx, events: &mut Events, program: &Program) {
+/// Runs until it has ended. `says`: what a phone shows below its screen.
+pub async fn run(cx: &Cx, events: &mut Events, program: &Program, says: &'static str) {
     if let Some(option) = args::alone_for(&program.process.args) {
         // It says nothing of this itself, and a phone would take its silence for idleness.
         let text = format!(
@@ -85,6 +86,7 @@ pub async fn run(cx: &Cx, events: &mut Events, program: &Program) {
     cx.takes_files(true);
     let plain = Rc::new(Plain {
         cx: cx.clone(),
+        says,
         state: RefCell::default(),
         typing: kr_plugin::sync::Mutex::new(()),
     });
@@ -119,7 +121,7 @@ impl Plain {
                 cursor: false,
                 wraps: true,
                 title: String::new(),
-                status: String::new(),
+                status: self.says.to_owned(),
             });
         }
         state.up |= menus::is_up(&rows, cursor_row(&view));

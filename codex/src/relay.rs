@@ -6,7 +6,9 @@
 //!
 //! Ids are kept as the JSON that they are: `7`, `"kr-1"`.
 
+use crate::args::Plan;
 use crate::link::{Down, Thread, Up};
+use crate::palette;
 use crate::settings::{self, QUESTIONS};
 use kr_plugin::api::Want;
 use kr_plugin::stand_in::{Act, Happened, Side, StandIn, tell};
@@ -120,13 +122,18 @@ pub struct Relay {
     folder: String,
     /// `kr` knows that plain Codex can't take our place any more.
     no_way_back: bool,
+    /// The person's options, for a new conversation and for an old one.
+    options: Vec<String>,
+    kept: Vec<String>,
+    /// What there is to go on with.
+    conversation: Option<String>,
     /// The person chose no folder, so a conversation that was saved with another one keeps it.
     keep_saved_folder: bool,
     news: Vec<News>,
 }
 
 impl Relay {
-    pub fn new(about: &StandIn, keep_saved_folder: bool) -> Relay {
+    pub fn new(about: &StandIn, plan: &Plan, keep_saved_folder: bool) -> Relay {
         Relay {
             screen: None,
             main: None,
@@ -145,6 +152,9 @@ impl Relay {
             instance: random::hex(8),
             folder: about.folder.clone(),
             no_way_back: false,
+            options: plan.options.clone(),
+            kept: plan.kept.clone(),
+            conversation: None,
             keep_saved_folder,
             news: Vec::new(),
         }
@@ -439,7 +449,6 @@ impl Relay {
             .and_then(|turn| turn["id"].as_str())
             .map(str::to_owned)
             .or_else(|| self.turns.get(id).cloned());
-        self.conversation(resumed.then(|| id.to_owned()));
         let mut settings = result.as_object().cloned().unwrap_or_default();
         settings.remove("thread");
         settings.insert("name".into(), thread["name"].clone());
@@ -447,6 +456,7 @@ impl Relay {
             self.thread.replace(Thread { id: id.to_owned(), turn, settings: settings.into() });
         self.others.extend(before);
         self.others.retain(|thread| thread.id != id);
+        self.conversation(resumed.then(|| id.to_owned()));
         self.tell(&Up::Thread { thread: self.thread.clone() });
     }
 
@@ -460,8 +470,21 @@ impl Relay {
     /// The screen can say the person's words from now on, so `kr` has to know that first.
     fn conversation(&mut self, id: Option<String>) {
         self.no_way_back = true;
-        tell(Act::Later { text: id.as_deref().map(go_on_later) }, &[]);
+        self.conversation.clone_from(&id);
+        self.say_how_to_go_on();
         self.news.push(News::Conversation(id));
+    }
+
+    /// Should we fail, plain Codex goes on with the conversation, and with the permissions that it
+    /// has at that moment.
+    fn say_how_to_go_on(&self) {
+        let id = self.conversation.as_deref();
+        let now = self.thread.as_ref().map(|thread| palette::permission_words(&thread.settings));
+        let now = now.unwrap_or_default();
+        let options = if id.is_none() && now.is_empty() { &self.options } else { &self.kept };
+        let mut args = [options.clone(), now].concat();
+        args.extend(id.into_iter().flat_map(|id| ["resume".to_owned(), id.to_owned()]));
+        tell(Act::Later { text: id.map(go_on_later), args: Some(args) }, &[]);
     }
 
     /// Keeps up with the conversation on the screen.
@@ -509,6 +532,9 @@ impl Relay {
                 for (key, value) in new {
                     thread.settings[key] = value.clone();
                 }
+            }
+            if self.no_way_back {
+                self.say_how_to_go_on();
             }
         }
         let Some(thread) = &mut self.thread else { return };

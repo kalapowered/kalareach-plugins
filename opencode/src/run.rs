@@ -284,11 +284,15 @@ impl Run {
                     Next::End { code, told } => return self.end(code, told).await,
                 }
             };
-            words.clone_from(&self.plan.again);
-            words.extend(["--session".to_owned(), session.clone()]);
+            words = self.words_for(&session);
             // So that going back from it to the one before counts as a change.
             self.on_screen(&session, true);
         }
+    }
+
+    /// The words that open this conversation, also in a plain OpenCode should we fail.
+    fn words_for(&self, session: &str) -> Vec<String> {
+        [self.plan.again.clone(), vec!["--session".to_owned(), session.to_owned()]].concat()
     }
 
     /// Starts the server again after it ended by itself, a few times a minute at most. The person
@@ -350,7 +354,8 @@ impl Run {
         if screens {
             if !std::mem::replace(&mut self.seen, true) {
                 // From here on the person's words may have been said.
-                tell(Act::Later { text: None }, &[]);
+                let args = Some(self.plan.again.clone());
+                tell(Act::Later { text: None, args }, &[]);
             }
             if let Some((session, said)) = self.requests.on_screen(method, path) {
                 self.on_screen(session, said);
@@ -380,7 +385,8 @@ impl Run {
         if new {
             self.shows = Some(session.to_owned());
             let text = format!("To go on with it, run: opencode --session {session}");
-            tell(Act::Later { text: Some(text) }, &[]);
+            let args = Some(self.words_for(session));
+            tell(Act::Later { text: Some(text), args }, &[]);
         }
         if new || said {
             self.tell(&Up::Screen { session: session.to_owned() });

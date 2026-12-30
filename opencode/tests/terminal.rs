@@ -78,7 +78,7 @@ fn a_screen_starts_on_a_server_of_its_own_and_leaves_nothing() {
 
     asks(&mut kr, 1, "GET /api/event", false);
     let said: Vec<_> = kr.acts.iter().map(|(act, _)| act).rev().take(2).collect();
-    assert!(matches!(said[..], [Act::Let { head: 1, .. }, Act::Later { text: None }]));
+    assert!(matches!(said[..], [Act::Let { head: 1, .. }, Act::Later { text: None, .. }]));
 
     // Work waits until the conversation has our instruction.
     asks(&mut kr, 2, "POST /api/session/ses_1/prompt", false);
@@ -233,4 +233,21 @@ fn it_goes_when_kr_does() {
     };
     leaves(drawn(&server::new(), &[]).0);
     leaves(typed(&server::new(), &[]));
+}
+
+#[test]
+fn plain_opencode_would_go_on_without_the_words_that_were_said() {
+    let (mut kr, _) = drawn(&server::new(), &["--model", "a/b", "--prompt", "hi"]);
+    let goes_on = |kr: &Kr| {
+        kr.acts.iter().rev().find_map(|(act, _)| match act {
+            Act::Later { args, .. } => args.clone(),
+            _ => None,
+        })
+    };
+    assert_eq!(goes_on(&kr), None, "until then it gets the words as they are");
+    // The first words may be under way, and no conversation is known.
+    asks(&mut kr, 1, "GET /api/event", false);
+    assert_eq!(goes_on(&kr).unwrap(), ["--model", "a/b"]);
+    asks(&mut kr, 2, "POST /api/session/ses_1/prompt", false);
+    assert_eq!(goes_on(&kr).unwrap(), ["--model", "a/b", "--session", "ses_1"]);
 }

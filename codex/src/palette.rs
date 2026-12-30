@@ -219,6 +219,23 @@ fn permission(settings: &Value) -> Option<&'static str> {
     found.map(|(id, ..)| *id)
 }
 
+/// The same as words for `codex`. Empty where the settings are something else than Codex's menu has:
+/// a conversation that is opened again keeps those that its last turn had.
+pub fn permission_words(settings: &Value) -> Vec<String> {
+    let now = permission(settings);
+    let Some((.., policy, profile, by)) = PERMISSIONS.iter().find(|(id, ..)| Some(*id) == now)
+    else {
+        return Vec::new();
+    };
+    let sandbox = match *profile {
+        ":read-only" => "read-only",
+        ":workspace" => "workspace-write",
+        _ => "danger-full-access",
+    };
+    let by = format!("approvals_reviewer=\"{by}\"");
+    ["-a", policy, "-s", sandbox, "-c", &by].map(str::to_owned).to_vec()
+}
+
 /// The settings to send for a button that changes one.
 pub fn change(command: &str, value: &str, settings: &Value) -> Option<Value> {
     Some(match command {

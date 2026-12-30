@@ -313,11 +313,56 @@ fn plain_codex_never_says_the_words_a_second_time() {
     acts(&mut kr);
     kr.message(Side::Screen, &json!({ "id": 1, "method": "turn/start", "params": {} }));
     let first = acts(&mut kr);
-    assert!(matches!(first[0].0, Act::Later { text: None }), "{first:?}");
+    let later =
+        matches!(&first[0].0, Act::Later { text: None, args: Some(args) } if args.is_empty());
+    assert!(later, "{first:?}");
     kr.side_ends(Side::Server, 1);
     let last = acts(&mut kr);
     assert!(last.iter().any(|(act, _)| matches!(act, Act::Leave { code: 1, .. })));
     assert!(!last.iter().any(|(act, _)| matches!(act, Act::Plain)));
+}
+
+/// The words with which plain Codex would go on.
+fn goes_on(acts: &[(Act, Vec<u8>)]) -> Option<String> {
+    let of = |(act, _): &(Act, Vec<u8>)| match act {
+        Act::Later { args, .. } => args.as_ref().map(|args| args.join(" ")),
+        _ => None,
+    };
+    acts.iter().rev().find_map(of)
+}
+
+#[test]
+fn plain_codex_would_go_on_with_what_the_conversation_may_do_now() {
+    let (mut kr, screen) = running(&["-m", "m", "-s", "read-only", "fix it"]);
+    opens(&mut kr, screen, "th-1");
+    kr.message(Side::Screen, &json!({ "id": 2, "method": "turn/start", "params": {} }));
+    // Until the conversation has begun there is nothing to resume, and no words are said again.
+    let begun = json!({ "threadId": "th-1", "turn": { "id": "t-1" } });
+    kr.message(Side::Server, &json!({ "method": "turn/started", "params": begun }));
+    assert_eq!(goes_on(&acts(&mut kr)).as_deref(), Some("-m m resume th-1"));
+    let settings = |policy: &str, sandbox: &str, by: &str| {
+        json!({ "threadId": "th-1", "threadSettings": { "approvalPolicy": policy,
+            "sandboxPolicy": { "type": sandbox }, "approvalsReviewer": by } })
+    };
+    let method = "thread/settings/updated";
+    for (policy, sandbox, by, words) in [
+        ("on-request", "readOnly", "user", "-a on-request -s read-only"),
+        ("on-request", "workspaceWrite", "auto_review", "-a on-request -s workspace-write"),
+        ("never", "dangerFullAccess", "user", "-a never -s danger-full-access"),
+    ] {
+        kr.message(
+            Side::Server,
+            &json!({ "method": method, "params": settings(policy, sandbox, by) }),
+        );
+        let whole = format!("-m m {words} -c approvals_reviewer=\"{by}\" resume th-1");
+        assert_eq!(goes_on(&acts(&mut kr)), Some(whole));
+    }
+    // None of the four, which Codex has saved with the conversation.
+    kr.message(
+        Side::Server,
+        &json!({ "method": method, "params": settings("untrusted", "readOnly", "user") }),
+    );
+    assert_eq!(goes_on(&acts(&mut kr)).as_deref(), Some("-m m resume th-1"));
 }
 
 #[test]
