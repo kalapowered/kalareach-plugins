@@ -91,17 +91,18 @@ pub fn card(view: &View, waits: &str) -> Option<Card> {
     let dialog = dialog(&screen);
     let first = screen.len() - dialog.len();
     let rows = marked(dialog);
-    let numbers = (first..).zip(dialog).filter(|(_, row)| !row.trim().is_empty());
     let mut card = Card {
         picture: view.picture(),
-        rows: numbers.filter_map(|(at, _)| u16::try_from(at).ok()).collect(),
-        says: if rows == dialog { Vec::new() } else { shown(&rows) },
+        // The empty ones too: words that come up in one of them make it another question, and only
+        // these rows are compared before a key goes in.
+        rows: (first..screen.len()).filter_map(|at| u16::try_from(at).ok()).collect(),
+        says: shown(&rows),
         text: waits.to_owned(),
         keys: dialog_keys(&rows),
         types: BTreeMap::new(),
         only_back: !top_in_view(&screen) || only_back(&screen),
     };
-    if card.rows.is_empty() {
+    if card.says.is_empty() {
         return None;
     }
     if let Some(ours) = sign_in(&rows) {

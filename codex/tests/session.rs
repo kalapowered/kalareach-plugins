@@ -594,6 +594,8 @@ fn what_nobody_of_ours_can_answer_is_a_card_with_the_screen() {
     codex.kr.change(|screen| screen.cursor_shown = false);
     let card = codex.kr.card.clone().expect("a card");
     assert!(["1", "2", "esc"].iter().all(|key| card.keys.iter().any(|one| one == key)));
+    assert!(card.rows.contains(&4) && card.rows.contains(&7), "its empty rows are compared too");
+    assert!(card.says.iter().all(|row| !row.trim().is_empty()), "and aren't shown");
     codex.kr.draw("› Ask Codex to do anything\n\n  gpt high · /w");
     codex.kr.change(|screen| screen.cursor_shown = true);
     assert!(codex.kr.card.is_none());
