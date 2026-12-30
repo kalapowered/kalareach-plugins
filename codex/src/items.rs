@@ -42,10 +42,11 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 },
                 str::to_owned,
             );
-            Some(tool(title, detail, state(&item["status"]), &output, item))
+            Some(tool("", title, detail, state(&item["status"]), &output, item))
         }
         "dynamicToolCall" => {
-            Some(tool(text("tool"), brief(&item["arguments"]), state(&item["status"]), "", item))
+            let (title, detail) = (text("tool"), brief(&item["arguments"]));
+            Some(tool("", title, detail, state(&item["status"]), "", item))
         }
         "webSearch" => {
             let query = item["query"].as_str().filter(|query| !query.is_empty());
@@ -54,7 +55,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 |query| format!("Search the web: {query}"),
             );
             let state = if done { RunState::Good } else { RunState::Running };
-            Some(tool(title, String::new(), state, "", item))
+            Some(tool("web", title, String::new(), state, "", item))
         }
         "imageView" => Some(What::File { file: file_ref(text("path")) }),
         "imageGeneration" => {
@@ -68,7 +69,8 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 "interrupted" => RunState::Stopped,
                 _ => RunState::Good,
             };
-            Some(tool(format!("Helper {name}: {kind}"), String::new(), state, "", item))
+            let title = format!("Helper {name}: {kind}");
+            Some(tool("", title, String::new(), state, "", item))
         }
         "collabAgentToolCall" => {
             let title = match text("tool").as_str() {
@@ -79,7 +81,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 _ => "Work with a helper",
             };
             let detail = text("prompt");
-            Some(tool(title.to_owned(), detail, state(&item["status"]), "", item))
+            Some(tool("", title.to_owned(), detail, state(&item["status"]), "", item))
         }
         "contextCompaction" => done.then(|| What::Note {
             text: "Codex summarised the conversation to make room.".into(),
@@ -131,7 +133,14 @@ fn state(status: &Value) -> RunState {
     }
 }
 
-fn tool(title: String, detail: String, state: RunState, output: &str, item: &Value) -> What {
+fn tool(
+    icon: &str,
+    title: String,
+    detail: String,
+    state: RunState,
+    output: &str,
+    item: &Value,
+) -> What {
     let (output, more) = output::end(output);
     What::Ran(Ran {
         title,
@@ -142,6 +151,7 @@ fn tool(title: String, detail: String, state: RunState, output: &str, item: &Val
         exit: None,
         took: item["durationMs"].as_u64(),
         folder: None,
+        icon: icon.to_owned(),
     })
 }
 
@@ -167,9 +177,9 @@ fn command(item: &Value, folder: &str) -> What {
         (state, _) => state,
     };
     let (output, more) = output::end(item["aggregatedOutput"].as_str().unwrap_or_default());
-    let (title, detail) = match explored(&item["commandActions"]) {
-        Some(explored) => (explored, line),
-        None => headline(&line),
+    let (icon, (title, detail)) = match explored(&item["commandActions"]) {
+        Some((icon, explored)) => (icon, (explored, line)),
+        None => ("command", headline(&line)),
     };
     let cwd = item["cwd"].as_str().filter(|cwd| *cwd != folder);
     What::Ran(Ran {
@@ -181,6 +191,7 @@ fn command(item: &Value, folder: &str) -> What {
         exit,
         took: item["durationMs"].as_u64(),
         folder: cwd.map(str::to_owned),
+        icon: icon.to_owned(),
     })
 }
 
@@ -196,8 +207,8 @@ pub fn headline(command: &str) -> (String, String) {
     }
 }
 
-/// "Read a.rs, b.rs" for a command that only looks around.
-fn explored(actions: &Value) -> Option<String> {
+/// "Read a.rs, b.rs" for a command that only looks around, with its picture before it.
+fn explored(actions: &Value) -> Option<(&'static str, String)> {
     let actions = actions.as_array().filter(|actions| !actions.is_empty())?;
     let mut read = Vec::new();
     let mut other = Vec::new();
@@ -206,23 +217,28 @@ fn explored(actions: &Value) -> Option<String> {
         match action["type"].as_str()? {
             "read" => read.push(action["name"].as_str()?.to_owned()),
             "listFiles" => {
-                other.push(path.map_or("List files".to_owned(), |path| format!("List {path}")))
+                let list = path.map_or("List files".to_owned(), |path| format!("List {path}"));
+                other.push(("folder", list));
             }
             "search" => {
                 let query = action["query"].as_str()?;
-                other.push(match path {
+                let search = match path {
                     Some(path) => format!("Search {path} for {query}"),
                     None => format!("Search for {query}"),
-                });
+                };
+                other.push(("search", search));
             }
             _ => return None,
         }
     }
     if !read.is_empty() {
         read.dedup();
-        other.insert(0, format!("Read {}", read.join(", ")));
+        other.insert(0, ("file", format!("Read {}", read.join(", "))));
     }
-    Some(other.join(", "))
+    // The picture is that of the first.
+    let (icon, _) = other[0];
+    let all: Vec<String> = other.into_iter().map(|(_, one)| one).collect();
+    Some((icon, all.join(", ")))
 }
 
 /// The command inside `/bin/zsh -lc '...'`, or on Windows `pwsh.exe -Command '...'`.
@@ -267,7 +283,7 @@ fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
             } else {
                 let name =
                     path.strip_prefix(folder).map_or(path, |p| p.trim_start_matches(['/', '\\']));
-                tool(format!("Edit {name}"), String::new(), status, "", item)
+                tool("edit", format!("Edit {name}"), String::new(), status, "", item)
             };
             Some((id, what))
         })
@@ -343,6 +359,8 @@ mod tests {
         assert_eq!(unwrapped("/bin/zsh -lc 'cargo test'"), "cargo test");
         assert_eq!(unwrapped("/bin/bash -lc 'echo '\\''a'\\'''"), "echo 'a'");
         assert_eq!(unwrapped("zsh -c ls"), "ls");
+        let power = r#""C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command 'ls'"#;
+        assert_eq!(in_shell(power), Some(("pwsh".to_owned(), "ls".to_owned())));
         assert_eq!(unwrapped("git log -c"), "git log -c");
         let windows = r#""C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command 'New-Item a.txt'"#;
         assert_eq!(unwrapped(windows), "New-Item a.txt");
@@ -398,9 +416,10 @@ PY"#;
             "aggregatedOutput": "x\n",
         });
         let shown = shown(&item, true, "/w");
-        let [(id, What::Ran(Ran { title, detail, state, folder, .. }))] = &shown[..] else {
+        let [(id, What::Ran(Ran { title, detail, state, folder, icon, .. }))] = &shown[..] else {
             panic!("{shown:?}");
         };
+        assert_eq!(icon, "file");
         assert_eq!((id.as_str(), title.as_str(), detail.as_str()), ("c1", "Read a.rs", "cat a.rs"));
         assert_eq!((*state, folder), (RunState::Failed, &None));
     }
