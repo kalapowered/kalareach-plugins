@@ -129,6 +129,21 @@ fn a_line_whose_beginning_was_read_another_way_comes_whole() {
 }
 
 #[test]
+fn a_last_line_whose_beginning_was_read_another_way_comes_too() {
+    async fn task(_: Started) {
+        let mut line = process::join().await.unwrap();
+        line.read_exact(&mut [0]).await.unwrap();
+        let last = line.line().await.unwrap().unwrap();
+        assert!(line.line().await.unwrap().is_none());
+        says(String::from_utf8(last).unwrap()).await;
+    }
+    let mut kr = plugin!(task).start();
+    kr.stand_in_says("last");
+    kr.stand_in_leaves();
+    assert_eq!(said(&kr), "ast");
+}
+
+#[test]
 fn a_server_answers_or_goes_on_or_is_not_there() {
     async fn task(_: Started) {
         let to = |url: String| Http { method: "GET".into(), url, ..Http::default() };

@@ -100,10 +100,12 @@ impl Stream {
     /// The next line without its end. None once nothing more comes.
     pub async fn line(&mut self) -> Result<Option<Vec<u8>>, Failed> {
         while !self.has(true) {
-            let Some((piece, bytes)) = poll_fn(|cx| self.poll_next(cx, true, false)).await? else {
-                return Ok(None);
-            };
-            self.keep(piece, bytes);
+            match poll_fn(|cx| self.poll_next(cx, true, false)).await? {
+                Some((piece, bytes)) => self.keep(piece, bytes),
+                // It ends inside a line.
+                None if self.has(true) => {}
+                None => return Ok(None),
+            }
         }
         let rest = &self.here[self.taken..];
         let end = rest.iter().position(|byte| *byte == b'\n');
