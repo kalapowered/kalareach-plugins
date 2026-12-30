@@ -28,5 +28,11 @@ name = "small"
 path = "examples/small/lib.rs"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "parrot"
+path = "examples/parrot/src/lib.rs"
+crate-type = ["cdylib"]
+test = true
+
 [lints]
 workspace = true
