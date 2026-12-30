@@ -366,8 +366,23 @@ fn button(id: &str, name: &str, hint: &str, does: Does, order: u32) -> PaletteCo
         id: id.to_owned(),
         name: name.to_owned(),
         hint: hint.to_owned(),
-        icon: String::new(),
+        icon: picture(id).to_owned(),
         does,
         order,
+    }
+}
+
+fn picture(id: &str) -> &'static str {
+    match id {
+        "stop" => "stop",
+        "model" => "model",
+        "mode" => "plan",
+        "new" => "new",
+        "compact" => "compact",
+        "review" => "review",
+        "resume" => "resume",
+        "init" => "file",
+        own if own.starts_with("cmd/") || own.starts_with("skill/") => "run",
+        _ => "",
     }
 }
