@@ -115,7 +115,9 @@ impl Replay {
 
     /// A recorded message with the ids and the folders of this server.
     fn ours(&self, text: &str) -> String {
-        let mut text = text.replace("/home/riley", &self.server.home.to_string_lossy());
+        // As JSON has it: on Windows there are backslashes in it.
+        let home = Value::from(self.server.home.to_string_lossy()).to_string();
+        let mut text = text.replace("/home/riley", home.trim_matches('"'));
         for (real, ours) in self.cursors.iter().chain(&self.ids) {
             text = text.replace(real, ours);
         }

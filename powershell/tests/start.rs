@@ -92,7 +92,8 @@ fn it_goes_to_a_folder_past_the_persons_own_cd() {
     let mine =
         "function mine { throw 'mine' }; Set-Alias cd mine -Option AllScope -Scope Global -Force";
     for said in said(&format!("{mine}; {text}; $PWD.ProviderPath")) {
-        assert_eq!(PathBuf::from(said), folder);
+        // Windows may give one folder a short name and a long one.
+        assert_eq!(fs::canonicalize(&said).ok(), fs::canonicalize(&folder).ok(), "{said}");
     }
     fs::remove_dir_all(&folder).unwrap();
 }

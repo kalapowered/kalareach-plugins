@@ -171,7 +171,10 @@ impl Shell<'_> {
 
     /// Runs a script. None: this shell isn't here.
     fn reads(&self, folder: &Path, script: &str) -> Option<Output> {
-        let mut command = Command::new(self.name);
+        // The `bash` of Windows starts Linux. Git has the other one.
+        let git = std::env::var_os("ProgramFiles").filter(|_| cfg!(windows) && self.name == "bash");
+        let program = git.map(|at| Path::new(&at).join(r"Git\bin\bash.exe"));
+        let mut command = Command::new(program.unwrap_or_else(|| self.name.into()));
         match (self.reads, self.name) {
             (Reads::Posix, "bash") => command.args(["--norc", "--noprofile", "-c", script]),
             (Reads::Posix, "zsh") => command.args(["-f", "-c", script]),
@@ -223,6 +226,8 @@ impl Reads {
     /// What comes behind a line and says where the shell is then.
     fn where_am_i(self) -> &'static str {
         match self {
+            // Git Bash has names of its own for the drives.
+            Reads::Posix if cfg!(windows) => "\npwd -W",
             Reads::Posix => "\nprintf %s \"$PWD\"",
             Reads::PowerShell => "\n[Console]::Write($PWD.ProviderPath)",
             Reads::Cmd => " && cd",
@@ -248,10 +253,10 @@ impl Folder {
         let name = format!("kr-quoting-{shell}-{}-{count}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).expect("a folder for a test");
-        // On Windows that gives a path which begins with `\\?\`, and cmd can't go to one.
-        #[cfg(unix)]
         let folder = folder.canonicalize().expect("it is there");
-        Folder(folder)
+        // Windows answers `\\?\C:\…`, and no shell is ever asked to go to a folder of that name.
+        let plain = folder.to_str().and_then(|text| text.strip_prefix(r"\\?\")).map(PathBuf::from);
+        Folder(plain.unwrap_or(folder))
     }
 
     fn holds_only(&self, inside: &Path) {
