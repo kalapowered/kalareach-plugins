@@ -77,6 +77,8 @@ pub struct Kr {
     pub unasked: Vec<(String, Over)>,
     pub card: Option<Card>,
     card_rows: Vec<String>,
+    /// The card that has had its answer, as it was then.
+    card_answered: Option<String>,
     pub waits: Vec<Waits>,
     pub reopens: Option<Reopens>,
     pub at_prompt: Option<AtPrompt>,
@@ -264,6 +266,7 @@ impl Kr {
             unasked: Vec::new(),
             card: None,
             card_rows: Vec::new(),
+            card_answered: None,
             waits: Vec::new(),
             reopens: None,
             at_prompt: None,
@@ -603,9 +606,11 @@ impl Kr {
     }
 
     fn press_the_stop_key(&mut self) {
-        let bytes = self.stop_key();
-        if !bytes.is_empty() {
-            self.press_bytes(bytes, On::Stop);
+        let key = self.manifest.screen.stop.as_deref().unwrap_or("ctrl+c");
+        if !key.is_empty() {
+            let bytes = crate::keys::bytes(key, self.screen.app_cursor);
+            let bytes = bytes.unwrap_or_else(|| panic!("`stop` of [screen]: {key} is no key"));
+            self.press_bytes(bytes, On::Stop, &[]);
         }
     }
 
@@ -731,11 +736,18 @@ impl Kr {
         assert!(card.keys.iter().any(|one| one == key), "{key} isn't on the card: {card:?}");
         let now = self.rows(&card.rows);
         assert_eq!(self.card_rows, now, "the rows of the card read differently now");
+        let shown = format!("{now:?} {:?}", (&card.text, &card.says, &card.keys, &card.types));
+        assert!(
+            self.card_answered.as_ref() != Some(&shown),
+            "{key} would answer it once more: all of the card reads as it did before the last key"
+        );
         let keys = card.types.get(key).cloned().unwrap_or_else(|| vec![key.to_owned()]);
+        let moves = keys.iter().all(|key| ["up", "down", "left", "right"].contains(&key.as_str()));
+        self.card_answered = (!moves).then_some(shown);
         for key in keys {
             let bytes = crate::keys::bytes(&key, self.screen.app_cursor);
             let bytes = bytes.unwrap_or_else(|| panic!("{key} is no key"));
-            self.press_bytes(bytes, On::Nobody);
+            self.press_bytes(bytes, On::Nobody, &[]);
         }
         self.settle();
     }
@@ -1518,15 +1530,20 @@ impl Kr {
             );
             row = self.waits.iter().position(|one| one.item == *item).filter(|_| how.words);
         }
-        let typed = self.next_typed.pop_front().unwrap_or(Typed::Read);
+        let mut typed = self.next_typed.pop_front().unwrap_or(Typed::Read);
         if let Some(row) = row.filter(|_| !matches!(typed, Typed::No { .. })) {
             self.waits[row].stands = Stands::Sent;
         }
         if typed == Typed::Read {
-            self.press_bytes(
-                if how.words { self.as_words(&tail, how.by_hand) } else { tail },
-                how.on.clone(),
-            );
+            let (bytes, unless) = match how.words {
+                true => (self.as_words(&tail, how.by_hand), &how.unless[..]),
+                false => (tail, &[][..]),
+            };
+            let all = bytes.len();
+            let read = self.press_bytes(bytes, how.on.clone(), unless);
+            if read < all {
+                typed = Typed::Part { read: read as u32 };
+            }
         }
         typed
     }
@@ -1548,17 +1565,27 @@ impl Kr {
         (words + enter).into_bytes()
     }
 
-    /// The program reads this, and draws.
-    fn press_bytes(&mut self, bytes: Vec<u8>, on: On) {
+    /// The program reads this, and draws. Where a dialog could open meanwhile, it reads piece by
+    /// piece, until one of these words is on the screen that wasn't there before. How much it read.
+    fn press_bytes(&mut self, mut bytes: Vec<u8>, on: On, unless: &[String]) -> usize {
         if bytes.is_empty() || self.program.front.is_none() {
-            return;
+            return bytes.len();
         }
         let before = self.screen.clone();
-        (self.on_type)(&mut self.screen, &bytes);
+        let opens: Vec<&String> = unless.iter().filter(|words| !has(&before, words)).collect();
+        let mut read = 0;
+        while read < bytes.len() && !opens.iter().any(|words| has(&self.screen, words)) {
+            let left = &bytes[read..];
+            let piece = if opens.is_empty() { left } else { piece(left) };
+            (self.on_type)(&mut self.screen, piece);
+            read += piece.len();
+        }
+        bytes.truncate(read);
         self.typed.push(Typing { bytes, on });
         if before != self.screen {
             self.send_screen();
         }
+        read
     }
 
     /// Why nothing may be typed now.
@@ -1607,6 +1634,22 @@ impl std::fmt::Debug for Kr {
 
 fn join(folder: &str, name: &str) -> String {
     format!("{}/{name}", folder.trim_end_matches('/'))
+}
+
+/// Whether these words are on the screen, however its rows break them.
+fn has(screen: &Screen, words: &str) -> bool {
+    let packed = |text: &str| -> String {
+        text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+    };
+    let rows: String = screen.rows.values().map(|row| packed(&row.text)).collect();
+    rows.contains(&packed(words))
+}
+
+/// So much of the words goes in at once. It never ends in the middle of a letter.
+fn piece(left: &[u8]) -> &[u8] {
+    let most = left.len().min(64);
+    let letter = |at: &usize| left.get(*at).is_none_or(|byte| byte & 0xc0 != 0x80);
+    &left[..(1..=most).rev().find(letter).unwrap_or(most)]
 }
 
 fn row(text: &str) -> Row {

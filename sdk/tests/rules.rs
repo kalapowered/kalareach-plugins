@@ -7,7 +7,7 @@ use kr_plugin::api::talk::{
     Answer, Ask, AskWhat, Choice, DetailIs, Question, QuestionReply, Said, What,
 };
 use kr_plugin::api::{
-    AtPrompt, Card, Desk, Did, Event as Told, Message, Not, On, Over, Show, Taken, Type, Typed,
+    Card, Desk, Did, Event as Told, Message, Not, On, Only, Over, Row, Show, Taken, Type, Typed,
     Wish,
 };
 use kr_plugin::testing::{Kr, program};
@@ -439,26 +439,64 @@ fn a_message_that_nobody_wants_any_more_says_so_if_a_phone_has_seen_it() {
     assert!(matches!(&kr.items[..], [(id, What::Note { .. })] if id == "two"), "{:?}", kr.items);
 }
 
+/// A card that takes the first key which isn't an arrow, on a screen that doesn't change.
+async fn shows_a_card(started: Started) {
+    sleep(Duration::from_secs(1)).await;
+    let card = Card {
+        picture: started.cx.screen().picture(),
+        rows: vec![0],
+        says: vec!["Send it now?".to_owned()],
+        text: "Send it now?".to_owned(),
+        keys: ["1", "2", "up"].map(str::to_owned).to_vec(),
+        types: [("2".to_owned(), vec!["down".to_owned(), "enter".to_owned()])].into(),
+        only_back: false,
+    };
+    started.cx.card(Some(card));
+}
+
 #[test]
 fn a_key_of_a_card_can_stand_for_others() {
-    async fn task(started: Started) {
-        sleep(Duration::from_secs(1)).await;
-        let card = Card {
-            picture: started.cx.screen().picture(),
-            rows: vec![0],
-            says: vec!["Send it now?".to_owned()],
-            text: "Send it now?".to_owned(),
-            keys: vec!["1".to_owned(), "2".to_owned()],
-            types: [("2".to_owned(), vec!["down".to_owned(), "enter".to_owned()])].into(),
-            only_back: false,
-        };
-        started.cx.card(Some(card));
-    }
-    let mut kr = kr!(task);
+    let mut kr = kr!(shows_a_card);
+    kr.pass(Duration::from_secs(2));
+    kr.press("up");
+    kr.press("2");
+    assert_eq!(kr.all_typed(), "\x1b[A\x1b[B\r");
+}
+
+#[test]
+#[should_panic(expected = "1 would answer it once more")]
+fn a_card_takes_one_answer() {
+    let mut kr = kr!(shows_a_card);
     kr.pass(Duration::from_secs(2));
     kr.press("2");
     kr.press("1");
-    assert_eq!(kr.all_typed(), "\x1b[B\r1");
+}
+
+#[test]
+fn words_end_where_a_dialog_opens() {
+    async fn task(mut started: Started) {
+        while let Some(event) = started.events.next().await {
+            let Event::Person { id, .. } = event else { continue };
+            let only = Only { rows: [(0, ">".to_owned())].into(), ..Only::default() };
+            let (on, unless) = (On::Person { person: id }, vec!["Really?".to_owned()]);
+            let how = Type { on, words: true, only, unless, ..Type::default() };
+            // No letter is cut in two.
+            let typed = started.cx.type_if("a\u{20ac}".repeat(50).as_bytes(), how).await;
+            assert_eq!(typed, Typed::Part { read: 64 });
+            started.cx.line("told");
+        }
+    }
+    let plugin =
+        Plugin { manifest: MANIFEST, start: |started| begin(task(started)), call: no_calls };
+    let kr = Kr::new(plugin, program("small")).on_type(|screen, _| {
+        let row = Row { text: "Really?".to_owned(), ..Row::default() };
+        screen.rows.insert(1, row);
+    });
+    let mut kr = kr.start();
+    kr.draw("> ");
+    kr.say("anything");
+    assert_eq!(kr.shows.line.as_deref(), Some("told"));
+    assert_eq!(kr.all_typed(), "a\u{20ac}".repeat(16));
 }
 
 #[test]
