@@ -273,7 +273,7 @@ fn what_somebody_types_beside_a_message_is_not_sent_with_it() {
     scene.in_the_prompt(&format!("x{long}"));
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     let did = scene.kr.did(wish);
-    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("prompt")), "{did:?}");
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("not sent")), "{did:?}");
 }
 
 /// It suggests what to say next once a turn is over.
