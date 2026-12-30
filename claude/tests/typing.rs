@@ -443,6 +443,25 @@ fn a_stop_holds_what_waits_behind_a_question() {
     assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Held)]);
 }
 
+/// A version from before plugins sends it with the files that it finds there.
+// Remove this with `files_before`.
+#[test]
+fn a_message_that_waits_has_its_files_where_a_version_from_before_plugins_looks() {
+    let mut scene = Scene::open("plain_no");
+    scene.to("asks for a command");
+    scene.kr.say(
+        "Run exactly this shell command, once and in the foreground, and nothing else: touch \
+         one.txt . If it is refused, stop and say so. Then answer with one word.",
+    );
+    scene.to("denied");
+    scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    let files = vec![file_ref("/home/me/notes one.txt".to_owned())];
+    let text = "And then read this.".to_owned();
+    scene.kr.wish(Wish::Say { text, files, now: false });
+    assert_eq!(scene.kr.waits[0].message.send, r#"{"files":["/home/me/notes one.txt"]}"#);
+}
+
 /// One left arrow at the desk opens the list of conversations, whose prompt starts another one. It
 /// comes up here after the plugin has looked and before it types.
 #[test]
