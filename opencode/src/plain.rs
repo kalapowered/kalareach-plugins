@@ -5,7 +5,7 @@
 use crate::palette;
 use crate::screen;
 use kr_plugin::api::talk::Why;
-use kr_plugin::api::{Card, Did, On, Only, Type, Typed, Wish};
+use kr_plugin::api::{Card, Did, On, Type, Typed, Wish};
 use kr_plugin::{Cx, Event, Events, no};
 
 /// Runs until it has ended.
@@ -70,8 +70,9 @@ async fn act(cx: &Cx, person: u64, wish: &Wish) -> Did {
         _ => return Did::Plain,
     };
     cx.on_it(person);
-    // It spins while it works, so all that has to be as it was is where the cursor stands.
-    let only = Only { cursor: Some(cx.screen().cursor()), ..Only::default() };
+    // It spins while it works, so all that has to be as it was is the line with the cursor.
+    let view = cx.screen();
+    let only = view.only([view.cursor().0]);
     match cx.type_if(keys, Type { on: On::Person { person }, only, ..Type::default() }).await {
         Typed::Read => Did::Done,
         Typed::No { .. } => no(Why::NotNow, "The screen changed. Try again."),
