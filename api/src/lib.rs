@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What KalaReach and a plugin say to each other.
+//!
+//! KalaReach is the host. It loads a plugin's module, which can reach nothing by itself: no file,
+//! no program, no network, no terminal. All that it does is to take the events below and to send
+//! requests, and the host decides about each of them.
+//!
+//! A module has one thread and never waits inside a call. It asks for something, returns, and gets
+//! the answer as a later event with the number of its request. The SDK makes `async` Rust of that.
+//!
+//! What holds for every request:
+//! - It has exactly one answer, unless it was given up with [`Want::Cancel`].
+//! - The host does them in the order in which they were sent.
+//! - What goes on (a file that grows, a program's output, a socket) is a stream, and the module
+//!   takes from it, see [`Want::Next`]. Nothing that it didn't ask for piles up in it.
+//! - Nothing here is a promise that something is safe. Whether a person has to see a change before
+//!   they allow it, whether a key would buy something, whether a file is on another computer: the
+//!   host looks at that itself and no module can turn it off.
+//! - A module may end at any time: it did something wrong, a new version is there, `kr` was
+//!   updated. The host then answers what is open ("not now" for a person, nothing for a hook) and
+//!   starts it again with what it saved last. Nothing is ever typed again because of that.
+
+pub mod call;
+pub mod manifest;
+pub mod stand_in;
+pub mod talk;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
+use talk::{Answer, Ask, FileRef, PaletteCommand, SessionState, Said, What, Why};
+
+/// Goes up when a module of before can't run any more. What only comes on top has a name in
+/// [`Start::can`] instead.
+pub const INTERFACE: u32 = 1;
+
+/// Milliseconds since 1970.
+pub type Millis = u64;
+
+/// One message: the length of the header as a `u32` (little endian), the header as JSON, and behind
+/// it bytes that don't belong into JSON: keys, a file, what a module saves.
+pub fn pack<T: Serialize>(header: &T, tail: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
+    let header = serde_json::to_vec(header)?;
+    let mut message = Vec::with_capacity(4 + header.len() + tail.len());
+    message.extend((header.len() as u32).to_le_bytes());
+    message.extend(header);
+    message.extend(tail);
+    Ok(message)
+}
+
+/// The header and the bytes behind it. None if this isn't a message.
+pub fn unpack<T: DeserializeOwned>(message: &[u8]) -> Option<(T, &[u8])> {
+    let (length, rest) = message.split_first_chunk::<4>()?;
+    let (header, tail) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+    Some((serde_json::from_slice(header).ok()?, tail))
+}
+
+// ---------------------------------------------------------------------------------- the start
+
+/// The first message of an instance. The tail is what its last one saved, see [`Want::Save`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Start {
+    pub host: Host,
+    pub role: Role,
+    /// What this host can do beyond [`INTERFACE`], by name. A module asks this, never the version.
+    #[serde(default)]
+    pub can: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Host {
+    pub os: Os,
+    pub version: String,
+    /// `~/.kalareach`.
+    pub root: String,
+    /// The program `kr`.
+    pub program: String,
+    pub home: String,
+    /// Where files from phones land.
+    pub uploads: String,
+    /// The person has switched KalaReach off.
+    #[serde(default)]
+    pub off: bool,
+}
+
+/// One module file runs on all systems, so this is asked at run time. Paths follow the rules of
+/// this system: the SDK has a type for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Os {
+    Mac,
+    Linux,
+    Windows,
+}
+
+/// What an instance is for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum Role {
+    /// It follows one process of its program, from when that came to the front or its first hook
+    /// came, until that process ends. A session can have several: one suspended, one behind an
+    /// editor, some in the panes of tmux.
+    Program(Program),
+    /// It runs in the person's terminal in the place of its program, in a process of its own. That
+    /// one lives through every restart and update of the main process.
+    StandIn(stand_in::StandIn),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Program {
+    pub session: String,
+    pub process: Process,
+    /// The folder of the session.
+    pub folder: String,
+    /// It has the terminal. None: a hook came from it, and it is in a pane or behind something.
+    pub front: Option<u64>,
+    /// The words that started it, when they were typed at our prompt: an alias of the person.
+    #[serde(default)]
+    pub typed: Option<String>,
+    /// The number that the last instance gave [`Want::Save`]. None: nothing was saved.
+    #[serde(default)]
+    pub saved: Option<u32>,
+    /// The ids that the conversation of this process has already, in order.
+    #[serde(default)]
+    pub known: Vec<String>,
+    /// What the one before it left for it, see [`AtPrompt`].
+    #[serde(default)]
+    pub parcel: Option<String>,
+}
+
+/// A process and not only its number, because numbers are used again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    pub pid: u32,
+    /// When it started, as its system counts.
+    pub started: u64,
+    /// Its process group. On Windows the same as `pid`.
+    pub group: u32,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// A stand-in of ours answers for this process, see [`Want::Join`].
+    #[serde(default)]
+    pub stand_in: bool,
+}
+
+// ---------------------------------------------------------------------------------- host to module
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// Its process has the terminal now. What a phone sends from now on names this number.
+    Front { number: u64 },
+    /// Another program has the terminal, or this one is suspended. Its buttons are gone from the
+    /// phones. The conversation goes on, and its asks still count.
+    Behind,
+    /// The process has ended. The last event of an instance; what it asks for in it is still done.
+    Ended,
+    /// The screen changed. Only if its manifest says `screen = true`, and only in front. At most
+    /// one each 30 ms while a phone looks or it holds the keyboard, else one each 250 ms, and
+    /// always one more once the screen is at rest.
+    Screen(Screen),
+    Desk(Desk),
+    Phones(Phones),
+    /// A person wants something. It has exactly one answer, [`Want::Did`], and there is a limit:
+    /// 40 seconds, then the phone hears that nobody knows.
+    Person { id: u64, wish: Wish },
+    /// A hook of its program. The bytes of the event are the tail, as they came.
+    Hook(Hook),
+    /// The hook's process has printed the answer, or is gone without.
+    HookOver { hook: String, printed: bool },
+    /// The first answer to one of its asks. Later ones don't get here. It has 14 seconds to pass it
+    /// on and to say how that went, [`Want::Answered`].
+    Answer { ask: String, answer: Answer },
+    /// To a request with this number. The tail holds the bytes, where there are some.
+    Reply { to: u64, reply: Reply },
+    /// Only for [`Role::StandIn`].
+    StandIn(stand_in::Happened),
+}
+
+/// The screen as one consistent picture. Rows come only when they changed; the first time and after
+/// a new size all of them come.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Screen {
+    /// Another picture has another number. It goes up.
+    pub picture: u64,
+    /// All output before this place is in the picture.
+    pub printed: u64,
+    pub cols: u16,
+    pub lines: u16,
+    #[serde(default)]
+    pub rows: BTreeMap<u16, Row>,
+    pub cursor: (u16, u16),
+    pub cursor_shown: bool,
+    /// The alternate screen: what is on it is no history.
+    pub full: bool,
+    pub app_cursor: bool,
+    pub paste: bool,
+    pub mouse: bool,
+    pub reads: Reads,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    /// Without the spaces at its end.
+    pub text: String,
+    /// It goes on in the next one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wraps: bool,
+    /// From this column on it is drawn faint, as a hint in an empty box is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faint: Option<u16>,
+    /// Addresses behind text, with the columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<(u16, u16, String)>,
+}
+
+/// How the terminal takes what is typed now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reads {
+    /// Key by key: an editor, an agent, a shell at its prompt.
+    #[default]
+    Keys,
+    /// Line by line, and it shows what is typed.
+    Lines,
+    /// It doesn't show it. Nothing of a password ever goes to a module.
+    Unshown,
+}
+
+/// The person at the computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Desk {
+    /// A window shows this session.
+    pub window: bool,
+    /// How many times somebody has typed there. A guard for [`Only::desk`].
+    pub keys: u64,
+    pub last: Option<Millis>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Phones {
+    /// One of them shows this session now.
+    pub look: bool,
+    /// All of them can show a message that a stop held back.
+    pub show_held: bool,
+}
+
+/// What a person wants. The host has checked that it was meant for this program.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "wish", rename_all = "snake_case")]
+pub enum Wish {
+    /// Words from the box, with files that are on this computer already.
+    Say { text: String, #[serde(default)] files: Vec<FileRef>, #[serde(default)] now: bool },
+    /// One of its buttons: "model" of `claude/model`.
+    Run { button: String, #[serde(default)] value: Option<String> },
+    /// Stop. The host has noted the time and holds what waits; what was asked for before it is not
+    /// typed any more. If the manifest names a key and the module doesn't answer in 300 ms, the
+    /// host presses it.
+    Stop,
+    /// Keys on what Conversation shows of a full screen. Only if the manifest says `keys = true`,
+    /// else the host types them.
+    Keys { keys: Vec<String> },
+    /// The cursor was dragged to this row and column of what [`Show::screen`] shows.
+    MoveTo { row: u16, col: u16 },
+    /// Files to open in it.
+    Open { files: Vec<FileRef> },
+    /// The whole output of one of its items.
+    Output { item: String },
+    /// "Send" on a message that was held. It is this module's now and waits again.
+    SendHeld { item: String, message: Message },
+}
+
+/// Exactly what the hook's process read from its program, and what that process knew.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hook {
+    /// The same after the main process was started anew: a permission can wait for a day.
+    pub id: String,
+    /// The one that the manifest names: "PermissionRequest".
+    pub name: String,
+    pub pid: u32,
+    /// The variables that the manifest names, where they are set.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// It stays until [`Want::Print`], and prints that. The others are gone already.
+    pub waits: bool,
+}
+
+// ---------------------------------------------------------------------------------- module to host
+
+/// The tail holds the bytes, where a request has some.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Request {
+    /// Its own number for this request, never used twice by an instance.
+    pub id: u64,
+    pub want: Want,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "want", rename_all = "snake_case")]
+pub enum Want {
+    // ---- What phones see
+    /// Puts an item into the conversation, or replaces the one with this id in its place. The id
+    /// comes from the program (its own id of a message), never from a counter, so that reading
+    /// again changes nothing. `only_new`: leaves one alone that is there. [`Reply::Yes`]: it is new.
+    Put { item: String, what: What, #[serde(default)] at: Option<Millis>, #[serde(default)] only_new: bool },
+    /// The ids and texts of its items whose id begins so. [`Reply::Written`].
+    Written { start: String },
+    Show(Show),
+    /// The answer to a person's wish. The words are for people.
+    Did { person: u64, how: Did },
+
+    // ---- Messages that wait. The host owns them: they outlive the module and the main process.
+    /// Shows it as waiting. Before the program gets it, so that a crash between loses nothing.
+    Wait { item: String, message: Message },
+    /// The program has it: the row stops waiting. [`Reply::Yes`] once, for whoever is first.
+    Took { item: String },
+    /// Stopped before it was taken: only a person sends it now.
+    Hold { item: String },
+    /// Surely not taken and not wanted.
+    Forget { item: String },
+    /// [`Reply::Waiting`]: what waits or is held for this conversation.
+    Waiting { conversation: String },
+
+    // ---- Questions to the person
+    /// Shows it on every phone. The same id again changes it, and rings nobody twice.
+    Ask(Ask),
+    /// It is over without an answer of a phone.
+    Unask { ask: String, how: Over },
+    /// What became of the answer. A phone says "Allowed" only after `Taken`.
+    Answered { ask: String, how: Taken },
+    /// What on the screen waits for a key, and no hook says so. The host shows it once it has stood
+    /// still for 1.2 s, takes one key for one picture, and types it itself. None: nothing waits.
+    Card { card: Option<Card> },
+
+    // ---- The keyboard
+    /// One writer at a time for one program, the host's own keys too. [`Reply::Yes`]: it is ours.
+    Keyboard { wait: u32 },
+    LetGo,
+    /// Types the tail. [`Reply::Typed`].
+    Type(Type),
+
+    // ---- Hooks
+    /// Prints the tail as the hook's answer. Without a tail the hook prints nothing and ends.
+    Print { hook: String },
+
+    // ---- After a restart
+    /// How this conversation is opened again once the computer was restarted. None: nothing to open.
+    Reopens { with: Option<Reopens> },
+    /// For when the program has left and the shell is back.
+    AtPrompt(AtPrompt),
+    /// Keeps the tail for the next instance for this process, with all that was put before it. At
+    /// most 1 MiB. Send it whenever something changed that reading again wouldn't bring back.
+    Save { format: u32 },
+    /// Keeps a small value for this plugin on this computer, or gives it back ([`Reply::Kept`]).
+    Keep { name: String, value: Option<String> },
+    Kept { name: String },
+
+    // ---- Files: only those of its program (`[files]` in the manifest), of the session's folder,
+    // ---- of uploads and of its own folder. Never one on another computer.
+    /// [`Reply::Bytes`]
+    Read { path: String, #[serde(default)] from: u64, most: u32 },
+    /// A file that grows, from this byte on: [`Reply::Stream`]. It need not be there yet. The host
+    /// looks each `every` milliseconds. A string in a line of JSON that is longer than `cut` comes
+    /// cut, because a picture in a transcript has megabytes.
+    Follow { path: String, #[serde(default)] from: u64, every: u32, #[serde(default)] cut: Option<u32> },
+    /// [`Reply::Place`]: where the line begins that is `lines` before this place.
+    LineBefore { path: String, at: u64, lines: u32 },
+    /// [`Reply::File`]
+    Look { path: String },
+    /// [`Reply::Files`]
+    List { path: String },
+    /// Into its own folder, `~/.kalareach/plugin-files/<id>/`, whole or not at all.
+    Write { name: String },
+    /// [`Reply::Ref`]: the file as a card or a message shows it.
+    Reference { path: String },
+    /// [`Reply::Lines`]: the whole lines that this edit touches.
+    WholeLines { path: String, old: String, new: String, #[serde(default)] every_place: bool },
+    /// What a turn made. The host looks at each file and puts at most five cards.
+    Made(Made),
+
+    // ---- Programs and what they serve: only its own program and what runs below it
+    /// Starts its own program once more, for what only that knows: [`Reply::Stream`] of its output.
+    /// The tail goes to its input. It ends with the instance, and all below it.
+    Run(Run),
+    /// [`Reply::Process`]: None once it has ended.
+    Process { pid: u32 },
+    /// Web addresses on this computer in this text, and ports that the program listens on: the host
+    /// watches them and keeps their cards.
+    Links { #[serde(default)] text: String },
+    /// To an address on this computer that its own program gave it. [`Reply::Http`].
+    Http(Http),
+    /// The same with an answer that goes on for hours: [`Reply::Stream`].
+    HttpStream(Http),
+    /// The stand-in of this process: [`Reply::Stream`], lines both ways. Its end means that the
+    /// stand-in or its connection has gone; joining again is right as long as the process lives.
+    Join,
+
+    // ---- Streams
+    /// What comes next, at most this many bytes, as soon as there is something: [`Reply::Piece`].
+    /// `lines`: only whole lines.
+    Next { of: u64, most: u32, #[serde(default)] lines: bool },
+    /// The tail goes in.
+    Tell { to: u64 },
+    Close { of: u64 },
+
+    // ---- Time and the rest
+    /// [`Reply::Done`] after so many milliseconds.
+    Sleep { ms: u32 },
+    /// The answer isn't wanted any more. What was done stays done. This one has no answer itself.
+    Cancel { id: u64 },
+    /// Only for [`Role::StandIn`].
+    StandIn(stand_in::Act),
+}
+
+/// Only what is there changes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Show {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<SessionState>,
+    /// One line about what it does now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// All its buttons.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<PaletteCommand>>,
+    /// It works and takes more words: both ways to send make sense.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_queue: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes_files: Option<bool>,
+    /// Conversation shows messages, or this part of the screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Shown>,
+    /// It is ready for words. Until then the host keeps them for up to 20 seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready: Option<bool>,
+}
+
+/// What Conversation shows of a program that draws. The host adds colour and weight.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "snake_case")]
+pub enum Shown {
+    Messages,
+    /// The host's own way to show any screen. A module that can't follow its program says this.
+    Plain,
+    Rows {
+        first: u16,
+        last: u16,
+        /// Columns at the left that aren't text, such as numbers of lines.
+        #[serde(default)]
+        margin: u16,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        status: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "did", rename_all = "snake_case")]
+pub enum Did {
+    Done,
+    Text { text: String },
+    No { why: Why, text: String },
+    /// It may have happened. Never said when it surely didn't.
+    Unsure { text: String },
+}
+
+/// Words of a person that wait.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    /// The program's own id of the conversation that they were for.
+    pub conversation: String,
+    pub said: Said,
+    /// What the module needs to send it. The host only keeps it.
+    #[serde(default)]
+    pub send: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "over", rename_all = "snake_case")]
+pub enum Over {
+    /// Somebody answered at the computer.
+    Here { reply: String },
+    Gone,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "taken", rename_all = "snake_case")]
+pub enum Taken {
+    Taken,
+    Unsure,
+    /// It didn't get through, and the ask is over or stays, with a word for people.
+    Refused { text: String, over: bool },
+}
+
+/// A dialog that the program draws.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Card {
+    pub picture: u64,
+    pub first: u16,
+    pub last: u16,
+    pub text: String,
+    /// "up", "down", "enter", "esc", "1", "y". The host leaves out what may not be offered.
+    pub keys: Vec<String>,
+    /// Only a way back: this is about money, or not all of it is in view.
+    #[serde(default)]
+    pub only_back: bool,
+}
+
+/// Types only if all of it is so in the step in which it is typed. That its own process reads the
+/// terminal and is in front, and that nobody pressed Stop since, is always asked: words for a
+/// program never reach the shell behind it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Type {
+    /// Words: the host takes out what isn't text, and pastes several lines as one if the program
+    /// takes that. Otherwise the tail is keys, byte by byte.
+    pub words: bool,
+    pub only: Only,
+    /// The person's wish that this is for. A Stop after it was read forbids it.
+    pub person: Option<u64>,
+    /// Gives up after so many milliseconds. What wasn't read by then is taken back.
+    pub within: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Only {
+    /// These rows of the screen still read exactly so. Leave out rows that always change.
+    pub rows: BTreeMap<u16, String>,
+    pub cursor: Option<(u16, u16)>,
+    /// The whole picture is still this one.
+    pub picture: Option<u64>,
+    /// Nothing was printed after this place.
+    pub printed: Option<u64>,
+    /// Nobody typed at the computer since [`Desk::keys`] was this.
+    pub desk: Option<u64>,
+    pub reads: Option<Reads>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "typed", rename_all = "snake_case")]
+pub enum Typed {
+    /// The program has read all of it.
+    Read,
+    /// It has read some, and the rest was taken back.
+    Part,
+    /// Nothing was typed.
+    No { why: Not },
+    /// Nobody can say. It may have been read.
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Not {
+    /// The process has left, or another one reads the terminal.
+    Gone,
+    /// The screen isn't as it was asked for. Look again.
+    Screen,
+    Desk,
+    Reads,
+    Stopped,
+    /// It took too long.
+    Late,
+    /// A key that would buy or agree to something for the person.
+    Never,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reopens {
+    pub folder: String,
+    /// "Claude Code".
+    pub name: String,
+    /// What comes behind the command: "--resume 0b1c".
+    pub words: String,
+}
+
+/// The program has left. As soon as the shell takes a line, and within 10 seconds, its start line
+/// is typed with this file, and the next instance gets the parcel.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AtPrompt {
+    pub file: Option<String>,
+    pub parcel: String,
+}
+
+/// What a turn may have made. A file that nothing here names gets no card.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Made {
+    pub since: Millis,
+    pub folder: String,
+    pub reply: String,
+    pub named: Vec<Named>,
+    /// Those that have a card already.
+    pub shown: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    pub name: String,
+    pub folder: String,
+    pub at: Millis,
+    /// The words of a command that named it, so that a script it runs is read too.
+    pub command: String,
+}
+
+/// Its own program, with other arguments. The manifest lists which ones (`[run]`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Run {
+    pub args: Vec<String>,
+    pub folder: String,
+    pub set: BTreeMap<String, String>,
+    pub unset: Vec<String>,
+    pub within: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Http {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub within: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum Reply {
+    Done,
+    Yes,
+    No,
+    Failed { error: Error, words: String },
+    Stream { stream: u64, #[serde(default)] status: u16 },
+    Piece(Piece),
+    Written { items: Vec<(String, String)> },
+    Waiting { items: Vec<(String, bool, Message)> },
+    Typed(Typed),
+    Kept { value: Option<String> },
+    /// The tail. `size` is that of the whole file.
+    Bytes { size: u64 },
+    Place { at: u64 },
+    File { file: Option<FileInfo> },
+    Files { files: Vec<FileInfo> },
+    Ref { file: Option<FileRef> },
+    /// The lines before and after. None: nobody can say, and then a card says so.
+    Lines { lines: Option<(String, String)> },
+    Process { process: Option<Process> },
+    /// The tail is the body.
+    Http { status: u16, #[serde(default)] headers: Vec<(String, String)> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Error {
+    /// Its manifest or the host doesn't allow it.
+    NotAllowed,
+    NotFound,
+    /// It surely never reached the other side.
+    NotSent,
+    /// It was sent, and nothing clear came back: it may have been done.
+    Unsure,
+    TimedOut,
+    TooLarge,
+    /// The stream, the hook, the ask or the process is gone.
+    Gone,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileInfo {
+    pub name: String,
+    /// In full, with links followed.
+    pub path: String,
+    pub size: u64,
+    pub changed: Millis,
+    pub folder: bool,
+}
+
+/// From a stream, with the bytes in the tail.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Piece {
+    /// The place of the first byte, in a file.
+    pub at: u64,
+    /// Where each line begins, if some of them were cut and the bytes don't tell.
+    pub starts: Vec<u64>,
+    /// The file is another one now, or shorter, and this is from its start.
+    pub again: bool,
+    /// Nothing more comes.
+    pub over: bool,
+    /// Of a program that has ended.
+    pub exit: Option<i32>,
+}

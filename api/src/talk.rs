@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a person sees: items of a conversation, buttons, questions. The same shapes as phones get,
+//! but types of their own, so that a plugin depends on nothing else of KalaReach. The host turns
+//! them into what phones know, and that is where it looks at them.
+
+use crate::Millis;
+use serde::{Deserialize, Serialize};
+
+/// Text fields marked "styled" may hold colour and weight as SGR sequences and nothing else.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum What {
+    /// What the person said.
+    Said(Said),
+    /// What the agent said, in Markdown.
+    Wrote { text: String, #[serde(default)] writing: bool },
+    Thought { text: String },
+    /// A command or a tool.
+    Ran(Ran),
+    Edited { file: FileRef, #[serde(default)] created: bool, #[serde(default)] added: u32, #[serde(default)] removed: u32, #[serde(default)] diff: String },
+    File { file: FileRef },
+    Plan { text: String },
+    Todo { entries: Vec<TodoEntry> },
+    /// A question in the flow. When it is about one run of a tool, its id is that item's id with
+    /// "/ask" behind it, and the two are shown as one.
+    Asked { ask: String, title: String, #[serde(default)] detail: String, #[serde(default)] reply: Option<String> },
+    /// A line from the program or its plugin.
+    Note { text: String, #[serde(default)] bad: bool },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    /// The command line, or what the tool did: "Read Checkout.tsx".
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub state: RunState,
+    /// The end of the output, styled.
+    #[serde(default)]
+    pub output: String,
+    /// There is more: [`crate::Wish::Output`] asks for it.
+    #[serde(default)]
+    pub more: bool,
+    #[serde(default)]
+    pub exit: Option<i32>,
+    #[serde(default)]
+    pub took: Option<Millis>,
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Good,
+    Failed,
+    /// Denied, or stopped by a person.
+    Stopped,
+}
+
+/// A file on this computer. Only the host makes one, see [`crate::Want::Reference`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub path: String,
+    pub name: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub mime: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TodoEntry {
+    pub text: String,
+    pub state: TodoState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoState {
+    Open,
+    Doing,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum SessionState {
+    Idle,
+    Working { since: Millis },
+    /// Its last line comes just before or after this, so that a push can say it.
+    Finished { at: Millis, #[serde(default)] failed: bool },
+}
+
+/// Why something didn't happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    Gone,
+    NotNow,
+    Unsupported,
+    NothingThere,
+    TooBig,
+    Other,
+}
+
+// ---------------------------------------------------------------------------------- buttons
+
+/// One button. Its id on phones is `<plugin>/<id>`: they count its uses and keep pins by it, so it
+/// never changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaletteCommand {
+    pub id: String,
+    pub name: String,
+    /// What it is in the terminal: "/model", "^O".
+    #[serde(default)]
+    pub hint: String,
+    #[serde(default)]
+    pub icon: String,
+    pub does: Does,
+    #[serde(default)]
+    pub order: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Does {
+    Run,
+    Pick { choices: Vec<Choice>, #[serde(default)] now: Option<String> },
+    Fill { hint: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+// ---------------------------------------------------------------------------------- questions
+
+/// Something that the program waits for a person to decide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    /// Never used again for another one, and the same after a restart. The host puts the plugin's
+    /// name before it.
+    pub id: String,
+    pub what: AskWhat,
+    /// The files that a yes changes or names. The host looks where they lead, reads what it has to
+    /// and decides whether all of it must have been seen first, or whether there is no Allow at all.
+    #[serde(default)]
+    pub files: Option<Files>,
+    /// The hook that waits for the answer: when it is gone, the ask is over.
+    #[serde(default)]
+    pub hook: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum AskWhat {
+    Permission {
+        kind: Kind,
+        /// "Run a command", "Edit a file".
+        title: String,
+        /// Exactly what it wants to do: the command, the path, the address.
+        detail: String,
+        #[serde(default)]
+        why: Option<String>,
+        #[serde(default)]
+        diff: Option<String>,
+        /// The ways to say "and don't ask me again" that the program offers.
+        #[serde(default)]
+        always: Vec<Choice>,
+        /// The module knows that `detail` or `diff` leaves something out. It can only add this.
+        #[serde(default)]
+        partly: bool,
+    },
+    Question { questions: Vec<Question> },
+}
+
+/// What a yes covers, for the words of a push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Command,
+    Change,
+    /// Everything in a folder, from now on.
+    Folder,
+    Page,
+    Tool,
+    Plan,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+    #[serde(default)]
+    pub many: bool,
+    #[serde(default)]
+    pub free: bool,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// In full.
+    pub paths: Vec<String>,
+    /// Every place that has the old words changes, not only one.
+    pub every_place: bool,
+    /// Allow lets the program change more than this later on.
+    pub more: bool,
+    /// What goes as a whole: "file", "cell".
+    pub whole: Option<String>,
+    pub deleted: usize,
+    /// Part of what changes is not in the diff.
+    pub unshown: bool,
+    /// Other files that the card names: as it has them, and in full.
+    pub names: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Answer {
+    Allow { #[serde(default)] always: Option<String> },
+    Deny { #[serde(default)] say: Option<String> },
+    Replies { replies: Vec<QuestionReply> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuestionReply {
+    pub question: String,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
