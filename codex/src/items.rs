@@ -123,13 +123,15 @@ fn said(item: &Value) -> Option<What> {
 }
 
 fn state(status: &Value) -> RunState {
-    match status.as_str().unwrap_or_default() {
-        "inProgress" => RunState::Running,
-        "completed" => RunState::Good,
-        "failed" => RunState::Failed,
-        "declined" | "interrupted" => RunState::Stopped,
-        // It is over, one way or another.
-        _ => RunState::Good,
+    match status.as_str() {
+        // Codex says nothing of an item that can't go wrong.
+        None => RunState::Good,
+        Some("inProgress") => RunState::Running,
+        Some("completed") => RunState::Good,
+        Some("failed") => RunState::Failed,
+        Some("declined" | "interrupted") => RunState::Stopped,
+        // A later Codex has more words for it, and none of them has to mean that it went well.
+        Some(_) => RunState::Unknown,
     }
 }
 
@@ -437,6 +439,22 @@ PY"#;
         assert_eq!(icon, "file");
         assert_eq!((id.as_str(), title.as_str(), detail.as_str()), ("c1", "Read a.rs", "cat a.rs"));
         assert_eq!((*state, folder), (RunState::Failed, &None));
+    }
+
+    #[test]
+    fn a_status_that_is_new_is_not_taken_for_a_good_one() {
+        let ran = |status: &str| {
+            let item = json!({
+                "id": "c1", "type": "commandExecution", "status": status, "command": "make",
+                "cwd": "/w", "commandActions": [], "aggregatedOutput": "",
+            });
+            match &shown(&item, true, "/w")[..] {
+                [(_, What::Ran(Ran { state, .. }))] => *state,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(ran("completed"), RunState::Good);
+        assert_eq!(ran("timedOut"), RunState::Unknown);
     }
 
     #[test]
