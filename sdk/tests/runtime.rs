@@ -3,7 +3,7 @@
 //! The runtime does what `tokio` does, on a clock that the test moves.
 
 use kr_plugin::sync::{Notify, mpsc, oneshot, watch};
-use kr_plugin::task::{JoinSet, yield_now};
+use kr_plugin::task::{AbortOnDropHandle, JoinSet, yield_now};
 use kr_plugin::testing::{advance, begin, block_on};
 use kr_plugin::time::{
     Duration, Instant, MissedTickBehavior, SystemTime, UNIX_EPOCH, interval, sleep, sleep_until,
@@ -151,6 +151,22 @@ fn a_task_can_be_stopped_by_anybody_also_by_itself() {
         });
         *own.borrow_mut() = Some(task.abort_handle());
         assert!(task.await.unwrap_err().is_cancelled());
+    });
+}
+
+#[test]
+fn what_a_task_comes_to_can_stop_others_as_it_goes() {
+    block_on(async {
+        let (give, take) = oneshot::channel::<()>();
+        // Nobody waits for it, so what it gives back is dropped as it ends.
+        drop(spawn(async move {
+            let other = spawn(async move {
+                let _kept = give;
+                std::future::pending::<()>().await;
+            });
+            Some(AbortOnDropHandle::new(other))
+        }));
+        assert!(take.await.is_err());
     });
 }
 

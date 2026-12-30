@@ -162,14 +162,14 @@ impl Runtime {
         let waker = Waker::from(wakes);
         let done = work.as_mut().poll(&mut Context::from_waker(&waker)).is_ready();
         let mut tasks = self.tasks.borrow_mut();
-        if done {
-            tasks.remove(&task);
-        } else if let Some(entry) = tasks.get_mut(&task) {
+        if !done && let Some(entry) = tasks.get_mut(&task) {
             entry.work = Some(work);
             return;
         }
+        let entry = tasks.remove(&task);
+        // What it held or came to may start or stop others as it goes.
         drop(tasks);
-        drop(work);
+        drop((work, entry));
     }
 }
 
