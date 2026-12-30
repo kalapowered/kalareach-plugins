@@ -275,14 +275,129 @@ fn words_for_a_conversation_that_left_the_screen_go_nowhere() {
     let mut kr = opened(&server);
     event(&mut kr, "session.execution.started", json!({}));
     // This one waits until the turn is over, and the next one waits behind it.
-    kr.wish(Wish::Say { text: "/compact".to_owned(), files: Vec::new(), now: true });
+    let compact = Wish::Say { text: "/compact".to_owned(), files: Vec::new(), now: true };
+    let compact = kr.wish(compact);
     let say = kr.say("delete it");
     up(&mut kr, &json!({ "kind": "screen", "session": "ses_2" }));
     event(&mut kr, "session.execution.interrupted", json!({}));
     kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.did(compact), Some(Did::No { .. })));
     assert!(matches!(kr.did(say), Some(Did::No { .. })));
-    let asked = &server.borrow().asked;
-    assert!(!asked.iter().any(|(request, _)| request.ends_with("/prompt")), "{asked:?}");
+    let asked = server.borrow().asked.clone();
+    assert!(asked.iter().all(|(request, _)| request.ends_with("/interrupt")), "{asked:?}");
+}
+
+#[test]
+fn a_stop_also_ends_what_waits_for_another_one() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let compact = Wish::Say { text: "/compact".to_owned(), files: Vec::new(), now: true };
+    let compact = kr.wish(compact);
+    kr.stop();
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.did(compact), Some(Did::No { .. })));
+    let asked = server.borrow().asked.clone();
+    assert!(asked.iter().all(|(request, _)| request.ends_with("/interrupt")), "{asked:?}");
+}
+
+#[test]
+fn a_stop_that_comes_late_still_stops() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    kr.stop_late();
+    assert_eq!(server.borrow_mut().take("POST /api/session/ses_1/interrupt").len(), 1);
+}
+
+#[test]
+fn an_esc_at_the_computer_leaves_what_was_queued_there() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let phone = waits(&mut kr, &server, "from the phone");
+    let desk = "msg_2c8624ec7000abcdefghijklmn";
+    enqueued(&mut kr, &server, &json!({ "id": desk, "text": "from the computer" }));
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    assert_eq!(stands(&kr, &phone), Some(Stands::Held));
+    assert_eq!(stands(&kr, desk), Some(Stands::Sent));
+    assert_eq!(server.borrow().inbox.len(), 1);
+    // A phone's Stop is for everything that waits.
+    event(&mut kr, "session.execution.started", json!({}));
+    kr.stop();
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    assert_eq!(stands(&kr, desk), Some(Stands::Held));
+    assert!(server.borrow().inbox.is_empty());
+}
+
+#[test]
+fn a_message_with_a_large_file_is_held_whole_or_not_at_all() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let picture = "A".repeat(600 << 10);
+    let id = "msg_2c8624ec7000abcdefghijklmn";
+    let payload = json!({ "text": "look", "files": [
+        { "data": picture, "mime": "image/png", "name": "a.png" },
+    ] });
+    let item = json!({ "type": "user", "delivery": "queue", "payload": payload });
+    let mut waits = item.clone();
+    waits["id"] = id.into();
+    server.borrow_mut().inbox.push(waits);
+    // An event has only the two ends of the picture.
+    event(&mut kr, "session.inbox.enqueued", json!({ "inboxID": id, "item": item }));
+    server.borrow_mut().fails.push("/api/session/ses_1/inbox");
+    kr.stop();
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    assert_eq!(server.borrow().inbox.len(), 1, "nobody else has the picture");
+    server.borrow_mut().fails.clear();
+    event(&mut kr, "session.execution.started", json!({}));
+    kr.stop();
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    assert_eq!(stands(&kr, id), Some(Stands::Held));
+    kr.send_held(id);
+    let sent = server.borrow_mut().take(PROMPT).remove(0);
+    let uri = format!("data:image/png;base64,{picture}");
+    assert!(sent["files"][0]["uri"] == uri.as_str(), "all of it");
+}
+
+#[test]
+fn first_words_wait_for_the_conversation_of_the_command_line() {
+    let server = server::new();
+    let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
+        "folder": "/w", "quits": true, "picks": true });
+    let mut kr = follows(&server);
+    up(&mut kr, &hello);
+    kr.pass(Duration::from_secs(3));
+    let say = kr.say("go on");
+    assert!(server.borrow().asked.is_empty(), "nobody knows yet where they go");
+    up(&mut kr, &json!({ "kind": "screen", "session": "ses_1" }));
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(server.borrow_mut().take(PROMPT).len(), 1);
+    assert!(matches!(kr.did(say), Some(Did::Done)));
+    // One that isn't there any more never comes to the screen.
+    let server = server::new();
+    let mut kr = follows(&server);
+    up(&mut kr, &hello);
+    kr.pass(Duration::from_secs(3));
+    kr.say("go on");
+    kr.pass(Duration::from_secs(16));
+    assert_eq!(server.borrow_mut().take("POST /api/session").len(), 1);
+}
+
+#[test]
+fn a_question_that_could_not_be_read_is_read_again() {
+    let server = server::new();
+    let permission = json!([{ "id": "per_1", "sessionID": "ses_1", "action": "bash",
+        "resources": ["ls -la"], "save": [] }]);
+    server.borrow_mut().has.insert("/api/permission/request".to_owned(), permission);
+    server.borrow_mut().fails.push("/api/permission/request");
+    let mut kr = opened(&server);
+    assert!(kr.asks.is_empty());
+    server.borrow_mut().fails.clear();
+    kr.pass(Duration::from_secs(4));
+    assert_eq!(kr.asks.len(), 1);
 }
 
 #[test]
@@ -349,4 +464,22 @@ fn words_with_a_refusal_survive_an_update_of_kr() {
     joins(&mut kr);
     assert_eq!(kr.waits.len(), 1);
     assert_eq!(kr.waits[0].message.said.text, "use the other folder");
+}
+
+#[test]
+fn words_with_a_refusal_that_got_nowhere_come_back() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let asked = json!({ "id": "per_1", "action": "bash", "resources": ["ls -la"], "save": [] });
+    event(&mut kr, "permission.asked", asked);
+    kr.pass(Duration::from_millis(400));
+    let ask = kr.asks[0].id.clone();
+    kr.answer(&ask, Answer::Deny { say: Some("use the other folder".to_owned()) });
+    server.borrow_mut().gone = true;
+    event(&mut kr, "session.execution.interrupted", json!({}));
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.waits.len(), 1);
+    assert_eq!(kr.waits[0].message.said.text, "use the other folder");
+    assert_eq!(kr.waits[0].stands, Stands::Held);
 }

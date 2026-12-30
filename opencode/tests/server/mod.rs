@@ -20,6 +20,8 @@ pub struct Server {
     pub inbox: Vec<Value>,
     /// Everything that was asked for with another method: "POST /api/…", and the body.
     pub asked: Vec<(String, Value)>,
+    /// Paths that it can't give an answer for.
+    pub fails: Vec<&'static str>,
     /// It answers nothing at all.
     pub gone: bool,
 }
@@ -56,6 +58,9 @@ impl Server {
         }
         let path = http.url.strip_prefix("http://127.0.0.1:")?.split_once('/')?.1;
         let path = format!("/{}", path.split('?').next().unwrap_or_default());
+        if self.fails.contains(&path.as_str()) {
+            return give(500, Value::Null);
+        }
         if http.method == "GET" {
             return match path.as_str() {
                 "/api/event" => give(200, Value::Null),
