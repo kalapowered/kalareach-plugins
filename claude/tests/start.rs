@@ -63,19 +63,24 @@ fn a_narrow_terminal_shows_the_same() {
     assert_eq!(scene.in_short(), ["me", "claude", "me", "ran", "asked -> Allowed", "claude"]);
 }
 
-/// Claude Code draws its prompt, and no hook says anything.
-fn without_hooks(version: &'static str) -> Kr {
+/// The question about the folder has been on the screen for so long. The desk answers it, and Claude
+/// Code draws its prompt.
+fn trusted(version: &'static str, after: Duration) -> Kr {
     let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
         .on_run(move |run, _| (version.into(), i32::from(run.args != ["--version"])))
         .start();
-    // The desk answers what comes first.
     kr.draw(
         "Trust this folder?\n\n/work\n\n❯ No, exit\n  Yes, I trust this folder\n\nenter to confirm",
     );
-    kr.pass(Duration::from_secs(8));
+    kr.pass(after);
     let rule = "─".repeat(100);
     kr.draw(&format!(" Claude Code\n\n{rule}\n❯\n{rule}\n  ? for shortcuts"));
     kr
+}
+
+/// No hook says anything.
+fn without_hooks(version: &'static str) -> Kr {
+    trusted(version, Duration::from_secs(8))
 }
 
 /// In a terminal of few rows the question about a folder loses its top, and its warnings with it.
@@ -149,6 +154,16 @@ fn one_without_hooks_is_said_to_be_so_within_half_a_minute() {
         matches!(told[..], [one] if one.starts_with("This Claude Code shows only")),
         "{told:?}"
     );
+}
+
+/// Claude Code takes a moment to its first hook once the person has answered, however long that took.
+#[test]
+fn a_late_answer_is_no_sign_that_hooks_are_missing() {
+    for seconds in (10..90).step_by(5) {
+        let mut kr = trusted("2.1.358 (Claude Code)\n", Duration::from_secs(seconds));
+        kr.pass(Duration::from_millis(1500));
+        assert!(notes(&kr).is_empty(), "{seconds}: {:?}", notes(&kr));
+    }
 }
 
 /// Its screen stays as it was until it has ended, and that may take a while.

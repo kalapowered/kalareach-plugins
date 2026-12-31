@@ -67,9 +67,10 @@ impl Follow {
         // gets those, so it isn't for Conversation to say that it can't follow: also on a screen
         // under the greeting that isn't one we know.
         let waits = self.card.waits();
-        self.asks_first =
+        let asks_first =
             known.is_some() || waits || first_start::greets(rows) && !screen::input(rows);
-        if self.asks_first {
+        // Once it is answered, the first hook has its own time to come.
+        if std::mem::replace(&mut self.asks_first, asks_first) || asks_first {
             self.quiet_since = Instant::now();
         }
         let asks = known.and_then(|dialog| dialog.asks);
