@@ -102,8 +102,9 @@ impl Follow {
             let mut read = None;
             for wait in [0, 1, 5] {
                 sleep(Duration::from_secs(wait)).await;
-                let (messages, inbox) =
-                    kr_plugin::join!(newest(&api, &session), api.inbox(&session));
+                // The queue first: what OpenCode takes meanwhile is in the messages then.
+                let inbox = api.inbox(&session).await;
+                let messages = newest(&api, &session).await;
                 // Large files that wait there are no reason to show nothing of the conversation.
                 if let Ok((messages, more)) = messages
                     && (wait == 5 || inbox.as_ref().err().is_none_or(|refused| refused.large))
