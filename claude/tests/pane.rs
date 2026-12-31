@@ -59,19 +59,44 @@ fn without_dialog() -> String {
 
 #[test]
 fn a_dialog_beside_the_pane_has_its_card() {
-    for screen in [HALF_TYPED, DIALOG] {
+    let mut kr = claude();
+    draws(&mut kr, DIALOG);
+    let shown = card(&kr, DIALOG).expect("a card");
+    assert_eq!(shown[0], "Bash command · from the general-purpose agent", "{shown:?}");
+    // All of it is in view, so a phone may say yes to it.
+    assert!(kr.card.as_ref().is_some_and(|card| !card.only_back));
+    // And the phone shows it without the pane.
+    let says: Vec<_> = kr.card.iter().flat_map(|card| &card.says).map(|row| row.trim()).collect();
+    assert_eq!(says, shown);
+    assert!(shown.iter().any(|row| row.ends_with("1. Yes")), "{shown:?}");
+    assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
+}
+
+/// There Claude Code adds "1" to the message, and Enter sends it.
+#[test]
+fn a_dialog_over_a_half_typed_message_offers_what_works() {
+    let stash = "ctrl+s to stash · ";
+    let alone = |row: &str| match row.starts_with('─') {
+        true => "─".repeat(COLS),
+        false => row.split('│').next().unwrap().to_owned(),
+    };
+    let without_pane = HALF_TYPED.lines().map(alone).collect::<Vec<_>>().join("\n");
+    // One is put aside already, so this one can't be.
+    let taken = HALF_TYPED.replace(stash, &" ".repeat(stash.chars().count()));
+    for (screen, can_go) in [(HALF_TYPED, true), (&without_pane, true), (&taken, false)] {
         let mut kr = claude();
         draws(&mut kr, screen);
-        let shown = card(&kr, screen).expect("a card");
-        assert_eq!(shown[0], "Bash command · from the general-purpose agent", "{shown:?}");
-        // All of it is in view, so a phone may say yes to it.
-        assert!(kr.card.as_ref().is_some_and(|card| !card.only_back));
-        // And the phone shows it without the pane.
-        let says: Vec<_> =
-            kr.card.iter().flat_map(|card| &card.says).map(|row| row.trim()).collect();
-        assert_eq!(says, shown);
-        assert!(shown.iter().any(|row| row.ends_with("1. Yes")), "{shown:?}");
-        assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
+        let card = kr.card.as_ref().expect("a card");
+        let says: Vec<_> = card.says.iter().map(|row| row.trim()).collect();
+        assert_eq!(says[0], "Bash command · from the general-purpose agent", "{says:?}");
+        assert!(says.contains(&"touch fs-desk1.txt"), "{says:?}");
+        assert!(
+            says.last().unwrap().starts_with("A half-typed message is in the way."),
+            "{says:?}"
+        );
+        let keys = if can_go { &["enter", "esc"][..] } else { &["esc"] };
+        assert_eq!(card.keys, keys);
+        assert_eq!(card.types.get("enter").is_some_and(|keys| *keys == ["ctrl+s"]), can_go);
     }
 }
 

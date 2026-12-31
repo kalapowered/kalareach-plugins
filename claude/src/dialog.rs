@@ -10,6 +10,7 @@ use kr_plugin::Cx;
 use kr_plugin::api::Card;
 use kr_plugin::text::dialog_keys;
 use kr_plugin::time::{Duration, Instant};
+use std::collections::BTreeMap;
 
 /// How long `kr` lets it stand before a phone hears of it: a program draws a screen in pieces.
 const STANDS: Duration = Duration::from_millis(1200);
@@ -84,13 +85,20 @@ impl Dialog {
             return;
         }
         let texts: Vec<_> = shown.iter().map(|at| rows[*at].as_str()).collect();
-        let keys = dialog_keys(&texts);
+        let mut keys = dialog_keys(&texts);
         // `kr` would show the rows as they are, with the changes in the pane between the words.
         let left = pane::left_out(&cx.screen()).unwrap_or_default();
-        let says = shown.iter().filter_map(|at| left.get(*at).cloned()).collect();
+        let mut says: Vec<_> = shown.iter().filter_map(|at| left.get(*at).cloned()).collect();
+        let mut types = BTreeMap::new();
+        let read = || texts.iter().map(|row| (*row).to_owned()).collect();
+        let over = if says.is_empty() { read() } else { says.clone() };
+        if let Some((over, can_go)) = over_draft(over) {
+            says = over;
+            keys.retain(|key| key == "esc" || key == "enter" && can_go);
+            types.extend(can_go.then(|| ("enter".to_owned(), vec!["ctrl+s".to_owned()])));
+        }
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
         let text = text.to_owned();
-        let types = Default::default();
         let (only_back, page) = (cut, None);
         cx.card(Some(Card { picture, rows, says, text, keys, types, only_back, page }));
         self.told = Some(new);
@@ -104,4 +112,20 @@ impl Dialog {
             cx.card(None);
         }
     }
+}
+
+/// A dialog over a message that somebody has half typed at the desk. Claude Code adds every key to that
+/// message, and Enter sends it: only Esc and Ctrl-S do something for the dialog. What a phone reads,
+/// and whether the message can be put aside: one can be at a time.
+fn over_draft(mut rows: Vec<String>) -> Option<(Vec<String>, bool)> {
+    let at = rows.iter().rposition(|row| row.trim_start().starts_with("Send or clear your"))?;
+    let words = rows.split_off(at).join(" ");
+    let words: Vec<_> = words.split_whitespace().collect();
+    let can_go = words.join(" ").contains("ctrl+s to stash");
+    let says = match can_go {
+        true => " A half-typed message is in the way. Enter puts it aside, Esc says no.",
+        false => " A half-typed message is in the way. Answer at the computer. Esc says no.",
+    };
+    rows.push(says.to_owned());
+    Some((rows, can_go))
 }
