@@ -238,6 +238,28 @@ fn taken_after_waiting(before: &Entry, now: &Entry) -> bool {
     before.waits && !now.waits && matches!(now.what, What::Said(_))
 }
 
+/// What works in the background.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    id: String,
+    /// A subagent, and not a command.
+    pub agent: bool,
+}
+
+/// What the end of a turn leaves at work.
+fn in_background(event: &Value) -> Vec<Task> {
+    let tasks = event["background_tasks"].as_array().into_iter().flatten();
+    let runs = tasks.filter(|task| task["status"] == "running").filter_map(|task| {
+        let agent = match task["type"].as_str()? {
+            "subagent" | "teammate" | "workflow" => true,
+            "shell" | "monitor" => false,
+            _ => return None,
+        };
+        Some(Task { id: task["id"].as_str()?.to_owned(), agent })
+    });
+    runs.collect()
+}
+
 /// The number of [`Kept`]'s shape.
 pub const KEPT: u32 = 1;
 /// The shape from before this was a plugin, which has the same fields and two more. Remove it once no
@@ -294,6 +316,7 @@ pub struct Kept {
     asked_rows: Vec<Row>,
     /// Its Stop hooks were running.
     stopping: bool,
+    background: Vec<Task>,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
     /// The messages that wait behind a question. A version from before plugins knows only by these
@@ -414,6 +437,10 @@ pub struct Follow {
     pub stopped: bool,
     /// Claude has stopped and its Stop hooks run. One of the person's own may send it on.
     stopping: bool,
+    /// What the last turn left at work in the background.
+    pub background: Vec<Task>,
+    /// The person has said nothing in this conversation yet, so nothing is lost with it.
+    pub empty: bool,
     /// What the turn has written and run so far, for the files that it made.
     made: Option<Made>,
     /// Done when the cards for the files of the last turn are there. What comes after that turn in the
@@ -538,6 +565,8 @@ impl Follow {
             left_working: false,
             stopped: false,
             stopping: false,
+            background: Vec::new(),
+            empty: false,
             made: None,
             cards: None,
             ends: None,
@@ -974,6 +1003,7 @@ impl Follow {
                     self.writes(piece);
                 }
                 self.read_about().await;
+                self.background = in_background(&event);
                 self.stopping = self.reading.turn && (self.status().is_some() || self.runs());
                 if !self.stopping {
                     self.turn_over(SessionState::Finished { at: now(), failed: false });
@@ -996,7 +1026,10 @@ impl Follow {
                 }
                 self.turn_over(SessionState::Idle);
             }
-            "SubagentStop" => self.settle_of(&agent),
+            "SubagentStop" => {
+                self.background.retain(|task| Some(&task.id) != agent.as_ref());
+                self.settle_of(&agent);
+            }
             "SessionEnd" => {
                 self.settle_all();
                 self.turn_over(SessionState::Idle);
@@ -1484,7 +1517,8 @@ impl Follow {
     }
 
     /// So that a phone can open it again after a restart of the computer.
-    fn goes_on(&self) {
+    fn goes_on(&mut self) {
+        self.empty = false;
         // One that has left may still read its last lines while the next one runs.
         if self.screen.ended.get() {
             return;
@@ -1647,7 +1681,8 @@ impl Follow {
         self.path = Some(path);
         self.keep_ids(&mut entries, shown > 0).await;
         // One without a message yet can't be opened again.
-        match whole && !self.reading.talked {
+        self.empty = whole && !self.reading.talked;
+        match self.empty {
             true => self.cx.nothing_to_open(),
             false => self.goes_on(),
         }
@@ -2035,6 +2070,7 @@ impl Follow {
             asked: self.asked_calls(),
             asked_rows: self.asked_rows(),
             stopping: self.stopping,
+            background: self.background.clone(),
             later: self.later_before(),
         };
         let kept = serde_json::to_vec(&kept).expect("it is all JSON");
@@ -2093,6 +2129,7 @@ impl Follow {
         self.reading.ours = kept.ours;
         self.halted = kept.halted;
         self.stopping = kept.stopping;
+        self.background = kept.background;
         self.live.restore(kept.unwritten);
         self.live.told = kept.told;
         self.before_plan = kept.before_plan;

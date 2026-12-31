@@ -15,6 +15,8 @@ use std::rc::Rc;
 
 /// The person's own commands and skills come after ours.
 const OWN: u32 = 20;
+/// The choice that begins a new conversation where there is one already.
+const NEW: &str = "new";
 /// A tap this soon after Ultracode has changed was meant for the button as it was before: the second
 /// of two taps, or one while somebody changed it at the desk.
 const JUST: Duration = Duration::from_secs(2);
@@ -59,7 +61,15 @@ impl Follow {
         }
         commands.push(self.mode_picker(1));
         commands.extend(self.ultracode_button(3));
-        commands.push(button("new", "New conversation", "/clear", Does::Run, 4));
+        // It stands where people swipe, and Claude Code itself clears without a question.
+        let does = match self.empty {
+            true => Does::Run,
+            false => {
+                let new = pick(NEW, "Start a new conversation", &self.new_leaves());
+                Does::Pick { choices: vec![new], now: None }
+            }
+        };
+        commands.push(button("new", "New conversation", "/clear", does, 4));
         commands.push(button("compact", "Summarise", "/compact", Does::Run, 5));
         commands.push(button("review", "Review changes", "/review", Does::Run, 6));
         // What they show is read on the phone: one prints it, the other opens it as a card.
@@ -83,6 +93,25 @@ impl Follow {
             commands.push(button(&id, &own.name, &hint, does, OWN + number as u32));
         }
         commands
+    }
+
+    /// What becomes of this conversation, and of what works for it, once there is a new one.
+    fn new_leaves(&self) -> String {
+        let count =
+            |agents: bool| self.background.iter().filter(|task| task.agent == agents).count();
+        let named = |count: usize, one: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            all => Some(format!("{all} {one}s")),
+        };
+        let all = [named(count(true), "subagent"), named(count(false), "command")];
+        let all: Vec<String> = all.into_iter().flatten().collect();
+        let back = "Resume brings this one back.";
+        match self.background.len() {
+            0 => back.to_owned(),
+            1 => format!("{} goes on, and reports to the new one. {back}", all.concat()),
+            _ => format!("{} go on, and report to the new one. {back}", all.join(" and ")),
+        }
     }
 
     /// What the button does says whether it is on. While that isn't known, it is a choice of both.
@@ -159,6 +188,10 @@ impl Follow {
     async fn press_button(&mut self, command: &str, value: &str, wish: Wished) {
         let own = ["cmd/", "skill/"].iter().find_map(|id| command.strip_prefix(id));
         let typed = match command {
+            // A phone may still show the button that asks nothing.
+            "new" if !self.empty && value != NEW => {
+                return wish.say(no(Why::NotNow, "Tap New conversation again."));
+            }
             "new" => "/clear".to_owned(),
             "compact" => "/compact".to_owned(),
             "review" => "/review".to_owned(),

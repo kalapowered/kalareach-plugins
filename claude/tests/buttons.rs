@@ -267,15 +267,38 @@ fn the_modes_go_round_until_the_wanted_one_is_on() {
     scene.finish();
 }
 
+/// What the button for a new conversation says before it begins one. None: it begins one at once.
+fn says_first(scene: &Scene) -> Option<String> {
+    match button(scene, "new").expect("the button").does {
+        Does::Pick { choices, now: None } => {
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].name, "Start a new conversation");
+            Some(choices[0].detail.clone())
+        }
+        Does::Run => None,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn conversations_begin_come_back_and_are_summarised() {
+    let back = Some("Resume brings this one back.".to_owned());
     let mut scene = Scene::open("conversations");
     scene.to("says: Say apple.");
+    // Nothing is lost with an empty one.
+    assert_eq!(says_first(&scene), None);
     scene.kr.say("Say apple.");
     scene.to("/clear");
+    assert_eq!(says_first(&scene), back);
+    // A phone that still shows the button of the empty one.
     let wish = run(&mut scene, "new", None);
+    scene.kr.until("an answer", |kr| kr.did(wish).is_some());
+    let Some(Did::No { text, .. }) = scene.kr.did(wish) else { panic!("it began") };
+    assert_eq!(text, "Tap New conversation again.");
+    let wish = run(&mut scene, "new", Some("new"));
     scene.to("says: Say pear.");
     worked(&scene, wish);
+    assert_eq!(says_first(&scene), None);
     scene.kr.say("Say pear.");
     scene.to("/resume");
     assert_eq!(scene.in_short(), ["me", "claude", "note: New conversation.", "me", "claude"]);
@@ -293,6 +316,7 @@ fn conversations_begin_come_back_and_are_summarised() {
     let wish = run(&mut scene, "resume", Some(&choices[0].id));
     scene.to("says: Which fruit did you say first? One word.");
     worked(&scene, wish);
+    assert_eq!(says_first(&scene), back);
     scene.kr.say("Which fruit did you say first? One word.");
     scene.to("/context");
     let mut short = vec!["me", "claude", "note: New conversation.", "me", "claude"];
@@ -357,4 +381,26 @@ fn a_program_that_draws_the_same_again_and_again_wakes_nobody() {
     // It is there again with the first picture that differs.
     scene.in_the_prompt("x");
     assert_eq!(scene.kr.watched_files(), 1);
+}
+
+/// Claude Code lets the work in the background go on in the new conversation.
+#[test]
+fn a_new_conversation_says_what_becomes_of_the_subagents_and_does_so_after_an_update() {
+    let mut scene = Scene::open("agents_at_work");
+    scene.to("two agents begin");
+    let words = scene.next_prompt();
+    scene.kr.say(&words);
+    let ends = [
+        ("they work and the turn is over", "2 subagents go on, and report to the new one. "),
+        ("the first is done", "1 subagent goes on, and reports to the new one. "),
+        ("both are done", ""),
+    ];
+    for (mark, runs) in ends {
+        scene.to(mark);
+        let says = Some(format!("{runs}Resume brings this one back."));
+        assert_eq!(says_first(&scene), says);
+        scene.kr.restart();
+        scene.kr.pass(Duration::from_secs(3));
+        assert_eq!(says_first(&scene), says);
+    }
 }
