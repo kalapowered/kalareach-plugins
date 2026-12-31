@@ -1191,7 +1191,7 @@ impl Follow {
             "Bash" | "PowerShell" => {
                 if let Some(command) = input["command"].as_str().map(str::to_owned) {
                     let shell = Some(tool.to_lowercase());
-                    made.ran.push(Command { command, shell, folder, at: began });
+                    made.has_run(Command { command, shell, folder, at: began });
                 }
                 return;
             }
@@ -1204,7 +1204,7 @@ impl Follow {
         let path = input["file_path"].as_str().or_else(|| input["notebook_path"].as_str());
         let Some(path) = path.map(str::to_owned) else { return };
         if let Some(text) = text.as_str().map(str::to_owned) {
-            made.wrote.push(Written { path: path.clone(), text, at: began });
+            made.has_written(Written { path: path.clone(), text, at: began });
         }
         made.shown.push(path);
     }

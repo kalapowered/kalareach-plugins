@@ -172,14 +172,14 @@ pub fn name_files(turn: &mut Made, tool: &str, input: &Value, metadata: &Value, 
     let folder = turn.folder.clone();
     let full = |path: &str| path::here().join(&folder, path);
     let mut wrote = |path: &str, text: String| {
-        turn.wrote.push(Written { path: full(path), text, at });
+        turn.has_written(Written { path: full(path), text, at });
         turn.shown.push(full(path));
     };
     match tool {
         "shell" => {
             let command = text("command").unwrap_or_default().to_owned();
             let folder = text("workdir").map_or_else(|| folder.clone(), full);
-            turn.ran.push(Command { command, shell: None, folder, at });
+            turn.has_run(Command { command, shell: None, folder, at });
         }
         "write" => {
             let path = text("path").or_else(|| text("filePath")).unwrap_or_default();

@@ -996,6 +996,33 @@ pub struct Made {
     pub until: Option<Millis>,
 }
 
+/// So many of a turn's commands and of its texts count, the newest, and so many bytes of each. A turn
+/// can go on for a day, and an instance couldn't hold all that happened in it.
+const COUNT: usize = 2000;
+const BYTES: usize = 4 << 20;
+
+impl Made {
+    pub fn has_run(&mut self, command: Command) {
+        self.ran.push(command);
+        only_newest(&mut self.ran, |ran| ran.command.len());
+    }
+
+    pub fn has_written(&mut self, wrote: Written) {
+        self.wrote.push(wrote);
+        only_newest(&mut self.wrote, |wrote| wrote.text.len());
+    }
+}
+
+fn only_newest<T>(all: &mut Vec<T>, size: impl Fn(&T) -> usize) {
+    let mut bytes = 0;
+    let fits = |one: &&T| {
+        bytes += size(one);
+        bytes <= BYTES
+    };
+    let stay = all.iter().rev().take(COUNT).take_while(fits).count();
+    all.drain(..all.len() - stay);
+}
+
 /// A command that ran, with the scripts that it starts: a file that it names counts if it changed
 /// after `at`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1154,6 +1181,18 @@ mod tests {
         let only = Only { rows: [(3, "> ".into())].into(), ..Only::default() };
         there_and_back(Request { id: 1, want: Want::Type(Type { only, ..Type::default() }) });
         there_and_back(Event::Reply { to: 1, reply: Reply::Typed(Typed::Part { read: 7 }) });
+    }
+
+    #[test]
+    fn of_a_turn_without_an_end_only_the_newest_counts() {
+        let mut made = Made::default();
+        for at in 0..5000 {
+            made.has_run(Command { command: "make".into(), at, ..Command::default() });
+            let text = "x".repeat(10_000);
+            made.has_written(Written { path: "a.py".into(), text, at });
+        }
+        assert_eq!((made.ran.len(), made.ran[0].at), (COUNT, 3000));
+        assert_eq!((made.wrote.len(), made.wrote[0].at), (BYTES / 10_000, 5000 - 419));
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub fn note(made: &mut Made, item: &Value, folder: &str, began: Option<u64>) {
                 if let (Some(text), Some(at)) = (change["diff"].as_str(), began) {
                     let kind = change["kind"]["type"].as_str().unwrap_or_default();
                     let text = added(&items::diff(kind, text));
-                    made.wrote.push(Written { path: path.clone(), text, at });
+                    made.has_written(Written { path: path.clone(), text, at });
                 }
                 made.shown.push(path);
             }
@@ -49,7 +49,7 @@ pub fn note(made: &mut Made, item: &Value, folder: &str, began: Option<u64>) {
             if let (Some(line), Some(at)) = (item["command"].as_str(), began) {
                 let (shell, command) = items::in_shell(line).unzip();
                 let command = command.unwrap_or_else(|| line.to_owned());
-                made.ran.push(Command { command, shell, folder, at });
+                made.has_run(Command { command, shell, folder, at });
             }
         }
         "imageView" => made.shown.extend(item["path"].as_str().map(str::to_owned)),
