@@ -881,6 +881,13 @@ pub struct Card {
     /// Only a way back: this is about money, or not all of it is in view.
     #[serde(default)]
     pub only_back: bool,
+    /// The name of a page that the person opened to read, such as "Usage", and that waits for
+    /// nothing. No phone rings for it. `says` is then the page from its top, each line whole however
+    /// wide the terminal is, with an empty one between its parts, and may have more lines than
+    /// `rows`. "esc" has to close it. The other keys only show more of it: "left" and "right" its
+    /// tabs, "pageup" and "pagedown" what is above and below.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 /// What typing or sending is for. It ends with a Stop that came after it, also when the module hasn't

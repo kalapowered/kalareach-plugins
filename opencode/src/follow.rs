@@ -349,6 +349,7 @@ impl Follow {
                     keys: Vec::new(),
                     types: BTreeMap::new(),
                     only_back: false,
+                    page: None,
                 };
                 if let Some(list) = lists::open(&view) {
                     let keys = dialog_keys(&list.says);

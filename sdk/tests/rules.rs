@@ -493,6 +493,7 @@ async fn shows_a_card(started: Started) {
         keys: ["1", "2", "up"].map(str::to_owned).to_vec(),
         types: [("2".to_owned(), vec!["down".to_owned(), "enter".to_owned()])].into(),
         only_back: false,
+        page: None,
     };
     started.cx.card(Some(card));
 }

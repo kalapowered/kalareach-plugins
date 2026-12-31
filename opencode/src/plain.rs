@@ -56,6 +56,7 @@ pub fn dialog(cx: &Cx) -> Option<Card> {
         only_back: true,
         says: Vec::new(),
         types: BTreeMap::new(),
+        page: None,
     })
 }
 

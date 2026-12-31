@@ -53,7 +53,7 @@ impl Dialog {
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
         let text = text.to_owned();
         let (says, types) = Default::default();
-        cx.card(Some(Card { picture, rows, says, text, keys, types, only_back: cut }));
+        cx.card(Some(Card { picture, rows, says, text, keys, types, only_back: cut, page: None }));
         self.told = Some(new);
     }
 

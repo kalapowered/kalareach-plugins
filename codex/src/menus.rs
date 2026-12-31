@@ -101,6 +101,7 @@ pub fn card(view: &View, waits: &str) -> Option<Card> {
         keys: dialog_keys(&rows),
         types: BTreeMap::new(),
         only_back: !top_in_view(&screen) || only_back(&screen),
+        page: None,
     };
     if card.says.is_empty() {
         return None;
