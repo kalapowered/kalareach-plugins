@@ -11,7 +11,7 @@ use crate::live::{self, Live};
 use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
-use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
+use crate::transcript::{Entry, FROM_AGENTS, Reading, Round, STOPPED, Typed};
 use crate::{limit, past, say, screen, sessions, tools};
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, Wish, Written};
@@ -98,7 +98,7 @@ const LATER: &str = "later-";
 
 /// What a turn begins with that no person asked for: work in the background has ended, or another
 /// agent says something.
-const NEWS: [&str; 2] = ["<task-notification>", "<agent-message"];
+const NEWS: [&str; 3] = ["<task-notification>", FROM_AGENTS[0], FROM_AGENTS[1]];
 /// What the tasks of the follower tell it.
 pub enum Msg {
     /// A picker was used, and it worked.

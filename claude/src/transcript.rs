@@ -102,8 +102,15 @@ struct Ended {
 pub const STOPPED: &str = "Stopped.";
 
 /// What Claude Code writes under the person's name for itself.
-const ITS_OWN: [&str; 4] =
-    ["<local-command-stdout>", "<local-command-caveat>", "<system-reminder>", "<agent-message "];
+const ITS_OWN: [&str; 3] =
+    ["<local-command-stdout>", "<local-command-caveat>", "<system-reminder>"];
+/// The same for what a subagent says, or another Claude Code on this computer.
+pub const FROM_AGENTS: [&str; 2] = ["<agent-message ", "<cross-session-message "];
+
+/// No person wrote it.
+fn is_its_own(text: &str) -> bool {
+    ITS_OWN.iter().chain(&FROM_AGENTS).any(|own| text.starts_with(own))
+}
 
 /// How a round of Stop hooks ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,7 +205,13 @@ impl Reading {
         let at = record["timestamp"].as_str().and_then(millis).unwrap_or(0);
         let id = record["uuid"].as_str().unwrap_or_default();
         match record["type"].as_str() {
-            Some("user") if record["isMeta"] == true => self.attached(&record, at, &mut out),
+            Some("user") if record["isMeta"] == true => {
+                // "Another Claude session sent a message:", which begins a turn here.
+                if record["origin"]["kind"] == "peer" && !self.turn {
+                    self.begins_unasked();
+                }
+                self.attached(&record, at, &mut out);
+            }
             Some("user") if record["isCompactSummary"] != true => {
                 self.user(&record, place, id, at, &mut out);
             }
@@ -339,7 +352,7 @@ impl Reading {
         if text.starts_with("<bash-stdout>") {
             return self.shell_printed(text, out);
         }
-        if text.starts_with("<agent-message ") {
+        if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
             self.begins_unasked();
         }
         if text.starts_with("Your claude.ai usage ") && text.ends_with(GOES_ON) {
@@ -348,7 +361,7 @@ impl Reading {
             let text = "The limit is over, so Claude Code goes on.".to_owned();
             return out.push(entry(id, at, What::Note { text, bad: false }));
         }
-        if text.is_empty() || ITS_OWN.iter().any(|own| text.starts_with(own)) {
+        if text.is_empty() || is_its_own(text) {
             return;
         }
         // A command is the same message as its words, which may have waited or been held.
@@ -783,8 +796,7 @@ impl Reading {
     fn queue(&mut self, record: &Value, at: u64, out: &mut Vec<Entry>) {
         let text = record["content"].as_str().unwrap_or_default().trim();
         // Claude Code queues what it tells itself too.
-        let own = text.starts_with("<task-notification>")
-            || ITS_OWN.iter().any(|own| text.starts_with(own));
+        let own = text.starts_with("<task-notification>") || is_its_own(text);
         match record["operation"].as_str() {
             Some("enqueue") if !text.is_empty() && !own && at >= self.began => {
                 let pictured = text.contains("[Image #");
@@ -983,6 +995,38 @@ mod tests {
         assert!(matches!(&left[..], [Entry { what: What::Ran(Ran { state: Stopped, .. }), .. }]));
     }
 
+    /// As 2.1.358 writes it: the queue has the bare message, and the turn begins with more words.
+    #[test]
+    fn a_message_of_another_claude_code_is_not_the_persons() {
+        let message = "<cross-session-message from=\"uds:/tmp/a.sock\" from-name=\"shop\">\nThe tests \
+                       pass.\n</cross-session-message>";
+        let queue = |operation: &str, content: Option<&str>| {
+            let mut record = json!({"type": "queue-operation", "operation": operation,
+                                    "timestamp": "2026-12-31T05:02:01.869Z"});
+            if let Some(content) = content {
+                record["content"] = content.into();
+            }
+            record
+        };
+        let mut reading = Reading::default();
+        for record in [queue("enqueue", Some(message)), queue("dequeue", None)] {
+            assert!(reading.line(0, &record.to_string()).is_empty());
+        }
+        let begins = json!({"type": "user", "uuid": "u", "isMeta": true, "origin": {"kind": "peer"},
+            "message": {"content": format!("Another Claude session sent a message:\n{message}\n\nThis \
+                                            came from another Claude session")}});
+        assert!(reading.line(0, &begins.to_string()).is_empty());
+        assert!(reading.turn && reading.news && reading.unasked == 1);
+        // One that comes while Claude works begins nothing.
+        let given = json!({"type": "attachment", "attachment": {"type": "queued_command",
+            "prompt": message, "commandMode": "prompt", "origin": {"kind": "peer"}}});
+        let removed = queue("remove", Some(message));
+        for record in [queue("enqueue", Some(message)), removed, given] {
+            assert!(reading.line(0, &record.to_string()).is_empty());
+        }
+        assert_eq!((reading.unasked, reading.waiting().len()), (1, 0));
+    }
+
     #[test]
     fn a_stop_hook_that_sends_claude_on_leaves_the_turn_open() {
         let mut reading = Reading::default();
@@ -1035,8 +1079,10 @@ mod tests {
         assert!(open(user("<task-notification>done</task-notification>")));
         assert!(!open(json!({"type": "assistant", "isApiErrorMessage": true,
                              "message": {"content": []}})));
-        assert!(open(user("<agent-message from=\"a\">Done</agent-message>")));
-        assert!(!open(json!({"type": "system", "subtype": "turn_duration"})));
+        for own in ["agent-message", "cross-session-message"] {
+            assert!(open(user(&format!("<{own} from=\"a\">\nDone\n</{own}>"))));
+            assert!(!open(json!({"type": "system", "subtype": "turn_duration"})));
+        }
         let resets = "Your claude.ai usage limit has reset. Continue the task you were working on \
                       when the limit was reached; do not repeat work that is already complete.";
         assert!(open(user(resets)));
@@ -1102,7 +1148,12 @@ mod tests {
             ("queued:2026-12-30T07:00:01.000Z", "queued:2026-12-30T07:00:02.000Z");
         assert_eq!(queue("enqueue", "go on", 1), (vec![first.to_owned()], 1));
         assert_eq!(queue("enqueue", "go on", 2), (vec![second.to_owned()], 2));
-        for own in ["<agent-message from=\"a\">go on</agent-message>", "<task-notification>x"] {
+        let others = [
+            "<agent-message from=\"a\">go on</agent-message>",
+            "<cross-session-message from=\"a\" from-name=\"b\">\ngo on\n</cross-session-message>",
+            "<task-notification>x",
+        ];
+        for own in others {
             assert_eq!(queue("enqueue", own, 3), (vec![], 2));
             assert_eq!(queue("remove", own, 4), (vec![], 2));
         }
