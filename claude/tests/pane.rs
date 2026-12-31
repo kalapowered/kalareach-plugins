@@ -66,6 +66,10 @@ fn a_dialog_beside_the_pane_has_its_card() {
         assert_eq!(shown[0], "Bash command · from the general-purpose agent", "{shown:?}");
         // All of it is in view, so a phone may say yes to it.
         assert!(kr.card.as_ref().is_some_and(|card| !card.only_back));
+        // And the phone shows it without the pane.
+        let says: Vec<_> =
+            kr.card.iter().flat_map(|card| &card.says).map(|row| row.trim()).collect();
+        assert_eq!(says, shown);
         assert!(shown.iter().any(|row| row.ends_with("1. Yes")), "{shown:?}");
         assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
     }
@@ -90,7 +94,8 @@ fn words_in_the_pane_are_no_dialog() {
         draws(&mut kr, &screen);
         kr.card.unwrap()
     });
-    assert_eq!((one.rows, one.keys, one.text), (other.rows, other.keys, other.text));
+    assert_eq!((one.rows, one.says), (other.rows, other.says));
+    assert_eq!((one.keys, one.text), (other.keys, other.text));
 }
 
 /// A yes covers what is shown, so nothing of it may be missing.
@@ -113,6 +118,8 @@ fn a_dialog_as_wide_as_the_window_stays_whole() {
         draws(&mut kr, &screen);
         let card = kr.card.as_ref().expect("a card");
         assert_eq!(card.only_back, above.is_empty());
+        let in_words = card.says.iter().filter(|row| **row == change).count();
+        assert!(card.says.is_empty() || in_words == 2, "{card:?}");
         let rows: Vec<&str> = screen.lines().collect();
         let whole = |at: &&u16| rows.get(usize::from(**at)) == Some(&change.as_str());
         assert_eq!(card.rows.iter().filter(whole).count(), 2, "{card:?}");

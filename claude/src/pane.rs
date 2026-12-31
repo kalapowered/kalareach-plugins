@@ -21,6 +21,10 @@ pub fn left_out(view: &View) -> Vec<String> {
     rows
 }
 
+pub fn is_open(view: &View) -> bool {
+    find(view, &view.text_rows()).is_some()
+}
+
 /// Where the pane begins, and the row that it ends above. Its line stands in the same column of each
 /// row from the first one on, down to the rule above the prompt, or to the end where a dialog has
 /// the place of the prompt. What is in the conversation has an empty row between it and those, so a

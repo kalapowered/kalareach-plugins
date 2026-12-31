@@ -5,7 +5,7 @@
 //! a person presses on it.
 
 use crate::page::Page;
-use crate::{first_start, screen};
+use crate::{first_start, pane, screen};
 use kr_plugin::Cx;
 use kr_plugin::api::Card;
 use kr_plugin::text::dialog_keys;
@@ -85,9 +85,14 @@ impl Dialog {
         }
         let texts: Vec<_> = shown.iter().map(|at| rows[*at].as_str()).collect();
         let keys = dialog_keys(&texts);
+        // `kr` would show the rows as they are, with the changes in the pane between the words.
+        let says = match pane::is_open(&cx.screen()) {
+            true => texts.iter().map(|text| (*text).to_owned()).collect(),
+            false => Vec::new(),
+        };
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
         let text = text.to_owned();
-        let (says, types) = Default::default();
+        let types = Default::default();
         let (only_back, page) = (cut, None);
         cx.card(Some(Card { picture, rows, says, text, keys, types, only_back, page }));
         self.told = Some(new);
