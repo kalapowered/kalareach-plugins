@@ -46,8 +46,8 @@ impl Follow {
         if !self.catalog.models.is_empty() {
             let choices = self.catalog.models.iter();
             let choices = choices.map(|model| pick(&model.id, &model.name, &model.about)).collect();
-            let does = Does::Pick { choices, now: now.map(|model| model.id.clone()) };
-            commands.push(button("model", "Model", "/model", does, 0));
+            let now = now.map(|model| model.id.clone());
+            commands.push(setting("model", "Model", "/model", choices, now, 0));
         }
         if let Some(model) = now.filter(|model| !model.efforts.is_empty()) {
             let choices = model.efforts.iter().filter_map(|level| {
@@ -55,8 +55,7 @@ impl Follow {
                 Some(pick(level, name, ""))
             });
             let known = (!self.effort.is_empty()).then(|| self.effort.clone());
-            let does = Does::Pick { choices: choices.collect(), now: known };
-            commands.push(button("effort", "Effort", "/effort", does, 2));
+            commands.push(setting("effort", "Effort", "/effort", choices.collect(), known, 2));
         }
         commands.push(self.mode_picker(1));
         commands.extend(self.ultracode_button(3));
@@ -118,9 +117,7 @@ impl Follow {
         });
         let choices = modes.map(|(id, _, name, about)| pick(id, name, about)).collect();
         let now = (!self.mode.is_empty()).then(|| self.mode.clone());
-        let on = screen::MODES.iter().find(|(id, ..)| *id == self.mode);
-        let name = on.map_or("Mode".to_owned(), |(_, _, name, _)| format!("Mode: {name}"));
-        button("mode", &name, "", Does::Pick { choices, now }, order)
+        setting("mode", "Mode", "", choices, now, order)
     }
 
     pub async fn command(&mut self, command: &str, value: Option<&str>, wish: Wished) {
@@ -376,6 +373,20 @@ fn button(id: &str, name: &str, hint: &str, does: Does, order: u32) -> PaletteCo
         does,
         order,
     }
+}
+
+/// A choice, with what holds now in the name of its button once that is known.
+fn setting(
+    id: &str,
+    name: &str,
+    hint: &str,
+    choices: Vec<Choice>,
+    now: Option<String>,
+    order: u32,
+) -> PaletteCommand {
+    let held = choices.iter().find(|choice| Some(&choice.id) == now.as_ref());
+    let name = held.map_or(name.to_owned(), |held| format!("{name}: {}", held.name));
+    button(id, &name, hint, Does::Pick { choices, now }, order)
 }
 
 fn picture(id: &str) -> &str {

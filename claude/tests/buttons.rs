@@ -52,6 +52,7 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     scene.to("picked");
     worked(&scene, wish);
     assert_eq!(chosen(&scene, "model").as_deref(), Some("haiku"));
+    assert_eq!(button(&scene, "model").unwrap().name, "Model: Haiku");
     scene.kr.say("Say hello.");
     scene.to("the picker after a message");
     // Claude Code asks whether it really should, because it has to read the conversation again.
@@ -62,6 +63,24 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     assert_eq!(notes(&scene), ["Model: Haiku", "Model: Sonnet"]);
     assert_eq!(scene.said(), ["Say hello."]);
     scene.finish();
+}
+
+/// Before the first message nothing may have said which model it is.
+#[test]
+fn a_button_says_only_what_is_known() {
+    let lists =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/lists.json")).unwrap();
+    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+        .on_run(move |_, _| (lists.clone(), 0))
+        .start();
+    let name = |kr: &Kr, id: &str| {
+        let button = kr.shows.commands.iter().flatten().find(|button| button.id == id);
+        button.map(|button| button.name.clone())
+    };
+    kr.hook_tells("SessionStart", &json!({ "cwd": "/work", "source": "startup" }));
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(name(&kr, "model").as_deref(), Some("Model"));
+    assert_eq!(name(&kr, "mode").as_deref(), Some("Mode"));
 }
 
 /// The lists are asked for in the folder that Claude Code was started in. One that it has fetched
@@ -102,6 +121,7 @@ fn the_effort_for_this_session() {
     scene.to("picked");
     worked(&scene, wish);
     assert_eq!(chosen(&scene, "effort").as_deref(), Some("medium"));
+    assert_eq!(button(&scene, "effort").unwrap().name, "Effort: Medium");
     assert_eq!(notes(&scene), ["Effort: Medium"]);
     assert_eq!(scene.said(), [""; 0]);
 }
