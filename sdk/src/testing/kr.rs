@@ -30,6 +30,8 @@ const KEY: Duration = Duration::from_millis(300);
 const ASKS: Duration = Duration::from_secs(10);
 /// So long an answer lets the plugin do something.
 const ANSWER: Duration = Duration::from_secs(14);
+/// Words of the program's that are older only stand in the conversation.
+const NOTIFIES: Duration = Duration::from_secs(600);
 /// So long words wait for a program that is slow to start and hasn't said that it is ready.
 const READY: Duration = Duration::from_secs(20);
 /// A message that is taken sooner never shows as one that waits.
@@ -72,9 +74,14 @@ pub struct Kr {
     pub placed: Vec<String>,
     count: u64,
 
+    /// What this `kr` can do, for the next start. An older one has fewer of these.
+    pub can: Vec<String>,
+
     // What phones show.
     /// The conversation, in order.
     pub items: Vec<(String, What)>,
+    /// The words that phones were notified of.
+    pub notified: Vec<String>,
     /// All parts of the session as they are now.
     pub shows: Show,
     /// The questions that are open.
@@ -272,7 +279,9 @@ impl Kr {
             woken: 0,
             placed: Vec::new(),
             count: 0,
+            can: vec![api::NOTIFY.to_owned()],
             items: Vec::new(),
+            notified: Vec::new(),
             shows: Show::default(),
             asks: Vec::new(),
             answered: Vec::new(),
@@ -397,7 +406,7 @@ impl Kr {
             Some(stand_in) => Role::StandIn(stand_in.clone()),
             None => Role::Program(program),
         };
-        let start = Start { host, role, can: Vec::new() };
+        let start = Start { host, role, can: self.can.clone() };
         let saved = self.saved.as_ref().map(|(_, state)| state.clone()).unwrap_or_default();
         let message = api::pack(&start, &saved).expect("a start is JSON");
         let native = self.native.as_mut().expect("the program still runs");
@@ -1117,6 +1126,15 @@ impl Kr {
                     None => self.items.push((item, what)),
                 }
                 self.reply(id, if old.is_none() { Reply::Yes } else { Reply::No });
+            }
+            Want::Notify { item, text, at } => {
+                assert!(self.can.iter().any(|can| can == api::NOTIFY), "this kr can't notify");
+                if !self.items.iter().any(|(of, _)| *of == item) {
+                    let new = at.is_none_or(|at| at + NOTIFIES.as_millis() as u64 >= now());
+                    self.notified.extend(new.then(|| text.clone()));
+                    self.items.push((item, What::Wrote { text, writing: false }));
+                }
+                self.reply(id, Reply::Done);
             }
             Want::Written { start } => {
                 let wrote = |(id, what): &(String, What)| match what {

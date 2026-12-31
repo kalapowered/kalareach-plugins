@@ -7,11 +7,11 @@ use kr_plugin::api::talk::{
     Answer, Ask, AskWhat, Choice, DetailIs, Question, QuestionReply, Said, What,
 };
 use kr_plugin::api::{
-    AtPrompt, Card, Desk, Did, Event as Told, Message, Not, On, Only, Over, Row, Show, Taken, Type,
-    Typed, Wish,
+    AtPrompt, Card, Desk, Did, Event as Told, Message, Not, On, Only, Over, Phones, Row, Show,
+    Taken, Type, Typed, Wish,
 };
 use kr_plugin::testing::{Kr, program};
-use kr_plugin::time::{Duration, Instant, sleep};
+use kr_plugin::time::{Duration, Instant, now, sleep};
 use kr_plugin::{Event, Plugin, Started, begin, no_calls};
 use serde_json::json;
 use std::cell::Cell;
@@ -692,4 +692,36 @@ fn words_wait_for_a_program_that_is_slow_to_start() {
     let words = kr.say("hello");
     kr.pass(Duration::from_secs(21));
     assert!(matches!(kr.did(words), Some(Did::No { .. })));
+}
+
+async fn has_words_for_the_person(started: Started) {
+    let before = now() - 700_000;
+    started.cx.notify("old", "The tests are running", Some(before));
+    started.cx.notify("new", "The tests are done", Some(now()));
+    // The program's log says it once more.
+    started.cx.notify("new", "The tests are done", None);
+    let _ = started.cx.phones().changed().await;
+    started.cx.notify("later", "All is well", None);
+}
+
+#[test]
+fn words_for_the_person_ring_once_and_only_while_they_are_new() {
+    let mut kr = kr!(has_words_for_the_person);
+    assert_eq!(kr.notified, ["The tests are done"]);
+    assert_eq!(kr.items.len(), 2);
+    kr.restart();
+    kr.phones(Phones { look: true, ..Phones::default() });
+    assert_eq!(kr.notified, ["The tests are done", "All is well"]);
+    assert_eq!(kr.items.len(), 3);
+}
+
+#[test]
+fn an_older_kr_only_shows_the_words() {
+    let start = |started| begin(has_words_for_the_person(started));
+    let mut kr = Kr::new(Plugin { manifest: MANIFEST, start, call: no_calls }, program("small"));
+    kr.can.clear();
+    let kr = kr.start();
+    assert!(kr.notified.is_empty());
+    let shown = kr.item("new");
+    assert!(matches!(shown, Some(What::Wrote { text, .. }) if text == "The tests are done"));
 }

@@ -125,6 +125,7 @@ pub(crate) enum Over {
 pub(crate) struct Here {
     host: RefCell<Option<Rc<Host>>>,
     program: RefCell<Option<Rc<Program>>>,
+    can: RefCell<Vec<String>>,
     /// The ids of the items in the conversation.
     pub known: RefCell<HashSet<String>>,
     waits: RefCell<Vec<Waits>>,
@@ -186,6 +187,11 @@ impl Here {
         self.host.borrow().clone().expect("a plugin runs after its start")
     }
 
+    /// Whether this `kr` can do that, by its name in [`Start::can`].
+    pub fn can(&self, what: &str) -> bool {
+        self.can.borrow().iter().any(|can| can == what)
+    }
+
     /// Only in an instance that follows a program.
     pub fn program(&self) -> Rc<Program> {
         self.program.borrow().clone().expect("a stand-in follows no program")
@@ -223,6 +229,7 @@ pub(crate) fn begin(start: &Start) -> Events {
     let (events, heard) = mpsc::unbounded_channel();
     HERE.with(|here| {
         here.host.replace(Some(Rc::new(start.host.clone())));
+        here.can.replace(start.can.clone());
         here.events.replace(Some(events));
         if let Role::Program(program) = &start.role {
             here.known.replace(program.known.iter().cloned().collect());

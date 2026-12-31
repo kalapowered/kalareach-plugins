@@ -366,6 +366,8 @@ With `cx.put` an item can be added to the conversation, or updated by using the 
 
 A `Ran` has a `title` like "Read notes.txt" and says how it went. Set `icon` to the same [images](#pictures) used for buttons: `command` for running a command, `edit` for editing, `file` for reading a file, and `search` or `web` for finding something. Without one, the row will show the app's plain icon.
 
+`cx.notify` adds the program's words to the conversation and sends them to your phone as a notification, for news that needs no answer.
+
 `cx.ask` can ask you something on your phone. `Question` can offer options or a text box, while `Permission` offers Allow and Deny. Since this is what you are agreeing to, `detail` should give exactly what the program will do, and `detail_is` says how to read it:
 
 | `detail_is` | What `detail` holds |

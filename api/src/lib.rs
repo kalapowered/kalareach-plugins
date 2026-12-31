@@ -49,6 +49,9 @@ use talk::{Answer, Ask, FileRef, PaletteCommand, Said, SessionState, What, Why};
 /// [`Start::can`] instead.
 pub const INTERFACE: u32 = 1;
 
+/// In [`Start::can`]: the host takes [`Want::Notify`].
+pub const NOTIFY: &str = "notify";
+
 /// Milliseconds since 1970.
 pub type Millis = u64;
 
@@ -479,6 +482,18 @@ pub enum Want {
         start: String,
     },
     Show(Show),
+    /// Words that the program has for the person now, and that need no answer. The host puts them into
+    /// the conversation as what the program wrote, and notifies phones of them. It does neither for
+    /// an item that is there already, so that reading again rings nobody. `at`: when the program said
+    /// it. What is older than ten minutes by then only stands in the conversation. Of several within
+    /// ten seconds only the last one rings, and none does while somebody is at the session.
+    /// [`Reply::Done`]. Only where [`Start::can`] names [`NOTIFY`].
+    Notify {
+        item: String,
+        text: String,
+        #[serde(default)]
+        at: Option<Millis>,
+    },
     /// The answer to a person's wish. The words are for people.
     Did {
         person: u64,

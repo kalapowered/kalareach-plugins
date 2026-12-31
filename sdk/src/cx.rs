@@ -5,8 +5,8 @@
 
 use crate::api::talk::{Ask, FileRef, PaletteCommand, SessionState, What, Why};
 use crate::api::{
-    AtPrompt, Card, Desk, Did, Error, Made, Message, Millis, Not, On, Phones, Process, Reopens,
-    Reply, Show, Shown, Stands, Type, Typed, Waits, Want,
+    AtPrompt, Card, Desk, Did, Error, Made, Message, Millis, NOTIFY, Not, On, Phones, Process,
+    Reopens, Reply, Show, Shown, Stands, Type, Typed, Waits, Want,
 };
 use crate::ask::AskTicket;
 use crate::fs;
@@ -91,6 +91,25 @@ impl Cx {
     /// The same for something that happened at another time than now, in milliseconds since 1970.
     pub fn put_at(&self, id: impl Into<String>, what: What, at: u64) {
         self.put_item(id.into(), what, Some(at));
+    }
+
+    /// Puts words into the conversation that the program has for the person now, and that need no
+    /// answer, and notifies phones of them. Only the first time for an id: one that is there already
+    /// stays as it is, and rings nobody. So say this wherever you hear of the words first, with when
+    /// the program said them. Older ones, and all of them with a `kr` that can't do this yet, only
+    /// stand in the conversation.
+    pub fn notify(&self, id: impl Into<String>, text: impl Into<String>, at: Option<Millis>) {
+        let (item, text) = (id.into(), text.into());
+        if !HERE.with(|here| here.known.borrow_mut().insert(item.clone())) {
+            return;
+        }
+        let want = match HERE.with(|here| here.can(NOTIFY)) {
+            true => Want::Notify { item, text, at },
+            false => {
+                Want::Put { item, what: What::Wrote { text, writing: false }, at, only_new: true }
+            }
+        };
+        host::tell(want, &[]);
     }
 
     /// Puts what was said to the questions of an ask in place of its item: an item for each question
