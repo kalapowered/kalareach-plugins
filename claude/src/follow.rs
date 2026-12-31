@@ -552,11 +552,6 @@ pub struct Follow {
     pub behind: Option<String>,
 }
 
-/// Somebody's words stand in the prompt.
-fn half_typed(rows: &[String]) -> bool {
-    screen::prompt(rows).is_some_and(|held| !say::empty(&held))
-}
-
 /// The person said something. A conversation that `/clear` began has only that at first.
 fn is_message(entry: &Entry) -> bool {
     !entry.waits && matches!(&entry.what, What::Said(said) if said.text != "/clear")
@@ -1582,7 +1577,7 @@ impl Follow {
         };
         let silent = !self.summarising && !say::turns(&rows);
         let idle = self.status() == Some(false) && screen::input(&rows);
-        let rests = silent && (idle || in_view && !works && !half_typed(&rows));
+        let rests = silent && (idle || in_view && !works && !say::is_silent(&rows));
         let just = self.rested.is_some_and(|at| at.elapsed() < AGAIN);
         let unasked = self.reading.unasked;
         let left = self.taking.as_ref().map_or(0, |taking| taking.left);
@@ -1590,7 +1585,7 @@ impl Follow {
         let halted = self.halted;
         let limited = self.goes_on.is_some() && self.working.is_none();
         let busy = self.status() == Some(true);
-        let unsure = busy && self.working.is_some() && !works && half_typed(&rows);
+        let unsure = busy && self.working.is_some() && !works && say::is_silent(&rows);
         Waiting {
             queued,
             coming,
@@ -1623,14 +1618,14 @@ impl Follow {
     }
 
     /// Whether it says below its prompt that a turn runs. A subagent in the background is none.
-    /// With a half line in the prompt it doesn't say so, and only what it writes down tells: a turn
+    /// Where that place is silent only what it writes down tells: a turn
     /// that nobody asked for always gets its end there. A person's that is stopped before the
     /// answer has none, and then work in the background keeps it busy too.
     pub fn runs(&self) -> bool {
         let (rows, reading) = (self.screen.rows(), &self.reading);
         let open = reading.turn && !reading.answered;
         let sure = open && (reading.news || !reading.is_in_background());
-        say::turns(&rows) || half_typed(&rows) && sure && self.status() == Some(true)
+        say::turns(&rows) || say::is_silent(&rows) && sure && self.status() == Some(true)
     }
 
     /// Stop is done.

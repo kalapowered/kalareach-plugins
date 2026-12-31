@@ -749,10 +749,7 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
 /// The cursor is on "3 background tasks · enter to view tasks", between the prompt and the list of
 /// the agents. Esc only leaves that, and stops nothing. A narrow terminal cuts these words.
 pub fn on_tasks(rows: &[String]) -> bool {
-    let rule = rows.iter().rposition(|row| is_rule(row));
-    let below = rule.map_or(&[][..], |rule| &rows[rule + 1..]);
-    let footer = below.iter().find(|row| row.trim_start().starts_with(['⏸', '⏵']));
-    let last = footer.and_then(|row| row.rsplit('·').next()).map_or("", str::trim);
+    let last = last_hint(rows);
     match last.strip_suffix('…') {
         // "e…" can be "esc to interrupt" as well.
         Some(cut) => cut.len() > 1 && TASKS.starts_with(cut),
@@ -761,6 +758,13 @@ pub fn on_tasks(rows: &[String]) -> bool {
 }
 
 const TASKS: &str = "enter to view tasks";
+
+/// What stands last beside the mode: "↓ to manage".
+pub fn last_hint(rows: &[String]) -> &str {
+    let mut below = footer(rows).iter();
+    let row = below.find(|row| row.trim_start().starts_with(['⏸', '⏵']));
+    row.and_then(|row| row.rsplit('·').next()).map_or("", str::trim)
+}
 
 /// Where the list of the agents begins.
 fn agents_from(rows: &[String]) -> Option<usize> {

@@ -26,6 +26,8 @@ struct Desk {
     held: String,
     row: usize,
     aside: String,
+    /// The terminal is so narrow that nothing says where the cursor is, or that a turn runs.
+    narrow: bool,
     /// It doesn't follow the keys that lead back.
     stays: bool,
     /// It follows Enter late, and until then the list is gone from the screen.
@@ -47,6 +49,7 @@ impl Default for Desk {
             held: String::new(),
             row: 0,
             aside: String::new(),
+            narrow: false,
             stays: false,
             half: false,
             entered: false,
@@ -101,6 +104,7 @@ impl Desk {
         };
         let works = if self.stopped.contains(&self.opened) { "" } else { " · esc to interrupt" };
         let below = match (self.cursor, self.opened) {
+            (None, _) if self.narrow => "  ⏸ manual mode on · 3 background tasks · …".to_owned(),
             (None, _) if self.on_tasks => {
                 "  ⏸ manual mode on · 3 background tasks · enter to view tasks".to_owned()
             }
@@ -216,6 +220,26 @@ fn the_tasks_above_the_list_are_on_the_way_too() {
         assert_eq!(desk.borrow().stopped, [0], "{opened} {on_tasks} {cursor:?}");
         assert!(!desk.borrow().on_tasks);
     }
+}
+
+/// Then the first Esc only leaves the tasks. The phone doesn't hear that it is done, and the next Stop
+/// ends that.
+#[test]
+fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
+    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
+    let (mut kr, desk) = at_the_desk(desk);
+    let path = "/home/me/.claude/sessions/4242.json".to_owned();
+    kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
+    kr.hook_of(4242, "UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.pass(Duration::from_secs(1));
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(20));
+    let Some(Did::No { text, .. }) = kr.did(stop) else { panic!("{:?}", kr.did(stop)) };
+    assert_eq!(text, "It isn't clear whether Claude Code has stopped. Look in Terminal.");
+    assert!(desk.borrow().stopped.is_empty() && !desk.borrow().on_tasks);
+    kr.stop();
+    kr.pass(Duration::from_secs(20));
+    assert_eq!(desk.borrow().stopped, [0]);
 }
 
 /// The keys of somebody who moves in the list go on while the way back is walked.

@@ -554,6 +554,16 @@ pub fn turns(rows: &[String]) -> bool {
     footer.contains(words) || footer.split('·').any(cut)
 }
 
+/// Whether the footer can't say that a turn runs: with somebody's words in the prompt, with the
+/// cursor on the tasks, and where a narrow terminal has cut it before that place.
+pub fn is_silent(rows: &[String]) -> bool {
+    let is_cut = screen::last_hint(rows).strip_suffix('…').is_some_and(|cut| {
+        matches!(cut, "" | "e") || cut.starts_with(|c: char| c == '/' || c.is_ascii_digit())
+    });
+    let held = screen::prompt(rows).is_some_and(|held| !empty(&held));
+    held || is_cut || screen::on_tasks(rows)
+}
+
 /// The text as keys that only write it.
 pub fn typed(text: &str) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
