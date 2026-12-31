@@ -10,7 +10,7 @@ use crate::items;
 use crate::queue;
 use kr_plugin::api::talk::What;
 use kr_plugin::spawn;
-use kr_plugin::text::first_words;
+use kr_plugin::text::closing_line;
 use kr_plugin::time::{Duration, Instant, now};
 use serde_json::Value;
 
@@ -194,7 +194,7 @@ impl Follow {
         if text.trim().is_empty() {
             return;
         }
-        self.words = first_words(text);
+        self.words = closing_line(text);
         if let Some(turn) = &mut self.making {
             turn.reply.push_str(text);
             turn.reply.push('\n');

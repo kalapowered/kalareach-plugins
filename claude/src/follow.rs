@@ -18,7 +18,7 @@ use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, 
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::task::JoinHandle;
-use kr_plugin::text::{end_of, first_words};
+use kr_plugin::text::{closing_line, end_of};
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
@@ -1216,7 +1216,7 @@ impl Follow {
         self.stopping = false;
         // Before the state: phones ring for that, and show this line.
         self.cx.line(match state {
-            SessionState::Finished { .. } => first_words(&self.said),
+            SessionState::Finished { .. } => closing_line(&self.said),
             _ => String::new(),
         });
         self.cx.state(state);

@@ -11,7 +11,7 @@ use crate::queue;
 use kr_plugin::api::Made;
 use kr_plugin::api::talk::What;
 use kr_plugin::spawn;
-use kr_plugin::text::first_words;
+use kr_plugin::text::closing_line;
 use kr_plugin::time::{Duration, now, sleep};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -156,7 +156,7 @@ impl Follow {
         }
         for (number, ((id, what), at)) in listed.into_iter().enumerate() {
             if let What::Wrote { text, .. } = &what {
-                self.words = first_words(text);
+                self.words = closing_line(text);
             }
             // What a phone wrote says what the phone wrote, not what OpenCode made of it.
             if matches!(what, What::Said(_)) && self.cx.took(&id) {

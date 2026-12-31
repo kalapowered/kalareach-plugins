@@ -97,9 +97,10 @@ fn a_message_goes_to_the_server_and_its_answer_comes_back() {
     event(&mut kr, "session.text.delta", part("Done"));
     kr.pass(Duration::from_millis(200));
     assert!(matches!(&kr.items.last().unwrap().1, What::Wrote { writing: true, .. }));
-    event(&mut kr, "session.text.ended", part("Done."));
+    event(&mut kr, "session.text.ended", part("Done. Shall I push it?"));
     event(&mut kr, "session.execution.succeeded", json!({}));
-    assert_eq!(said(&kr), ["fix it", "Done."]);
+    assert_eq!(said(&kr), ["fix it", "Done. Shall I push it?"]);
+    assert_eq!(kr.shows.line.as_deref(), Some("Shall I push it?"), "the push asks it");
     assert!(matches!(kr.shows.state, Some(SessionState::Finished { failed: false, .. })));
     let reopens = kr.reopens.as_ref().unwrap();
     assert_eq!(reopens.args, ["--session", "ses_1"]);

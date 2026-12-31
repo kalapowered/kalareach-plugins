@@ -7,6 +7,10 @@ use crate::api::talk::FileRef;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+mod closing;
+
+pub use closing::closing_line;
+
 /// The first line, at most this many characters, with "…" where something is left out.
 pub fn line(text: &str, most: usize) -> String {
     short(text.lines().next().unwrap_or_default(), most)
@@ -34,32 +38,46 @@ const LINKED: usize = 1000;
 
 /// A line of Markdown as it reads, up to where [`FIRST`] cuts it.
 fn unmarked(line: &str) -> String {
-    let (mut out, mut rest) = (String::new(), line);
-    while let Some(at) = rest.find(['`', '[', '*']).filter(|_| out.chars().count() <= FIRST) {
-        out.push_str(&rest[..at]);
+    let mut out = Vec::new();
+    read(line, FIRST, true, &mut out);
+    out.into_iter().map(|(sign, _)| sign).collect()
+}
+
+/// A sign of a text, and whether it is of its own words: not of code, nor of a link.
+type Sign = (char, bool);
+
+/// Reads a line of Markdown until there are more signs than `most`, and then only copies the rest.
+fn read(line: &str, most: usize, own: bool, out: &mut Vec<Sign>) {
+    let add = |out: &mut Vec<Sign>, text: &str, own| out.extend(text.chars().map(|c| (c, own)));
+    let mut rest = line;
+    while let Some(at) = rest.find(['`', '[', '*']).filter(|_| out.len() <= most) {
+        add(out, &rest[..at], own);
         rest = &rest[at..];
+        // Code in "``" can have a "`" in it.
+        let ticks = rest.len() - rest.trim_start_matches('`').len();
         if let Some((text, behind)) = link(rest) {
             // It is a picture with this sign before it.
-            if out.ends_with('!') {
+            if out.last().is_some_and(|(sign, _)| *sign == '!') {
                 out.pop();
             }
-            out.push_str(&unmarked(text));
+            read(text, most, false, out);
             rest = behind;
-        } else if let Some((code, behind)) =
-            rest[1..].split_once('`').filter(|_| rest.starts_with('`'))
-        {
-            out.push_str(code);
+        } else if ticks > 0 {
+            let (marks, behind) = rest.split_at(ticks);
             rest = behind;
+            if let Some((code, behind)) = behind.split_once(marks) {
+                add(out, code, false);
+                rest = behind;
+            }
         } else {
             let bold = rest.starts_with("**");
-            if !bold && !rest.starts_with('`') {
-                out.push_str(&rest[..1]);
+            if !bold {
+                add(out, &rest[..1], own);
             }
             rest = &rest[1 + usize::from(bold)..];
         }
     }
-    out.push_str(rest);
-    out
+    add(out, rest, own);
 }
 
 /// The text of the `[text](address)` that this starts with, and what is behind it.

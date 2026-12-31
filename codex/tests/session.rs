@@ -199,12 +199,12 @@ fn a_message_goes_to_codex_and_its_answer_comes_back() {
     codex.item(
         "item/completed",
         "t1",
-        json!({ "type": "agentMessage", "id": "m1", "text": "Done: [a.py](/w/a.py)." }),
+        json!({ "type": "agentMessage", "id": "m1", "text": "Done: [a.py](/w/a.py). Shall I push it?" }),
     );
     codex.ends("t1", "completed");
-    assert_eq!(codex.said(), ["fix it", "Done: [a.py](/w/a.py)."]);
+    assert_eq!(codex.said(), ["fix it", "Done: [a.py](/w/a.py). Shall I push it?"]);
     assert!(matches!(codex.kr.shows.state, Some(SessionState::Finished { failed: false, .. })));
-    assert_eq!(codex.kr.shows.line.as_deref(), Some("Done: a.py."));
+    assert_eq!(codex.kr.shows.line.as_deref(), Some("Shall I push it?"), "the push asks it");
     assert_eq!(codex.kr.reopens.as_ref().unwrap().args, ["resume", T]);
     codex.kr.until("its files were asked for", |kr| kr.made.len() == 1);
     assert!(codex.kr.made[0].reply.starts_with("Done: [a.py]"));
