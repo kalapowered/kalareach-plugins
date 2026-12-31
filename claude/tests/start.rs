@@ -78,6 +78,42 @@ fn without_hooks(version: &'static str) -> Kr {
     kr
 }
 
+/// In a terminal of few rows the question about a folder loses its top, and its warnings with it.
+#[test]
+fn nobody_says_yes_to_a_folder_without_its_warnings() {
+    // As 2.1.352 asks it, and 2.1.358.
+    let older = "────────────────────\n Accessing workspace:\n\n /work\n\n Quick safety check: Is this a \
+                 project you created or one you trust?\n If not, take a moment to review it first.\n\n \
+                 Claude Code'll be able to read files here.\n\n ⚠ This folder configures hooks\n ⚠ This \
+                 folder adds plugins\n\n Security guide: https://x.y\n\n ❯ 1. Yes, I trust this \
+                 folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel\n";
+    let newer = "────────────────────\n Trust this folder?\n\n /work\n\n ⚠ This folder configures hooks\n \
+                 Files here can run code without asking.\n\n ❯ No, exit\n   Yes, I trust this folder\n\n \
+                 enter to confirm · esc to cancel";
+    let shows = |all: &str, rows: usize| {
+        let mut claude = program("claude");
+        claude.process.folder = Some("/work".to_owned());
+        let mut kr = Kr::new(kr_claude::plugin(), claude).on_run(|_, _| (Vec::new(), 1)).start();
+        kr.change(|screen| screen.paste = true);
+        let all: Vec<&str> = all.lines().collect();
+        kr.draw(&all[all.len() - rows..].join("\n"));
+        kr.pass(Duration::from_secs(2));
+        kr
+    };
+    for (all, whole, cut) in [(older, 18, &[17, 15, 10][..]), (newer, 11, &[10, 8])] {
+        let kr = shows(all, whole);
+        assert_eq!(kr.asks.len(), 1, "{whole}: {:?}", kr.card);
+        let AskWhat::Question { questions } = &kr.asks[0].what else { panic!("{:?}", kr.asks) };
+        assert!(questions[0].text.contains("configures hooks"), "{questions:?}");
+        for rows in cut {
+            let kr = shows(all, *rows);
+            assert!(kr.asks.is_empty(), "{rows}: {:?}", kr.asks);
+            let card = kr.card.as_ref().expect("a card of the screen");
+            assert!(card.only_back && !card.rows.is_empty(), "{rows}: {card:?}");
+        }
+    }
+}
+
 fn notes(kr: &Kr) -> Vec<&str> {
     let texts = kr.items.iter().filter_map(|(_, what)| match what {
         What::Note { text, .. } => Some(text.as_str()),

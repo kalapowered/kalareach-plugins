@@ -257,8 +257,21 @@ pub fn dialog(rows: &[String]) -> Option<&'static Dialog> {
     let found = DIALOGS.iter().find(|dialog| {
         last.contains(dialog.end) && dialog.words.iter().all(|words| screen.contains(words))
     });
-    // Without the name of what is trusted there is nothing to say yes to.
-    found.filter(|dialog| dialog.asks != Some(&TRUST_ALL) || repository(rows).is_some())
+    // Without its top the warnings may be missing too, and without the name of what is trusted there
+    // is nothing to say yes to.
+    found.filter(|dialog| match dialog.asks {
+        Some(&TRUST) => trusted(rows).is_some(),
+        Some(&TRUST_ALL) => repository(rows).is_some(),
+        _ => true,
+    })
+}
+
+/// An answer that trusts something is on the screen, and the question above it isn't.
+fn trusts_unseen(rows: &[String]) -> bool {
+    let all = packed(rows);
+    let question = ["trustthisfolder?", "trustthisrepository", "accessingworkspace:"];
+    let above = all.rsplit_once("yes,itrustthis").map(|(above, _)| above);
+    above.is_some_and(|above| !question.iter().any(|words| above.contains(words)))
 }
 
 /// True on the first start's question about the theme.
@@ -470,13 +483,17 @@ pub fn reason(rows: &[String], call: &Call) -> Option<String> {
 }
 
 /// Whether the top of what waits is on the screen. A dialog that is too tall for it has lost its
-/// title: then no rule, title or empty row stands where it began.
+/// title: then no rule, title or empty row stands where it began. The one about trust has many empty
+/// rows further down.
 pub fn top_in_view(rows: &[String]) -> bool {
-    rows.first().is_none_or(|row| {
+    let begins = |row: &String| {
         // The greeting of a first start stands above all that it asks then.
         row.trim().is_empty() || row.trim_start().starts_with("Welcome to Claude Code")
-    }) || dialog(rows).is_some()
-        || rows.iter().any(|row| rule_across(row))
+    };
+    !trusts_unseen(rows)
+        && (rows.first().is_none_or(begins)
+            || dialog(rows).is_some()
+            || rows.iter().any(|row| rule_across(row)))
 }
 
 /// True while Claude Code summarises the conversation, which it says above its prompt, behind the
