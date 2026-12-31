@@ -62,6 +62,20 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     assert_eq!(chosen(&scene, "model").as_deref(), Some("sonnet"));
     assert_eq!(notes(&scene), ["Model: Haiku", "Model: Sonnet"]);
     assert_eq!(scene.said(), ["Say hello."]);
+
+    // Somebody types /model at the desk, and until the next message only the transcript says so.
+    let mut desk = |uuid: &str, words: &str| {
+        let content = format!("<local-command-stdout>Set model to {words}</local-command-stdout>");
+        let record = json!({ "type": "system", "subtype": "local_command", "content": content,
+                             "uuid": uuid, "timestamp": "2026-01-01T00:00:10.000Z" });
+        let path = scene.transcript.clone();
+        scene.kr.append(&path, format!("{record}\n"));
+        scene.kr.pass(Duration::from_secs(1));
+        button(&scene, "model").unwrap().name.clone()
+    };
+    assert_eq!(desk("d1", "`Opus 5.6` and saved as your default for new sessions"), "Model: Opus");
+    assert_eq!(desk("d2", "`Opus 5` for this session only"), "Model");
+    assert_eq!(desk("d3", "Fable 5.2"), "Model: Fable");
     scene.finish();
 }
 

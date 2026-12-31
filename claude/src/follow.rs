@@ -1547,7 +1547,7 @@ impl Follow {
         // The desk may have answered while no instance was there, and then the hook asks again.
         self.look_for_started();
         // That was another time, and maybe another Claude Code.
-        self.reading.ultracode = None;
+        (self.reading.ultracode, self.reading.model) = (None, None);
         self.read = end;
         self.opened = opened;
         self.keep();
@@ -1705,6 +1705,9 @@ impl Follow {
             }
         }
         self.put_copies(copies).await;
+        if let Some(said) = self.reading.model.take() {
+            self.model_said(&said);
+        }
         self.left_the_queue();
         self.read = end_of_batch(batch);
         self.look_for_started();
