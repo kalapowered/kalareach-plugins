@@ -690,16 +690,21 @@ impl Kr {
     /// says so.
     #[track_caller]
     pub fn hook_of(&mut self, pid: u32, name: &str, event: &serde_json::Value) -> String {
-        let rules = self.manifest.hooks.as_ref();
-        let waits = rules.is_some_and(|rules| rules.wait.iter().any(|one| one == name));
+        let waits = self.waits_at(name);
         self.hook_with(pid, now(), name, event, waits)
     }
 
-    /// A hook that waits and whose process began at `since`: it comes late from a busy computer, or
-    /// asks again after `kr` was away.
+    /// A hook whose process began at `since`: it comes late from a busy computer, or asks again after
+    /// `kr` was away. It waits if the manifest says so.
     #[track_caller]
     pub fn hook_since(&mut self, since: u64, name: &str, event: &serde_json::Value) -> String {
-        self.hook_with(self.program.process.pid, since, name, event, true)
+        let waits = self.waits_at(name);
+        self.hook_with(self.program.process.pid, since, name, event, waits)
+    }
+
+    fn waits_at(&self, hook: &str) -> bool {
+        let rules = self.manifest.hooks.as_ref();
+        rules.is_some_and(|rules| rules.wait.iter().any(|one| one == hook))
     }
 
     #[track_caller]

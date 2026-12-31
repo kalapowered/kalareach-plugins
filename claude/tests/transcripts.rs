@@ -353,3 +353,23 @@ fn the_same_answer_shows_once_in_each_turn_when_kr_is_killed() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The file that a command makes counts from the moment that Claude Code asked whether it may run,
+/// however late a busy computer brings that hook.
+#[test]
+fn a_command_begins_with_its_hook_and_not_when_that_comes_here() {
+    let mut kr =
+        Kr::new(kr_claude::plugin(), program("claude")).on_run(|_, _| (b"{}".to_vec(), 0)).start();
+    let event = json!({ "tool_name": "Bash", "tool_input": { "command": "python3 plot.py a.png" },
+                        "tool_use_id": "t1", "cwd": "/home/me", "source": "startup" });
+    kr.hook_tells("SessionStart", &event);
+    kr.hook_tells("UserPromptSubmit", &event);
+    kr.pass(Duration::from_secs(5));
+    let began = now() - 400;
+    kr.hook_since(began, "PreToolUse", &event);
+    kr.hook_tells("PostToolUse", &event);
+    kr.hook_tells("Stop", &event);
+    kr.pass(Duration::from_secs(1));
+    let ran: Vec<_> = kr.made.iter().flat_map(|made| &made.ran).map(|ran| ran.at).collect();
+    assert_eq!(ran, [began]);
+}

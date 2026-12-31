@@ -863,7 +863,8 @@ impl Follow {
                 }
                 self.called(agent, &tool, &event);
                 if let Some(call) = event["tool_use_id"].as_str() {
-                    self.began.insert(call.to_owned(), now());
+                    // Not now: on a busy computer the call may have run by the time that this comes.
+                    self.began.insert(call.to_owned(), hook.about.since);
                 }
                 if self.working.is_some() && !tools::hidden(&tool) {
                     self.cx.line(tools::title(&tool, &event["tool_input"]).0);
