@@ -280,8 +280,12 @@ pub fn dialog_keys<T: AsRef<str>>(rows: &[T]) -> Vec<String> {
     // A screen that only waits for Enter numbers its notes, not its choices.
     let words: String = text.iter().filter(|c| !c.is_whitespace()).collect();
     let numbered = if words.contains("pressentertocontinue") { 0 } else { text.len() };
+    // "Earlier in this session (2)" counts, and only "(2) No" is a choice.
+    let first =
+        |at: usize| text[..at].iter().rev().take_while(|c| **c != '\n').all(|c| " ❯›".contains(*c));
     let digits = (0..numbered).filter(|&at| {
-        let starts = at == 0 || " \n❯›([".contains(text[at - 1]);
+        let starts =
+            at == 0 || " \n❯›[".contains(text[at - 1]) || text[at - 1] == '(' && first(at - 1);
         let marked = text.get(at + 1).is_some_and(|c| ".):]".contains(*c));
         let ends = text.get(at + 2).is_none_or(|c| c.is_whitespace());
         starts && marked && ends && text[at].is_ascii_digit()
@@ -385,6 +389,8 @@ mod tests {
         let rows = [" Do you want to go on? (y/n)", "❯ 1. Yes", "  2. No", " Tab to amend"];
         let keys = dialog_keys(&rows);
         assert_eq!(keys[6..], ["1", "2", "y", "n", "tab"]);
+        let counted = [" Earlier in this session (0)", " ❯ (3) sleep 280"];
+        assert_eq!(dialog_keys(&counted)[6..], ["3"]);
         let notes = [" 1. It can make mistakes.", " Press Enter to continue"];
         assert_eq!(dialog_keys(&notes).len(), 6);
     }
