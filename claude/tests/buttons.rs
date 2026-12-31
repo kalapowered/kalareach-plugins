@@ -5,7 +5,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
-use kr_plugin::api::{Did, Run, Wish};
+use kr_plugin::api::{Did, Row, Run, Screen, Wish};
 use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -266,6 +266,105 @@ fn the_modes_go_round_until_the_wanted_one_is_on() {
     // still says Sonnet.
     assert_eq!(button(&scene, "model").unwrap().name, "Model: Haiku");
     scene.finish();
+}
+
+/// As 2.1.358 asks about an edit, in place of the prompt. Shift+Tab says yes there.
+fn draw_question(screen: &mut Screen) {
+    let rule = "─".repeat(100);
+    let rows = [
+        rule.as_str(),
+        " Edit file",
+        " tides.py",
+        "",
+        " Do you want to make this edit to tides.py?",
+        " ❯ 1. Yes",
+        "   2. Yes, and switch to accept edits (auto-approve file edits) for this session (shift+tab)",
+        "   3. No",
+        "",
+        " tab to amend · esc to cancel",
+    ];
+    let row = |text: &str| Row { text: text.to_owned(), ..Row::default() };
+    screen.rows = (0..).zip(rows.map(row)).collect();
+    screen.cursor = (5, 1);
+}
+
+/// The question of a subagent, above what somebody has half typed. Esc says no there.
+fn draw_question_above_a_draft(screen: &mut Screen) {
+    let rule = "─".repeat(100);
+    let rows = [
+        rule.as_str(),
+        " Bash command · from the general-purpose agent",
+        " touch tides.txt",
+        "",
+        " Do you want to proceed?",
+        "   1. Yes",
+        "   2. No",
+        "",
+        " Send or clear your message to answer · ctrl+s to stash · esc to decline",
+        "",
+        rule.as_str(),
+        "❯ x",
+        rule.as_str(),
+        "  ⏸ manual mode on",
+    ];
+    let row = |text: &str| Row { text: text.to_owned(), ..Row::default() };
+    screen.rows = (0..).zip(rows.map(row)).collect();
+    screen.cursor = (11, 3);
+}
+
+/// It comes up in the moment in which the key of a button would go in.
+#[test]
+fn no_key_of_a_button_answers_a_question() {
+    // What has been typed for the button by then.
+    let (down, right) = ("\u{1b}[B", "\u{1b}[C");
+    for (name, value, typed) in [
+        ("mode", "acceptEdits", &[][..]),
+        ("model", "haiku", &["/model", "\r"]),
+        ("model", "haiku", &["/model", "\r", down, down, down]),
+        ("effort", "medium", &["/effort", "\r"]),
+        ("effort", "medium", &["/effort", "\r", right]),
+    ] {
+        for draws in [draw_question, draw_question_above_a_draft] {
+            let mut scene = Scene::open(if name == "mode" { "modes" } else { name });
+            scene.until_keys(typed.first().unwrap_or(&"\u{1b}[Z"));
+            let wish =
+                if typed.is_empty() { None } else { Some(run(&mut scene, name, Some(value))) };
+            typed.iter().for_each(|keys| scene.after_keys(keys));
+            let before = scene.kr.typed.len();
+            scene.kr.before_typed(draws);
+            let wish = wish.unwrap_or_else(|| run(&mut scene, name, Some(value)));
+            scene.up_to_keys();
+            scene.kr.pass(Duration::from_secs(10));
+            let more = &scene.kr.typed[before..];
+            assert!(more.is_empty(), "{name} after {typed:?}: {more:?}");
+            assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+        }
+    }
+}
+
+/// Somebody at the desk goes to another model just before it is taken.
+#[test]
+fn a_picker_that_came_to_nothing_is_closed() {
+    let mut scene = Scene::open("model");
+    scene.until_keys("/model");
+    let wish = run(&mut scene, "model", Some("haiku"));
+    for keys in ["/model", "\r", "\u{1b}[B", "\u{1b}[B", "\u{1b}[B"] {
+        scene.after_keys(keys);
+    }
+    let before = scene.kr.typed.len();
+    scene.kr.before_typed(|screen| {
+        let on =
+            *screen.rows.iter().find(|(_, row)| row.text.contains("❯ 5.")).expect("a cursor").0;
+        let row = |text: String| Row { text, ..Row::default() };
+        let (this, above) = (screen.rows[&on].text.clone(), screen.rows[&(on - 1)].text.clone());
+        screen.rows.insert(on, row(this.replace('❯', " ")));
+        screen.rows.insert(on - 1, row(above.replacen(' ', "❯", 1)));
+    });
+    scene.up_to_keys();
+    scene.kr.pass(Duration::from_secs(10));
+    let more: Vec<&[u8]> = scene.kr.typed[before..].iter().map(|one| &one.bytes[..]).collect();
+    assert_eq!(more, [b"\x1b"]);
+    assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
 }
 
 /// What the button for a new conversation says before it begins one. None: it begins one at once.

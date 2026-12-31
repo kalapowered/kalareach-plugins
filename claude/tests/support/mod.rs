@@ -260,6 +260,23 @@ impl Scene {
         self.play(&line);
     }
 
+    /// Goes on until the plugin has typed this.
+    #[track_caller]
+    pub fn after_keys(&mut self, keys: &str) {
+        while self.lines.front().expect("the scene goes on")["keys"] != keys {
+            self.step();
+        }
+        self.step();
+    }
+
+    /// Goes on to the next keys, and leaves it open whether the plugin types them.
+    #[track_caller]
+    pub fn up_to_keys(&mut self) {
+        while self.lines.front().expect("the scene goes on").get("keys").is_none() {
+            self.step();
+        }
+    }
+
     /// The person's messages in the conversation.
     pub fn said(&self) -> Vec<String> {
         let said = self.kr.items.iter().filter_map(|(_, what)| match what {
