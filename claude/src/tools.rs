@@ -110,7 +110,7 @@ pub fn behind(name: &str, input: &Value, printed: &str) -> Option<String> {
 
 /// The server and the tool in `mcp__shop__list_orders`, in words. One that the person has connected
 /// at claude.ai has only its own name.
-fn mcp(name: &str) -> Option<(String, String)> {
+pub fn mcp(name: &str) -> Option<(String, String)> {
     let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
     let server = server.strip_prefix("claude_ai_").unwrap_or(server);
     Some((server.replace('_', " "), tool.replace('_', " ")))

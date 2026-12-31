@@ -74,11 +74,11 @@ pub fn what(tool: &str, input: &Value, suggestions: &Value, folder: &str) -> Ask
         "WebFetch" => ("Open a web page".to_owned(), field("url")),
         "WebSearch" => ("Search the web".to_owned(), field("query")),
         "ExitPlanMode" => ("Start on this plan".to_owned(), field("plan")),
-        _ => match tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+        _ => match tools::mcp(tool) {
             Some((server, name)) => {
                 (format!("Use {server}"), format!("{name}\n{}", fields::lines(input)))
             }
-            None => (format!("Use {tool}"), fields::lines(input)),
+            None => (tools::title(tool, input).0, fields::lines(input)),
         },
     };
     let always = match tool {
@@ -450,6 +450,21 @@ mod tests {
         let input = json!({ "ws": { "url": "wss://example.com" }, "description": "news" });
         let shown = what("Monitor", &input, &Value::Null, "/w");
         assert!(matches!(shown, AskWhat::Permission { detail_is: DetailIs::Other, .. }));
+    }
+
+    #[test]
+    fn a_card_says_in_words_what_a_tool_does_and_shows_all_that_it_is_given() {
+        let card = |tool: &str, input: Value| match what(tool, &input, &Value::Null, "/w") {
+            AskWhat::Permission { title, detail, .. } => (title, detail),
+            _ => panic!("not a permission"),
+        };
+        let given = json!({ "id": 7, "to": { "name": "Ann" } });
+        let shown = "send mail\nid: 7\nto:\n  name: Ann";
+        let mail = card("mcp__claude_ai_Gmail__send_mail", given);
+        assert_eq!(mail, ("Use Gmail".to_owned(), shown.to_owned()));
+        let skill = card("Skill", json!({ "skill": "notes", "args": "a" }));
+        assert_eq!(skill, ("Use the skill notes".to_owned(), "args: a\nskill: notes".to_owned()));
+        assert_eq!(card("EnterWorktree", json!({})).0, "Enter worktree");
     }
 
     #[test]
