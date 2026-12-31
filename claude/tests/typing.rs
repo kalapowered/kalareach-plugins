@@ -587,6 +587,30 @@ fn a_prompt_is_emptied_until_nothing_of_ours_is_left() {
     assert_eq!(stands(&scene, &item), Some(Stands::Held));
 }
 
+/// A busy computer draws the box by halves, and may go on with it at any moment.
+#[test]
+fn a_prompt_that_is_only_half_drawn_is_emptied_whole() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_the_prompt("And then say app");
+    scene.kr.restart();
+    let erased = "\u{15}".repeat(39) + "\u{b}";
+    assert_eq!(scene.typed_now(Duration::from_millis(1500)), erased);
+    // Its first row is what is left, and the second one was there before.
+    scene.in_the_prompt("And then s say app");
+    assert_eq!(scene.typed_now(Duration::from_millis(200)), "");
+    scene.kr.before_typed(|screen| {
+        let row = screen.rows.values_mut().rev().find(|row| row.text.starts_with('❯')).unwrap();
+        row.text = "❯\u{a0}And t".to_owned();
+    });
+    scene.in_the_prompt("And then s");
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), erased);
+    scene.in_the_prompt("");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+}
+
 /// One that has more rows than the prompt has room for: the first ones are out of view.
 #[test]
 fn a_prompt_that_is_taller_than_its_room_is_emptied_too() {

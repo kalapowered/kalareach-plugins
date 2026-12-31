@@ -16,6 +16,8 @@ pub const DRAW: Duration = Duration::from_secs(2);
 const TAKE: Duration = Duration::from_secs(5);
 /// The same for what ends it. It says nothing until then, and may need a while.
 const LEAVE: Duration = Duration::from_secs(20);
+/// How long it may take to draw the rest of a prompt that is drawn by halves.
+const HALF: Duration = Duration::from_millis(500);
 /// How often the prompt is looked at anew where it changed just before Enter.
 const LOOKS: u8 = 3;
 const LEAVES: [&str; 8] = ["/exit", "/quit", "exit", "quit", ":q", ":q!", ":wq", ":wq!"];
@@ -483,11 +485,16 @@ pub async fn erase(
     so: impl Fn(&[String]) -> bool,
 ) -> Result<(), Not> {
     let mut held = words.ok_or(Not::Screen)?;
-    let mut lost = false;
+    let (mut pressed, mut lost) = (false, false);
     loop {
         let is = |rows: &[String]| screen::prompt(rows).as_ref() == Some(&held);
-        screen.press_on(&ERASE, |rows| is(rows) && so(rows)).await?;
-        let now = screen.seen(DRAW, |rows| screen::prompt(rows).filter(|now| *now != held)).await;
+        match screen.press_on(&ERASE, |rows| is(rows) && so(rows)).await {
+            Ok(()) => {}
+            // It has drawn on since the last look.
+            Err(Not::Screen) if pressed && !is(&screen.rows()) && so(&screen.rows()) => {}
+            Err(why) => return Err(why),
+        }
+        pressed = true;
         // The keys take the end away first.
         let is_left = |now: &str| {
             let more = held.starts_with(screen::MORE);
@@ -496,12 +503,22 @@ pub async fn erase(
                     || held.starts_with(now)
                     || more && all.as_ref().is_none_or(|all| all.contains(bare(now))))
         };
-        match now {
-            Some(now) if is_left(&now) => (held, lost) = (now, false),
-            Some(_) => return Ok(()),
-            None if lost => return Err(Not::Late),
+        let now = screen.seen(DRAW, |rows| screen::prompt(rows).filter(|now| *now != held)).await;
+        // On a busy computer the box can be drawn by halves: its first rows as they are now, and
+        // below them still what was there.
+        let left = match &now {
+            Some(now) if is_left(now) || empty(now) => Some(now.clone()).filter(|now| is_left(now)),
+            Some(_) => {
+                screen.seen(HALF, |rows| screen::prompt(rows).filter(|now| is_left(now))).await
+            }
+            None => None,
+        };
+        match (now, left) {
+            (_, Some(left)) => (held, lost) = (left, false),
+            (Some(_), None) => return Ok(()),
+            (None, None) if lost => return Err(Not::Late),
             // Just after an Esc it may not take a key.
-            None => lost = true,
+            (None, None) => lost = true,
         }
     }
 }
