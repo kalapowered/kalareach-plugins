@@ -340,8 +340,7 @@ pub fn takes_keys(rows: &[String]) -> Vec<usize> {
     if let Some((top, bottom)) = box_of(rows).filter(|_| input(rows)) {
         // Or the row of the conversation itself in the list of its agents, or one out of view.
         let main = agents_from(rows).filter(|&at| rows[at].trim_start().starts_with('❯'));
-        let unseen = main.is_none() && marked(rows, true).is_some();
-        let hint = unseen.then_some(bottom + 1);
+        let hint = hint_at(rows).filter(|_| main.is_none() && marked(rows, true).is_some());
         return (top..=bottom).chain(main).chain(hint).collect();
     }
     let drawn = |at: &usize| !rows[*at].trim().is_empty();
@@ -749,7 +748,7 @@ pub const BELOW: usize = usize::MAX;
 /// that somebody looks into one of them, or has the cursor there.
 pub fn agents(rows: &[String]) -> Option<Agents> {
     let Some(from) = agents_from(rows) else {
-        let told = prompt(rows).is_some_and(|held| held.starts_with("❯message@"));
+        let told = prompt(rows).is_some_and(|held| held.starts_with(TELLS));
         let stops = || hint(rows).split('·').any(|part| part.trim().starts_with("esc to s"));
         let is_out = marked(rows, true).is_some();
         let opened = told || stops() || is_out && named(rows).is_some();
@@ -768,22 +767,46 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
     Some(Agents { opened, cursor: cursor.or_else(|| marked(rows, opened)) })
 }
 
-/// The first row below the prompt. It is empty where the window has no room for it.
-pub fn hint(rows: &[String]) -> &str {
-    let below = box_of(rows).and_then(|(_, bottom)| rows.get(bottom + 1));
-    below.map_or("", |row| row.trim())
+/// The row that says what a key does. A person's status line stands between it and the prompt, and a
+/// low window has room for neither.
+fn hint_at(rows: &[String]) -> Option<usize> {
+    let (_, bottom) = box_of(rows)?;
+    let says = ["⏸", "⏵", SELECT, VIEW];
+    let is = |at: &usize| says.iter().any(|words| rows[*at].trim_start().starts_with(words));
+    (bottom + 1..agents_from(rows).unwrap_or(rows.len())).find(is)
 }
+
+fn hint(rows: &[String]) -> &str {
+    hint_at(rows).map_or("", |at| rows[at].trim())
+}
+
+/// Nothing below the prompt tells there whose it is, nor what a key has done.
+pub fn is_bare(rows: &[String]) -> bool {
+    let below = box_of(rows).map(|(_, bottom)| &rows[bottom + 1..]);
+    let blank = |rows: &[String]| rows.iter().all(|row| row.trim().is_empty());
+    below.is_some_and(|below| blank(below) || agents_from(rows).is_none() && opens_unseen(rows))
+}
+
+/// Somebody looks into an agent, as the empty prompt says, and the window has no room for the row
+/// below it.
+fn opens_unseen(rows: &[String]) -> bool {
+    hint_at(rows).is_none() && prompt(rows).is_some_and(|held| held.starts_with(TELLS))
+}
+
+/// What an empty prompt says while an agent is on the screen: "Message @general-purpose…".
+const TELLS: &str = "❯message@";
+const SELECT: &str = "↑/↓ to select";
+const VIEW: &str = "enter to view";
 
 /// Where the cursor is in the list as that row has it: "↑/↓ to select" on what is on the screen,
 /// "↑/↓ to select · enter to view" on the conversation itself while an agent is, and "enter to view ·
 /// x to stop" on another agent.
 fn marked(rows: &[String], opened: bool) -> Option<usize> {
     let hint = hint(rows);
-    let views = hint.contains("enter to view");
-    match hint.starts_with("↑/↓ to select") {
-        true if views == opened => Some(0),
+    match hint.starts_with(SELECT) {
+        true if hint.contains(VIEW) == opened => Some(0),
         true => Some(BELOW),
-        false => hint.starts_with("enter to view").then_some(BELOW),
+        false => hint.starts_with(VIEW).then_some(BELOW),
     }
 }
 

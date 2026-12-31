@@ -31,6 +31,8 @@ struct Desk {
     narrow: bool,
     /// The window has so many rows below the prompt.
     low: Option<usize>,
+    /// The person has a status line of their own.
+    status: bool,
     /// The list of the tasks stands in place of the prompt.
     listed: bool,
     /// The terminal's own cursor is never shown.
@@ -62,6 +64,7 @@ impl Default for Desk {
             aside: String::new(),
             narrow: false,
             low: None,
+            status: false,
             listed: false,
             hides: false,
             stays: false,
@@ -139,7 +142,9 @@ impl Desk {
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
         let stashed = if self.aside.is_empty() { "" } else { "   draft stashed" };
-        let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}{stashed}\n");
+        let status = if self.status { "  shop on main · 12% used\n" } else { "" };
+        let mut text =
+            format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{status}{below}{stashed}\n");
         let above = self.cursor.unwrap_or(0).saturating_sub(SHOWN);
         let last = (above + SHOWN).min(self.subagents);
         for at in std::iter::once(0).chain(above + 1..=last) {
@@ -242,12 +247,20 @@ fn a_draft_at_the_desk_stays_when_the_phone_leads_back() {
 /// the list.
 #[test]
 fn the_way_back_is_found_in_a_low_window() {
-    for (low, cursor) in [(1, 2), (1, 5), (1, 0), (3, 2), (4, 5)] {
+    for (low, cursor, status) in [
+        (1, 2, false),
+        (1, 5, false),
+        (1, 0, false),
+        (2, 2, true),
+        (3, 2, false),
+        (4, 5, false),
+        (5, 5, true),
+    ] {
         for (tasks, held) in [(false, ""), (true, ""), (false, "A half line")] {
             for message in [true, false] {
                 let cursor = Some(cursor);
-                let at =
-                    Desk { subagents: 6, opened: 2, cursor, low: Some(low), ..Desk::default() };
+                let low = Some(low);
+                let at = Desk { subagents: 6, opened: 2, cursor, low, status, ..Desk::default() };
                 let (mut kr, desk) = at_the_desk(Desk { tasks, held: held.to_owned(), ..at });
                 if message {
                     kr.say("Say hello.");
@@ -255,7 +268,7 @@ fn the_way_back_is_found_in_a_low_window() {
                     assert_eq!(
                         desk.borrow().told,
                         [(0, "Say hello.".to_owned())],
-                        "{low} {cursor:?}"
+                        "{low:?} {cursor:?}"
                     );
                     assert!(desk.borrow().stopped.is_empty());
                 } else {
@@ -265,7 +278,7 @@ fn the_way_back_is_found_in_a_low_window() {
                     );
                     kr.stop();
                     kr.pass(Duration::from_secs(8));
-                    assert_eq!(desk.borrow().stopped, [0], "{low} {cursor:?} {tasks} {held}");
+                    assert_eq!(desk.borrow().stopped, [0], "{low:?} {cursor:?} {tasks} {held}");
                 }
                 assert_eq!(desk.borrow().held, held);
             }
@@ -276,9 +289,9 @@ fn the_way_back_is_found_in_a_low_window() {
 /// Without that row nobody knows where a key goes.
 #[test]
 fn nothing_is_typed_where_a_low_window_hides_whose_prompt_it_is() {
-    for held in ["", "A half line"] {
-        let desk =
-            Desk { opened: 2, cursor: Some(2), low: Some(0), stays: true, ..Desk::default() };
+    for (held, low) in [("", 0), ("A half line", 0), ("", 1)] {
+        let (cursor, low, status) = (Some(2), Some(low), low > 0);
+        let desk = Desk { opened: 2, cursor, low, status, stays: true, ..Desk::default() };
         let (mut kr, desk) = at_the_desk(Desk { held: held.to_owned(), ..desk });
         let wish = kr.say("Say hello.");
         kr.pass(Duration::from_secs(20));

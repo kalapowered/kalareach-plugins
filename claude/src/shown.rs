@@ -324,8 +324,7 @@ impl Turn {
             // `kr` lets no Enter through for a message before its words, and only Esc for a Stop
             // that nobody waits for.
             let is_bound = matches!(self.on, On::Message { .. } | On::Stop);
-            // Nothing below the prompt tells there what a key has done.
-            if seen.opened && (is_bound || screen::hint(&rows).is_empty()) {
+            if seen.opened && (is_bound || screen::is_bare(&rows)) {
                 return false;
             }
             let leaves: &[u8] = if self.on == On::Stop { b"\x1b" } else { b"\x1b[A" };
@@ -345,8 +344,7 @@ impl Turn {
                         name.is_none() && self.main.borrow().as_deref() != Some(*called)
                     };
                     if let Some(called) = called.filter(new) {
-                        // An agent, or the conversation: nothing says which.
-                        if screen::hint(&rows).is_empty() {
+                        if screen::is_bare(&rows) {
                             return false;
                         }
                         if begun.elapsed() < LISTS {
