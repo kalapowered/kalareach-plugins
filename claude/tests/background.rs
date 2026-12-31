@@ -156,6 +156,32 @@ fn a_new_claude_code_that_opens_one_of_the_background_has_its_questions() {
     assert!(detail.starts_with("make install"), "{detail}");
 }
 
+/// Nothing says whose draft that is, and it may be another one's: the person goes from one to the
+/// next in the list.
+#[test]
+fn nothing_is_typed_where_a_tall_draft_hides_which_one_is_open() {
+    for hidden in [false, true] {
+        let mut kr = kr(|_| {});
+        shows_the_list(&mut kr);
+        in_background(&mut kr, 900, "one", "Tests");
+        shows(&mut kr, "Tests", true);
+        let asked = asks_for(&mut kr, 900, "make");
+        let ask = only(&kr);
+        allow(&mut kr, &ask);
+        assert!(kr.print_of(&asked).is_some());
+        shows(&mut kr, "Tests", false);
+        if hidden {
+            let rows = "  a line of mine\n".repeat(20);
+            kr.draw(&format!("{rows}{}\n  ⏸ manual mode on", "─".repeat(40)));
+            kr.pass(Duration::from_secs(3));
+        }
+        let before = kr.typed.len();
+        kr.say("Say hello.");
+        kr.pass(Duration::from_secs(3));
+        assert_eq!(kr.typed.len() == before, hidden, "{:?}", kr.typed);
+    }
+}
+
 /// A conversation of the background that is called the same is another one.
 #[test]
 fn one_with_a_conversation_of_its_own_takes_no_other() {

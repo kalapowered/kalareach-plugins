@@ -420,6 +420,92 @@ fn no_words_go_to_a_dialog_that_opens_in_that_moment() {
     assert_eq!(stands(&scene, &item), Some(Stands::Held));
 }
 
+/// The prompt below what was said, under this rule. None: it is taller than the window, outside the
+/// full screen, and the rule is out of view with its first rows.
+fn draw_prompt(scene: &mut Scene, rule: Option<&str>, held: &str) {
+    let above = rule.map_or(String::new(), |rule| format!("● Hello.\n\n{rule}\n"));
+    scene.kr.draw(&format!("{above}{held}\n{}\n  ⏸ manual mode on", "─".repeat(56)));
+}
+
+/// How 2.1.358 draws a name that has room and one that has none: the rule above an empty prompt, and
+/// above one that has more rows than it shows.
+const NAMED: [(&str, Option<&str>); 3] = [
+    ("───────────── shop ─", Some("─── ↑ 7 more ──── shop ─")),
+    (" repair the sign-in page and everything below… ─", Some("─── ↑ 7 more  repair the sign… ─")),
+    ("───────────── shop ─", None),
+];
+
+#[test]
+fn a_message_with_many_rows_is_sent_in_a_conversation_with_a_name() {
+    for (rule, tall) in NAMED {
+        let mut scene = Scene::open("stop_while_writing");
+        scene.to("writes");
+        draw_prompt(&mut scene, Some(rule), "❯ ");
+        let words = "Look at these.\n".to_owned() + &"one more line\n".repeat(20) + "the last one";
+        let wish = scene.kr.say(&words);
+        assert_eq!(scene.typed_now(Duration::from_millis(600)), words);
+        draw_prompt(&mut scene, tall, "  one more line\n  one more line\n  the last one");
+        assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r", "{tall:?}");
+        draw_prompt(&mut scene, Some(rule), "❯ ");
+        scene.kr.pass(Duration::from_secs(1));
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+}
+
+#[test]
+fn a_draft_with_many_rows_is_put_aside_in_a_conversation_with_a_name() {
+    for (rule, tall) in NAMED {
+        for types_on in [false, true] {
+            let mut scene = Scene::open("stop_while_writing");
+            scene.to("writes");
+            draw_prompt(&mut scene, tall, "  a line of mine\n  another one");
+            let wish = scene.kr.say("Say hello.");
+            assert_eq!(scene.typed_now(Duration::from_millis(600)), "\u{13}", "{tall:?}");
+            // Whoever types while nothing says for certain whose the prompt is may have left for
+            // another one.
+            let leaves = types_on && tall.is_none_or(|tall| tall.contains('…'));
+            if leaves {
+                scene.kr.typed_at_the_desk();
+            }
+            draw_prompt(&mut scene, Some(rule), "❯ ");
+            if leaves {
+                assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+                let did = scene.kr.did(wish);
+                assert!(
+                    matches!(&did, Some(Did::No { text, .. }) if text.contains("Somebody")),
+                    "{did:?}"
+                );
+                continue;
+            }
+            assert_eq!(scene.typed_now(Duration::from_millis(400)), "Say hello.", "{tall:?}");
+            draw_prompt(&mut scene, Some(rule), "❯ Say hello.");
+            assert_eq!(scene.typed_now(Duration::from_millis(800)), "\r", "{tall:?}");
+        }
+    }
+}
+
+/// Its prompt is as tall, and somebody has gone there with the words of the message on their way.
+#[test]
+fn no_enter_follows_into_another_conversation() {
+    for (name, other) in [
+        (0, "─── ↑ 7 more ──── shop tests ─"),
+        (0, "─── ↑ 7 more ─────────"),
+        // It is called "repair the signpost".
+        (1, "─── ↑ 7 more  repair the sign… ─"),
+    ] {
+        let mut scene = Scene::open("stop_while_writing");
+        scene.to("writes");
+        draw_prompt(&mut scene, Some(NAMED[name].0), "❯ ");
+        let words = "Look at these.\n".to_owned() + &"one more line\n".repeat(20) + "the last one";
+        scene.kr.say(&words);
+        assert_eq!(scene.typed_now(Duration::from_millis(600)), words);
+        scene.kr.typed_at_the_desk();
+        let held = "  one more line\n  one more line\n  the last one";
+        draw_prompt(&mut scene, Some(other), held);
+        assert_eq!(scene.typed_now(Duration::from_secs(5)), "", "{other}");
+    }
+}
+
 /// They would be sent with it.
 #[test]
 fn what_somebody_types_beside_a_message_is_not_sent_with_it() {

@@ -118,7 +118,8 @@ impl Follow {
             let shown = screen::called(&rows).or_else(|| screen::above(&rows));
             let ours = match shown.filter(|_| self.moved.viewer.is_some()) {
                 Some(shown) => self.is_called(shown).await,
-                None => true,
+                // A draft that is taller than the window hides whose conversation this is.
+                None => self.moved.viewer.is_none() || !screen::hides_name(&rows),
             };
             Some((!ours).then_some(OTHER))
         } else {

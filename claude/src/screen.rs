@@ -301,7 +301,8 @@ pub fn asks_code(rows: &[String]) -> bool {
     dialog(rows).is_some_and(|dialog| dialog.text == SIGN_IN_CODE)
 }
 
-/// Whether the prompt has more rows than it shows there: "─── ↑ 5 more ───", and below it "↓".
+/// Whether the prompt has more rows than it shows there: "─── ↑ 5 more ───", and below it "↓". The
+/// conversation's name still follows in the upper one, "─── ↑ 5 more ──── shop ─".
 fn goes_on(row: &str) -> bool {
     row.trim_start().strip_prefix("─── ").is_some_and(|rest| rest.starts_with(['↑', '↓']))
 }
@@ -629,6 +630,24 @@ pub fn called(rows: &[String]) -> Option<&str> {
     below.or_else(|| named(rows))
 }
 
+/// Whether both can be the name of one conversation. Claude Code cuts a name that has no room, and
+/// that has less where the rule says too how many rows are out of view.
+pub fn same_name(one: &str, other: &str) -> bool {
+    let cut = |name: &str| name.strip_suffix('…').map(|name| name.trim_end().to_owned());
+    match (cut(one), cut(other)) {
+        (None, None) => one == other,
+        (Some(cut), None) => other.starts_with(&cut),
+        (None, Some(cut)) => one.starts_with(&cut),
+        (Some(one), Some(other)) => one.starts_with(&other) || other.starts_with(&one),
+    }
+}
+
+/// The prompt is taller than the window, outside the full screen. The rule above it is out of view
+/// then, and nothing says whose conversation this is.
+pub fn hides_name(rows: &[String]) -> bool {
+    box_of(rows).is_none() && prompt(rows).is_some()
+}
+
 /// What stands in the rule above the prompt: a name, or that Ultracode is on where there is none.
 pub fn above(rows: &[String]) -> Option<&str> {
     let (top, _) = box_of(rows)?;
@@ -636,9 +655,11 @@ pub fn above(rows: &[String]) -> Option<&str> {
 }
 
 fn in_rule(row: &str) -> Option<&str> {
-    if goes_on(row) {
-        return None;
-    }
+    let row = match goes_on(row) {
+        // A window of some 24 columns has no room for its end, and that is no name.
+        true => row.split_once(" more")?.1.trim_end().strip_suffix('─')?,
+        false => row,
+    };
     let words = row.trim_matches(|c: char| c == '─' || c.is_whitespace());
     Some(words).filter(|words| !words.is_empty())
 }
@@ -1206,6 +1227,14 @@ mod tests {
         assert_eq!(prompt(&end).as_deref(), Some("❯…#row8of9row9of9"));
         assert!(input(&end) && !command_prompt(&end));
         assert_eq!(named(&end), None);
+        for (rule, name) in [
+            ("─── ↑ 7 more ──────── shop ─", Some("shop")),
+            ("─── ↑ 16 more  repair the sign-in pag… ─", Some("repair the sign-in pag…")),
+            ("─── ↑ 16 more ──── ultracode ─", None),
+            ("─── ↑ 16 more ─ ultracod", None),
+        ] {
+            assert_eq!(named(&drawn(rule, &line)), name, "{rule}");
+        }
         assert_eq!(mode(&end), Some("default"));
         let words = (1..9).map(|n| format!("# ROW {n} of 9\n")).collect::<String>();
         let known = crate::say::stands(&prompt(&end), &(words + "ROW 9 of 9"));
@@ -1220,6 +1249,7 @@ mod tests {
         // Outside the full screen all of it is drawn, and its first rows are off the screen.
         let long = |footer: &str| rows(&format!("  ROW 8 of 9\n  ROW 9 of 9\n{line}\n  {footer}"));
         assert_eq!(prompt(&long("⏸ manual mode on")).as_deref(), Some("❯…row8of9row9of9"));
+        assert!(hides_name(&long("⏸ manual mode on")) && !hides_name(&end));
         // Something else has the keys.
         assert_eq!(prompt(&long("esc to cancel")), None);
     }
@@ -1237,6 +1267,20 @@ mod tests {
         assert_eq!(named(&other), Some("reply with two"));
         assert_eq!(named(&rows("────────\n❯ \n────────\n  ⏸ manual mode on")), None);
         assert_eq!(named(&rows("─── ultracode ─\n❯ \n────────\n  ⏸ manual mode on")), None);
+    }
+
+    #[test]
+    fn a_name_that_is_cut_is_the_same_one() {
+        let whole = "repair the sign-in page and all";
+        for (one, other, same) in [
+            ("shop", "shop", true),
+            ("shop", "shop tests", false),
+            ("repair the sign-in page an…", whole, true),
+            ("repair the s…", "repair the sign-in page an…", true),
+            ("repair the till…", "repair the sign-in page an…", false),
+        ] {
+            assert_eq!((same_name(one, other), same_name(other, one)), (same, same), "{one}");
+        }
     }
 
     /// As 2.1.358 draws it in 30 columns.

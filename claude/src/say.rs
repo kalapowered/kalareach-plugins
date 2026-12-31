@@ -98,8 +98,15 @@ pub async fn message(
     if screen::command_prompt(&rows) {
         return Said::Occupied;
     }
-    let name = screen::named(&rows).map(str::to_owned);
-    let here = |rows: &[String]| is_here(rows, name.as_deref());
+    let named = |rows: &[String]| screen::named(rows).map(str::to_owned);
+    let (name, hidden) = (named(&rows), screen::hides_name(&rows));
+    // Where a tall prompt hides the name or leaves less of it, it is the same conversation while
+    // nobody types.
+    let still = || screen.desk().keys == keys;
+    let here = |rows: &[String]| {
+        is_here(rows, name.as_deref(), still())
+            || (hidden || screen::hides_name(rows)) && still() && takes(rows)
+    };
     let mut there = screen::prompt(&rows);
     let ours = screen.last.borrow().clone();
     // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and what
@@ -139,12 +146,28 @@ pub async fn message(
             return untyped(why);
         }
         sleep(Duration::from_millis(150)).await;
+        // With more rows than are in view it is no example, so the key does something.
+        let tall = |held: &str| held.starts_with(screen::MORE);
+        let gone = |rows: &[String]| !screen::prompt(rows).as_deref().is_some_and(tall);
+        if there.as_deref().is_some_and(tall) && !screen.until(DRAW, gone).await {
+            return Said::Occupied;
+        }
         let left = screen::prompt(&screen.rows());
         if left.as_deref().is_some_and(pasted_in) {
             return Said::Occupied;
         }
         aside = left != there;
     }
+    // Now all of it is in view.
+    let shown = named(&screen.rows());
+    if (hidden || shown != name) && !still() {
+        return Said::Desk;
+    }
+    let name = shown.or(name);
+    let here = |rows: &[String]| {
+        is_here(rows, name.as_deref(), still())
+            || screen::hides_name(rows) && still() && takes(rows)
+    };
     // There the words would be a command of the person's shell, waiting for their Enter.
     if screen::command_prompt(&screen.rows()) {
         return Said::Occupied;
@@ -210,7 +233,7 @@ pub async fn message(
         told.whole(true).await;
     }
     let ours = |held: &str| screen.desk().keys == keys || is_only(held, &words, files);
-    enter(screen, told, &words, name.as_deref(), (aside, now), ours).await
+    enter(screen, told, &words, (name.as_deref(), &still), (aside, now), ours).await
 }
 
 /// Whether nothing but this message stands in the prompt, as far as that is in view.
@@ -243,10 +266,18 @@ async fn bring_back(screen: &Turn) {
     }
 }
 
-/// Whether Claude Code's prompt takes what is typed, in the conversation that is called so there. One
-/// key at the desk opens the list of conversations, whose prompt starts another one.
-fn is_here(rows: &[String], name: Option<&str>) -> bool {
-    screen::input(rows) && !screen::list(rows) && screen::named(rows) == name
+/// Whether Claude Code's prompt takes what is typed. One key at the desk opens the list of
+/// conversations, whose prompt starts another one.
+fn takes(rows: &[String]) -> bool {
+    screen::input(rows) && !screen::list(rows)
+}
+
+/// The same in the conversation that is called so there. `still`: nobody has typed since. Two names
+/// can begin alike, and one that is cut doesn't tell them apart.
+fn is_here(rows: &[String], name: Option<&str>, still: bool) -> bool {
+    let shown = screen::named(rows);
+    let cut = |(shown, name)| still && screen::same_name(shown, name);
+    takes(rows) && (shown == name || shown.zip(name).is_some_and(cut))
 }
 
 /// What becomes of a message whose first key wasn't typed.
@@ -262,12 +293,13 @@ fn untyped(why: Not) -> Said {
 }
 
 /// Sends what stands in the prompt, once these words are seen there. `aside`: a line of somebody's was
-/// put aside for them. `ours`: whether this in the prompt is the message and nothing else.
+/// put aside for them. `still`: nobody has typed since the conversation had this name. `ours`: whether
+/// this in the prompt is the message and nothing else.
 async fn enter(
     screen: &Turn,
     told: Option<&Told<'_>>,
     words: &str,
-    name: Option<&str>,
+    (name, still): (Option<&str>, &dyn Fn() -> bool),
     (aside, now): (bool, bool),
     ours: impl Fn(&str) -> bool,
 ) -> Said {
@@ -282,8 +314,13 @@ async fn enter(
     };
     let drawn = !end.is_empty() && screen.until(DRAW, held).await;
     sleep(Duration::from_millis(150)).await;
+    // A message taller than the window hides the name. Then its own last words say that it is here.
+    let here = |rows: &[String]| {
+        let hides = || screen::hides_name(rows) && still() && held(rows) && takes(rows);
+        is_here(rows, name, still()) || hides()
+    };
     let as_seen = |rows: &[String], entered: &Option<String>| {
-        is_here(rows, name)
+        here(rows)
             && match entered {
                 Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
                 None => screen::mode(rows).is_some(),
@@ -299,7 +336,7 @@ async fn enter(
         // would answer it.
         let rows = screen.rows();
         // A dialog above the prompt leaves the words in it, and takes the key all the same.
-        if !is_here(&rows, name) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
+        if !here(&rows) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
             return kept(screen).await;
         }
         let entered = screen::prompt(&rows).filter(|_| held(&rows));
@@ -402,8 +439,10 @@ pub async fn finish(
                 let Some(told) = whole else { return Said::Kept };
                 let (name, aside) = (screen::named(&rows), stashed(&rows));
                 let keys = screen.desk().keys;
-                let ours = |_: &str| screen.desk().keys == keys;
-                return enter(screen, Some(&told), words, name, (aside, false), ours).await;
+                let still = || screen.desk().keys == keys;
+                let ours = |_: &str| still();
+                let here = (name, &still as &dyn Fn() -> bool);
+                return enter(screen, Some(&told), words, here, (aside, false), ours).await;
             }
             if !take_out(screen, idle).await {
                 return Said::Kept;

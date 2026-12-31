@@ -331,7 +331,9 @@ impl Turn {
             if seen.opened {
                 name = screen::above(&rows).map(str::to_owned);
                 // It wasn't the conversation itself after all.
-                self.main.borrow_mut().take_if(|main| screen::named(&rows) == Some(main.as_str()));
+                self.main.borrow_mut().take_if(|main| {
+                    screen::named(&rows).is_some_and(|name| screen::same_name(name, main))
+                });
             }
             let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
                 (false, None) if on_tasks => (leaves, say::DRAW),
@@ -341,7 +343,9 @@ impl Turn {
                     // An agent that was opened just now shows its name a moment before the list.
                     let called = screen::named(&rows).filter(|_| screen::agents(&rows).is_none());
                     let new = |called: &&str| {
-                        name.is_none() && self.main.borrow().as_deref() != Some(*called)
+                        let main = self.main.borrow();
+                        name.is_none()
+                            && !main.as_deref().is_some_and(|main| screen::same_name(main, called))
                     };
                     if let Some(called) = called.filter(new) {
                         if screen::is_bare(&rows) {
