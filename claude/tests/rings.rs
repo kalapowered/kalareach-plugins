@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! When the phones ring while subagents or commands work in the background: for a reply to the
-//! person, for a question to them, and once when all is done.
+//! When the phones ring while subagents or commands work in the background: for a reply to the person, for what Claude itself
+//! notifies of, and once when all is done.
 
 use kr_plugin::api::Want;
 use kr_plugin::api::talk::{SessionState, What};
@@ -23,8 +23,6 @@ struct Shop {
     agents: Vec<(&'static str, &'static str)>,
     /// The commands that run in the background.
     commands: Vec<&'static str>,
-    /// It writes nothing down about itself.
-    quiet: bool,
     /// Where somebody sat down at the desk to type, and where they left, in what the module has
     /// asked for.
     desk: Vec<usize>,
@@ -44,7 +42,6 @@ impl Shop {
             count: 0,
             agents: Vec::new(),
             commands: Vec::new(),
-            quiet: false,
             desk: Vec::new(),
             starts: Vec::new(),
             heard: Cell::new(0),
@@ -58,9 +55,6 @@ impl Shop {
 
     /// What Claude Code writes down about itself: "busy" also while only a subagent works.
     fn is(&mut self, status: &str) {
-        if self.quiet {
-            return;
-        }
         let about = json!({ "name": "Shop", "status": status });
         let path = format!("/home/me/.claude/sessions/{PID}.json");
         self.kr.files.insert(path, about.to_string().into_bytes());
@@ -94,12 +88,13 @@ impl Shop {
         self.writes(json!({ "type": "user", "message": { "role": "user", "content": words } }));
     }
 
-    /// Two subagents begin to work, and Claude has said so. The person asked for that.
+    /// Two subagents begin to work, and Claude has said so.
     fn with_two_at_work() -> Shop {
         let mut shop = Shop::open();
         shop.says("Look at the till and at the door.");
         shop.agents = vec![("a1", "Look at the till"), ("a2", "Look at the door")];
         shop.replies("Two of them look.");
+        assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
         shop.rings("Two of them look.");
         shop
     }
@@ -125,6 +120,10 @@ impl Shop {
             }
             let starts = self.starts.iter().any(|start| start.contains(&at));
             let at_the_desk = self.desk.iter().filter(|from| **from <= at).count() % 2 == 1;
+            if let Want::Notify { text, at, .. } = want {
+                let new = at.is_none_or(|at| self.kr.notified.contains(text) && at > 0);
+                rang.extend(new.then(|| text.clone()));
+            }
             let Want::Show(show) = want else { continue };
             line = show.line.clone().unwrap_or(line);
             match show.state {
@@ -182,9 +181,6 @@ impl Shop {
         let rang = self.rang();
         assert_eq!(rang.get(self.heard.get()..), Some(&[line.to_owned()][..]));
         self.heard.set(rang.len());
-        let state = self.state();
-        assert!(matches!(state, SessionState::Finished { failed: false, .. }), "{state:?}");
-        assert_eq!(self.kr.shows.line.as_deref(), Some(line));
     }
 
     /// Another agent has something to say, and Claude begins a turn for that.
@@ -296,22 +292,6 @@ fn note_of(command: &str, status: &str) -> String {
     format!("<task-notification>\n<task-id>{command}</task-id>\n{says}\n</task-notification>")
 }
 
-/// Two subagents end one after the other, and Claude Code begins a turn for each.
-#[test]
-fn the_phones_ring_once_when_the_last_subagent_is_done_and_not_for_each() {
-    for handback in [true, false] {
-        let mut shop = Shop::with_two_at_work();
-        shop.ends("a1");
-        shop.hears("a1", "The till is right.", handback);
-        shop.replies("The till is right. The door comes next.");
-        shop.works("An agent still works: Look at the door");
-        shop.ends("a2");
-        shop.hears("a2", "The door is shut.", handback);
-        shop.replies("All is right.");
-        shop.rings("All is right.");
-    }
-}
-
 /// It waits for the person, whatever still works.
 #[test]
 fn a_question_at_the_end_of_such_a_turn_rings() {
@@ -319,11 +299,13 @@ fn a_question_at_the_end_of_such_a_turn_rings() {
     shop.ends("a1");
     shop.hears("a1", "The till is wrong.", true);
     shop.replies("The till is 3 short. Shall I look for them?");
-    shop.rings("Shall I look for them?");
+    assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
+    assert_eq!(shop.kr.shows.line.as_deref(), Some("Shall I look for them?"));
     // What comes after it is quiet again.
     shop.hears("a2", "The door is hard to move.", false);
     shop.replies("Noted.");
-    shop.works("An agent still works: Look at the door");
+    assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
+    assert_eq!(shop.kr.notified, ["Two of them look."]);
 }
 
 /// Claude Code takes it out of its queue first, and gives it to Claude after the next tool call.
@@ -341,22 +323,74 @@ fn a_message_in_the_middle_of_a_turn_that_an_agent_began_has_its_ring() {
         let gets = json!({ "type": "queued_command", "prompt": words });
         shop.writes(json!({ "type": "attachment", "attachment": gets }));
         shop.replies("The window is shut.");
-        shop.rings("The window is shut.");
+        assert_eq!(shop.kr.notified, ["Two of them look.", "The window is shut."]);
+        assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
     }
 }
 
-/// Claude has had the report by then, and the note about it comes into a turn of the person's.
+/// Another Claude Code says something, and that is no news for the person. Their own next words are,
+/// also where they are a command.
 #[test]
-fn a_note_about_what_claude_has_heard_already_takes_no_ring() {
+fn only_the_words_of_another_session_end_without_a_ring() {
+    let mut shop = Shop::open();
+    shop.says("Hello.");
+    shop.replies("Hello!");
+    shop.hears("shop-2", "I use the till now.", false);
+    shop.replies("Noted.");
+    shop.is("idle");
+    assert_eq!(shop.state(), SessionState::Idle);
+    shop.is("busy");
+    shop.hook("UserPromptSubmit", json!({ "prompt": "/magic" }));
+    let command = "<command-message>magic</command-message>\n<command-name>/magic</command-name>";
+    shop.writes(json!({ "type": "user", "message": { "role": "user", "content": command } }));
+    shop.writes(json!({ "type": "api-request" }));
+    shop.replies("Abracadabra.");
+    assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
+}
+
+/// Claude has had the report by then, and the note about it begins no turn.
+#[test]
+fn a_note_about_what_claude_has_heard_already_begins_no_turn() {
     let mut shop = Shop::with_two_at_work();
     shop.ends("a1");
-    shop.says("What is 2 + 2?");
+    shop.ends("a2");
+    shop.hears("a1", "The till is right.", true);
+    shop.is("idle");
+    shop.replies("All is right.");
+    assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
     let note = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n\
                 <summary>Agent \"Look at the till\" finished</summary>\n</task-notification>";
     shop.writes(json!({ "type": "user", "queueTranscriptOnly": true,
                         "message": { "role": "user", "content": note } }));
-    shop.replies("Four.");
-    shop.rings("Four.");
+    shop.hears("shop-2", "I use the till now.", false);
+    shop.replies("Noted.");
+    assert_eq!(shop.state(), SessionState::Idle);
+}
+
+#[test]
+fn an_update_at_the_end_of_a_turn_does_not_say_that_all_is_done() {
+    let mut shop = Shop::with_two_at_work();
+    shop.says("What is 2 + 2?");
+    shop.stops("Four.");
+    shop.kr.restart();
+    let text = json!([{ "type": "text", "text": "Four." }]);
+    shop.writes(json!({ "type": "assistant", "message": {
+        "role": "assistant", "stop_reason": "end_turn", "content": text } }));
+    shop.over();
+    shop.kr.pass(Duration::from_secs(5));
+    assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
+
+    // The same where the turn has ended before the new one looks.
+    let mut shop = Shop::with_two_at_work();
+    shop.says("What is 2 + 2?");
+    shop.stops("Four.");
+    let over = json!({ "type": "system", "subtype": "stop_hook_summary", "uuid": "o",
+                       "timestamp": "2026-01-01T00:01:00.500Z" });
+    let transcript = shop.kr.files.get_mut(TRANSCRIPT).unwrap();
+    transcript.extend(format!("{over}\n").as_bytes());
+    shop.kr.restart();
+    shop.kr.pass(Duration::from_secs(5));
+    assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
 }
 
 /// The last one was stopped at the desk, so no turn follows and no hook tells.
@@ -495,30 +529,19 @@ fn a_turn_that_began_too_far_back_for_a_new_module_rings() {
     shop.restarts();
     shop.kr.pass(Duration::from_secs(5));
     shop.replies("They are full.");
-    shop.rings("They are full.");
-}
-
-/// Nothing would tell then that the last one is done.
-#[test]
-fn a_claude_code_that_does_not_say_whether_it_is_busy_rings_each_time() {
-    let mut shop = Shop::with_two_at_work();
-    shop.kr.files.remove(&format!("/home/me/.claude/sessions/{PID}.json"));
-    shop.ends("a1");
-    shop.quiet = true;
-    shop.hears("a1", "The till is right.", true);
-    shop.replies("The till is right.");
-    shop.rings("The till is right.");
+    assert_eq!(shop.kr.notified, ["Two of them look.", "They are full."]);
 }
 
 #[test]
 fn a_summary_does_not_hide_that_subagents_work() {
-    let mut shop = Shop::with_one_left();
+    let mut shop = Shop::with_two_at_work();
     shop.kr.draw(&format!("✻ Compacting conversation… (3s)\n{PROMPT}"));
     shop.kr.pass(Duration::from_secs(2));
     assert_eq!(shop.kr.shows.line.as_deref(), Some("Summarising the conversation"));
     shop.kr.draw(PROMPT);
     shop.kr.pass(Duration::from_secs(2));
-    shop.works("An agent still works: Look at the door");
+    assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
+    assert_eq!(shop.kr.shows.line.as_deref(), Some("2 agents still work"));
 }
 
 /// While it is written the reply has the same words, and it is not what Claude notified of.
@@ -564,12 +587,12 @@ fn what_an_old_conversation_was_notified_of_rings_no_more() {
 /// Then Claude reads of what they did with the person's next message.
 #[test]
 fn a_stop_while_only_subagents_work_keeps_their_reports_from_beginning_a_turn() {
-    let mut shop = Shop::with_one_left();
+    let mut shop = Shop::with_two_at_work();
     shop.kr.stop();
     shop.kr.pass(Duration::from_secs(2));
     let before = shop.kr.typed.len();
     shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
-    shop.hears("a2", "The door is shut.", true);
+    shop.hears("a1", "The till is right.", true);
     shop.kr.pass(Duration::from_secs(2));
     assert!(shop.kr.typed.len() > before, "no Esc: {:?}", shop.kr.typed);
 }
@@ -713,6 +736,7 @@ fn a_short_turn_at_the_desk_rings_nowhere() {
         let mut shop = Shop::with_one_left();
         shop.kr.pass(Duration::from_secs(600));
         shop.desk.push(shop.kr.wants.len());
+        shop.kr.typed_at_the_desk();
         if in_a_turn {
             shop.hears("a2", "The door is hard to move.", false);
             shop.hook("UserPromptSubmit", json!({ "prompt": "What is 2 + 2?" }));
@@ -722,7 +746,6 @@ fn a_short_turn_at_the_desk_rings_nowhere() {
         }
         shop.replies("Four.");
         shop.is_quiet();
-        assert!(matches!(shop.state(), SessionState::Finished { .. }));
         // The last one still rings.
         shop.desk.push(shop.kr.wants.len());
         shop.ends("a2");

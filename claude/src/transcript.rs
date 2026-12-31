@@ -229,6 +229,8 @@ pub struct Reading {
     /// No person asked for the newest turn: work in the background has ended, or another agent
     /// said something.
     pub news: bool,
+    /// The same turn began with the words of an agent, or of another Claude Code.
+    pub by_agent: bool,
     /// The person's own words are in the newest turn, from its beginning or since.
     pub asked: bool,
     /// If a word of work in the background began the newest turn, and nothing that it heard from is
@@ -287,6 +289,8 @@ impl Reading {
                     self.was_next(None, at, &mut out);
                     if !self.turn {
                         self.begins_unasked();
+                        // What a subagent of its own reports is work for the person.
+                        self.by_agent = record["origin"]["handback"] != true;
                     }
                     self.heard = None;
                     let content = &record["message"]["content"];
@@ -452,6 +456,7 @@ impl Reading {
         if self.is_from_agents(text) {
             self.was_next(None, at, out);
             self.begins_unasked();
+            self.by_agent = true;
             return out.extend(self.told(text, id, at));
         }
         if text.starts_with("Your claude.ai usage ") && text.ends_with(GOES_ON) {
@@ -492,7 +497,7 @@ impl Reading {
             self.begins();
         } else if !self.turn {
             // The person's all the same, if one begins.
-            (self.news, self.asked) = (false, true);
+            (self.news, self.by_agent, self.asked) = (false, false, true);
         }
         let text = command.unwrap_or_else(|| as_written(text));
         self.was_next(Some(&text), at, out);
@@ -528,7 +533,7 @@ impl Reading {
         self.turn = true;
         (self.answered, self.coming) = (false, false);
         (self.heard, self.one_waits) = (None, false);
-        (self.news, self.asked) = (false, true);
+        (self.news, self.by_agent, self.asked) = (false, false, true);
     }
 
     fn begins_unasked(&mut self) {

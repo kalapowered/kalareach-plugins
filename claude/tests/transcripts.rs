@@ -509,3 +509,55 @@ fn the_report_of_a_subagent_is_one_row_with_what_it_was_for() {
     ];
     assert_eq!(ran.collect::<Vec<_>>(), rows);
 }
+
+/// The states in which the phones see Claude Code, one after the other, and the line below its name.
+fn states(scene: &mut Scene, mark: &str) -> Vec<(&'static str, String)> {
+    let mut seen: Vec<(&str, String)> = Vec::new();
+    while !scene.is_before(mark) {
+        scene.step();
+        let state = match scene.kr.shows.state {
+            Some(SessionState::Working { .. }) => "works",
+            Some(SessionState::Finished { .. }) => "finished",
+            Some(SessionState::Idle) => "idle",
+            _ => continue,
+        };
+        // What it does just now changes all the time.
+        let told = (state, line(scene).to_owned());
+        match seen.last_mut() {
+            Some(last) if last.0 == state => *last = told,
+            _ => seen.push(told),
+        }
+    }
+    seen
+}
+
+/// Two subagents end one after the other, and Claude Code begins a turn for each. The person hears
+/// the reply to their own words, and that all is done.
+#[test]
+fn the_phones_ring_for_a_reply_and_once_when_the_last_subagent_is_done() {
+    let play = |can_notify: bool| {
+        let about = |kr: &mut Kr| kr.can.retain(|_| can_notify);
+        let mut scene = Scene::open_in("agents_at_work", about);
+        scene.to("two agents begin");
+        let words = scene.next_prompt();
+        scene.kr.say(&words);
+        let marks = ["they work and the turn is over", "the first is done", "both are done"];
+        let ends = marks.map(|mark| states(&mut scene, mark).pop().expect("a state"));
+        (ends, scene.kr.notified.clone())
+    };
+    let door = "The \"Look at the door\" subagent finished and reported: \"The door is shut.\"";
+    let told = |ends: [(&'static str, &str); 3]| ends.map(|(state, line)| (state, line.to_owned()));
+    let quiet = told([
+        ("works", "2 agents still work"),
+        ("works", "An agent still works: Look at the door"),
+        ("finished", door),
+    ]);
+    assert_eq!(play(true), (quiet, vec!["STARTED".to_owned()]));
+    // Without a notification only the end of a turn rings for the reply.
+    let ends = told([
+        ("finished", "STARTED"),
+        ("works", "An agent still works: Look at the door"),
+        ("finished", door),
+    ]);
+    assert_eq!(play(false), (ends, Vec::new()));
+}

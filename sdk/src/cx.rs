@@ -103,7 +103,7 @@ impl Cx {
         if !HERE.with(|here| here.known.borrow_mut().insert(item.clone())) {
             return;
         }
-        let want = match HERE.with(|here| here.can(NOTIFY)) {
+        let want = match self.can_notify() {
             true => Want::Notify { item: Some(item), text, at },
             false => {
                 Want::Put { item, what: What::Wrote { text, writing: false }, at, only_new: true }
@@ -116,9 +116,14 @@ impl Cx {
     /// Nothing keeps that they were said. So say this only of what happens now, and never of what a
     /// log tells. A `kr` that can't do this yet does nothing.
     pub fn notify_only(&self, text: impl Into<String>, at: Millis) {
-        if HERE.with(|here| here.can(NOTIFY)) {
+        if self.can_notify() {
             host::tell(Want::Notify { item: None, text: text.into(), at: Some(at) }, &[]);
         }
+    }
+
+    /// Whether this `kr` can notify phones.
+    pub fn can_notify(&self) -> bool {
+        HERE.with(|here| here.can(NOTIFY))
     }
 
     /// Puts what was said to the questions of an ask in place of its item: an item for each question

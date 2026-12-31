@@ -13,6 +13,7 @@ use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
 use crate::transcript::{Entry, FROM_AGENTS, Reading, Round, STOPPED, Typed};
 use crate::{limit, past, say, screen, sessions, tools};
+use kr_plugin::api::reply::Reply;
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
@@ -93,6 +94,9 @@ const NOT_READY: Duration = Duration::from_secs(20);
 /// How long nothing may be asked before what waited for an answer is typed: the next question often
 /// follows at once.
 const CALM: Duration = Duration::from_millis(600);
+/// Milliseconds. What `kr` takes for a short turn, and for somebody at the desk.
+const SHORT: u64 = 30_000;
+const THERE: u64 = 120_000;
 /// The rows of what waits for that begin like this. The rows of Claude Code's own queue don't.
 const LATER: &str = "later-";
 
@@ -268,13 +272,6 @@ fn in_background(event: &Value) -> Vec<Task> {
         Some(Task { id: text("id")?, agent, task: text("description").unwrap_or_default() })
     });
     runs.collect()
-}
-
-/// Whether whoever reads this reply is asked something at its end. If not, its closing line is how it
-/// begins.
-fn ends_on_question(reply: &str) -> bool {
-    const BEGINS: &str = "Done.";
-    closing_line(&format!("{BEGINS}\n\n{reply}")) != BEGINS
 }
 
 /// What a phone reads while only subagents work. A command in the background doesn't count: it may be
@@ -1267,21 +1264,36 @@ impl Follow {
         let follows = self.reading.has_queued() && self.status().is_some();
         let works = self.has_agents() && self.status() == Some(true);
         // Of a turn that began too far back for this instance nobody knows, so it counts as theirs.
-        let for_them = !self.reading.news
-            || self.reading.asked
-            || self.owes && !follows
-            || ends_on_question(&self.said);
-        let state = if (works || follows) && !for_them {
-            self.had_agents |= works;
+        let asked = !self.reading.news || self.reading.asked || self.owes && !follows;
+        // It waits for the person, whatever still works.
+        let asks = Reply::read(&self.said).asks().is_some();
+        if follows && !works && !asked && !asks {
             let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
-            SessionState::Working { since }
-        } else if !for_them && self.heard_only_from_what_runs() {
-            SessionState::Idle
-        } else {
-            SessionState::Finished { at, failed: false }
-        };
-        self.turn_over(state);
-        self.follows = follows && !works && matches!(state, SessionState::Working { .. });
+            self.turn_over(SessionState::Working { since });
+            self.follows = true;
+            return;
+        }
+        // A `kr` that can't notify rings for a reply to the person only as for an end.
+        if works && !asks && (!asked || self.cx.can_notify()) {
+            self.had_agents = true;
+            let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
+            if asked {
+                // As `kr` does for an end: whoever sits there has a short turn in front of them.
+                let short = self.working.is_some_and(|since| at.saturating_sub(since) <= SHORT);
+                let typed = self.cx.desk().last;
+                if !(short && typed.is_some_and(|typed| at.saturating_sub(typed) < THERE)) {
+                    self.cx.notify_only(closing_line(&self.said), at);
+                }
+                self.owes = false;
+            }
+            return self.turn_over(SessionState::Working { since });
+        }
+        let theirs = self.reading.by_agent && self.helped.is_none() && self.cx.can_notify();
+        let quiet = !asked && !asks && (theirs || self.heard_only_from_what_runs());
+        self.turn_over(match quiet {
+            true => SessionState::Idle,
+            false => SessionState::Finished { at, failed: false },
+        });
     }
 
     pub fn has_agents(&self) -> bool {
@@ -2517,23 +2529,6 @@ mod tests {
             ..Made::default()
         };
         assert_eq!(printed_in_background(&made), [own, own]);
-    }
-
-    #[test]
-    fn a_question_at_the_end_is_told_from_one_that_the_reply_answers() {
-        let asks = [
-            "Shall I?",
-            "Shall I go on?",
-            "The till is 3 short.\n\nShall I look for them? Otherwise I stop here.",
-            "Which of them?\n- The till\n- The door",
-        ];
-        let says = [
-            "",
-            "Done.",
-            "Why was it short?\n\nSomebody took 3 out.\n\nIt is right again.\n\nI have written it down.",
-        ];
-        assert!(asks.iter().all(|reply| ends_on_question(reply)));
-        assert!(!says.iter().any(|reply| ends_on_question(reply)));
     }
 
     #[test]
