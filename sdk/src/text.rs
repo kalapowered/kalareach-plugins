@@ -32,6 +32,21 @@ pub fn start_of(text: &str, most: usize) -> &str {
     &text[..text.floor_char_boundary(most)]
 }
 
+/// The start of words to read, at most this many bytes, and whether something is left out. It stops
+/// after a paragraph, or else after a line or a word.
+pub fn first_of(words: &str, most: usize) -> (&str, bool) {
+    // Spaces in front of the first line can make it a block of code.
+    let words = words.trim_end().trim_start_matches(['\r', '\n']);
+    let start = start_of(words, most);
+    if start.len() == words.len() {
+        return (words, false);
+    }
+    // Not so early that little of it is left.
+    let mut ends = ["\n\n", "\n", " "].iter().filter_map(|end| start.rfind(end));
+    let end = ends.find(|&end| end > most / 2).unwrap_or(start.len());
+    (start[..end].trim_end(), true)
+}
+
 /// The end of a text, at most this many bytes and lines, and whether something is left out.
 pub fn end_of(text: &str, bytes: usize, lines: usize) -> (&str, bool) {
     let text = text.trim_end();
@@ -296,6 +311,18 @@ mod tests {
         assert_eq!(end_of("one\ntwo\nthree\n", 100, 2), ("two\nthree", true));
         assert_eq!(end_of("one\ntwo", 100, 2), ("one\ntwo", false));
         assert_eq!(end_of("äb", 2, 9), ("b", true));
+    }
+
+    #[test]
+    fn the_start_of_words_ends_where_a_reader_can_stop() {
+        let words = "One two.\n\nThree four five.\nSix\n";
+        assert_eq!(first_of(words, 100), (words.trim(), false));
+        assert_eq!(first_of("\n    let a;\n", 100), ("    let a;", false));
+        assert_eq!(first_of(words, 16), ("One two.", true));
+        assert_eq!(first_of(words, 29), ("One two.\n\nThree four five.", true));
+        assert_eq!(first_of("One two three", 9), ("One two", true));
+        // Not the one word before a paragraph without any break.
+        assert_eq!(first_of("One\n\näöüäöüäöü", 12), ("One\n\näöü", true));
     }
 
     #[test]

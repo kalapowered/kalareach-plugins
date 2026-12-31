@@ -165,6 +165,7 @@ fn tool(
         took: item["durationMs"].as_u64(),
         folder: None,
         icon: icon.to_owned(),
+        words: false,
     };
     (What::Ran(ran), whole)
 }
@@ -206,6 +207,7 @@ fn command(item: &Value, folder: &str) -> (What, Option<String>) {
         took: item["durationMs"].as_u64(),
         folder: cwd.map(str::to_owned),
         icon: icon.to_owned(),
+        words: false,
     };
     (What::Ran(ran), whole)
 }

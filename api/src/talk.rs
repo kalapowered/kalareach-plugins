@@ -93,6 +93,11 @@ pub struct Ran {
     /// one.
     #[serde(default)]
     pub icon: String,
+    /// The output is words to read, in Markdown, such as what one agent said to another. No program
+    /// printed it. It has their start then, and not their end. The host keeps less of an old one, so
+    /// a phone may ask for all of them also where `more` is false.
+    #[serde(default)]
+    pub words: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

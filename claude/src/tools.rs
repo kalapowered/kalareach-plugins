@@ -192,6 +192,7 @@ pub fn ran(icon: &str, title: String, detail: String, state: RunState) -> What {
         took: None,
         folder: None,
         icon: icon.to_owned(),
+        words: false,
     })
 }
 

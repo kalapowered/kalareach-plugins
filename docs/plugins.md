@@ -364,7 +364,7 @@ With `cx.put` an item can be added to the conversation, or updated by using the 
 | `Asked` | A question, with the answer when you have one |
 | `Note` | A line from the program or plugin |
 
-A `Ran` has a `title` like "Read notes.txt" and says how it went. Set `icon` to the same [images](#pictures) used for buttons: `command` for running a command, `edit` for editing, `file` for reading a file, and `search` or `web` for finding something. Without one, the row will show the app's plain icon.
+A `Ran` has a `title` like "Read notes.txt" and says how it went. Set `icon` to the same [images](#pictures) used for buttons: `command` for running a command, `edit` for editing, `file` for reading a file, and `search` or `web` for finding something. Without one, the row will show the app's plain icon. If the output is text to read and not something a program printed, set `words`: the phone then shows it as Markdown, from its start.
 
 `cx.notify` adds the program's words to the conversation and sends them to your phone as a notification, for news that needs no answer. For words that are already in the conversation, `cx.notify_only` sends just the notification.
 

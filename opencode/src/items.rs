@@ -149,7 +149,7 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
     // Only where a command runs somewhere else than the conversation works.
     let at = tool.input["workdir"].as_str().filter(|_| tool.name == "shell");
     let folder = at.map(|at| path::here().resolved(at, folder)).filter(|at| at != folder);
-    let ran = Ran { title, detail, state, output, more, exit, took, folder, icon };
+    let ran = Ran { title, detail, state, output, more, exit, took, folder, icon, words: false };
     vec![(tool.id.to_owned(), What::Ran(ran))]
 }
 
@@ -188,6 +188,7 @@ fn deleted(path: &str, patch: &str) -> What {
         took: None,
         folder: None,
         icon: "edit".to_owned(),
+        words: false,
     })
 }
 
@@ -289,7 +290,8 @@ pub fn message(message: &Value, folder: &str) -> Vec<Shown> {
             let (title, output) = (line(command, 120), output.to_owned());
             let (detail, icon) = (String::new(), "command".to_owned());
             let (took, folder) = (None, None);
-            let ran = Ran { title, detail, state, output, more, exit, took, folder, icon };
+            let ran =
+                Ran { title, detail, state, output, more, exit, took, folder, icon, words: false };
             vec![(id.to_owned(), What::Ran(ran))]
         }
         "assistant" => assistant(id, message, folder),
