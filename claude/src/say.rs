@@ -309,7 +309,12 @@ async fn enter(
     if let Some(told) = told {
         told.whole(false).await;
     }
-    match screen.press_on(b"\r", as_seen).await {
+    let mut pressed = screen.press_calmly(b"\r", as_seen).await;
+    // They went down to the list in that moment.
+    if pressed == Err(Not::Screen) && screen.is_in_agents() && screen.leaves_agents().await {
+        pressed = screen.press_calmly(b"\r", as_seen).await;
+    }
+    match pressed {
         Ok(()) => {}
         Err(Not::Stopped) => return Said::Stopped,
         Err(Not::Screen | Not::Desk | Not::Late) => return kept(screen).await,
@@ -338,7 +343,7 @@ async fn enter(
     // Once more, if the prompt is still exactly that: no dialog is in front then.
     let rows = screen.rows();
     if !taken && screen::mode(&rows).is_some() && screen::panel(&rows).is_none() {
-        taken = screen.press_on(b"\r", as_seen).await.is_ok() && screen.until(TAKE, sent).await;
+        taken = screen.press_calmly(b"\r", as_seen).await.is_ok() && screen.until(TAKE, sent).await;
     }
     if taken && now {
         // Claude Code's "send now": Ctrl+X Ctrl+S.

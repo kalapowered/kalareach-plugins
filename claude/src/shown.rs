@@ -89,6 +89,10 @@ pub struct Screen {
     pub lost: Rc<RefCell<Option<Menu>>>,
     /// How often somebody has typed at the desk or in Terminal, and since when nobody has since.
     still: Rc<Cell<(u64, Instant)>>,
+    /// The key that led back last, while the screen doesn't show it: when, and what it was for.
+    led: Rc<Cell<Option<(Instant, Agents, bool)>>>,
+    /// What stands in the rule above the prompt of the conversation itself, once that is known.
+    main: Rc<RefCell<Option<String>>>,
 }
 
 impl Screen {
@@ -104,6 +108,8 @@ impl Screen {
             typing: Arc::default(),
             lost: Rc::default(),
             still: Rc::new(Cell::new((0, Instant::now()))),
+            led: Rc::default(),
+            main: Rc::default(),
         }
     }
 
@@ -268,8 +274,8 @@ impl Turn {
     }
 
     /// Leads from an agent that somebody at the desk looks into back to the conversation itself, and
-    /// from the list of the agents, or from the tasks above it, to the prompt. What stands in the prompt stays there. False where
-    /// that takes too long.
+    /// from the list of the agents, or from the tasks above it, to the prompt. What stands in the
+    /// prompt stays there. False where that takes too long.
     pub async fn leaves_agents(&self) -> bool {
         // In front of a dialog these keys mean something else.
         let at = |rows: &[String]| {
@@ -282,7 +288,16 @@ impl Turn {
         let mut name = None;
         let mut downs = 0;
         let end = Instant::now() + LEADS;
+        // A Stop can come while a message is on its way back. The same key once more would go past
+        // where the first one leads.
+        if let Some((typed, seen, on_tasks)) = self.led.get() {
+            let left = say::DRAW.saturating_sub(typed.elapsed());
+            self.until(left, |rows| at(rows) != Some((seen, on_tasks))).await;
+        }
         for _ in 0..STEPS {
+            if self.is_stopped() {
+                return false;
+            }
             let rows = self.rows();
             let Some((seen, on_tasks)) = at(&rows) else { return true };
             // `kr` lets no Enter through for a message before its words, and only Esc for a Stop
@@ -294,15 +309,23 @@ impl Turn {
             let leaves: &[u8] = if self.on == On::Stop { b"\x1b" } else { b"\x1b[A" };
             if seen.opened {
                 name = screen::above(&rows).map(str::to_owned);
+                // It wasn't the conversation itself after all.
+                self.main.borrow_mut().take_if(|main| screen::named(&rows) == Some(main.as_str()));
             }
             let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
                 (false, None) if on_tasks => (leaves, say::DRAW),
                 (false, None) => {
                     // An agent that was opened just now shows its name a moment before the list.
-                    let early = name.is_none() && begun.elapsed() < LISTS;
-                    if early && screen::named(&rows).is_some() && screen::agents(&rows).is_none() {
-                        sleep(PICTURE).await;
-                        continue;
+                    let called = screen::named(&rows).filter(|_| screen::agents(&rows).is_none());
+                    let new = |called: &&str| {
+                        name.is_none() && self.main.borrow().as_deref() != Some(*called)
+                    };
+                    if let Some(called) = called.filter(new) {
+                        if begun.elapsed() < LISTS {
+                            sleep(PICTURE).await;
+                            continue;
+                        }
+                        *self.main.borrow_mut() = Some(called.to_owned());
                     }
                     let left = |rows: &[String]| {
                         name.is_none() || !in_agent(rows) && screen::above(rows) != name.as_deref()
@@ -345,24 +368,28 @@ impl Turn {
                 return false;
             }
             let cursor = self.cx.screen().cursor();
+            let quiet = if last { QUIET_DESK } else { DRAWS };
             // The only keys that may go in there.
-            let typed = self.type_anywhere(key, &Type::default(), same).await;
+            let typed = self.type_anywhere(key, &Type::default(), quiet, same).await;
             match typed {
                 Typed::Read => {}
                 // Somebody moves in the list at the desk, or one of the agents has ended.
                 Typed::No { why: Not::Screen | Not::Desk } => continue,
                 _ => return false,
             }
+            self.led.set(Some((Instant::now(), seen, on_tasks)));
             // In a draft only the terminal's cursor shows that it went down a row.
             let moves = |rows: &[String]| !same(rows) || self.cx.screen().cursor() != cursor;
-            let follows = match seen.cursor {
-                None => self.until(most, moves).await,
-                Some(_) => self.until(most, |rows| !same(rows)).await,
+            let in_draft = seen.cursor.is_none() && !on_tasks;
+            let follows = match in_draft {
+                true => self.until(most, moves).await,
+                false => self.until(most, |rows| !same(rows)).await,
             };
             downs += usize::from(!follows);
-            if !follows && seen.cursor.is_some() {
+            if !follows && !in_draft {
                 return false;
             }
+            self.led.set(None);
         }
         false
     }
@@ -422,11 +449,21 @@ impl Turn {
     /// The same, as long as this is so. It is looked at once more in the step in which the key is
     /// typed: by the rows that say what would take it.
     pub async fn press_on(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Result<(), Not> {
-        match self.press_told(keys, so).await {
-            Typed::Read => Ok(()),
-            Typed::No { why } => Err(why),
-            Typed::Part { .. } | Typed::Unknown => Err(Not::Late),
-        }
+        told(self.press_told(keys, so).await)
+    }
+
+    /// The same for the Enter after a message. Somebody at the desk may have gone down to the list of
+    /// the agents a moment ago, where it opens one, and the screen may not show that yet.
+    pub async fn press_calmly(
+        &self,
+        key: &[u8],
+        so: impl Fn(&[String]) -> bool,
+    ) -> Result<(), Not> {
+        let rows = self.rows();
+        let list = screen::list(&rows);
+        let quiet = if screen::agents(&rows).is_some() { QUIET_DESK } else { DRAWS };
+        let so = |rows: &[String]| screen::list(rows) == list && !self.in_agents(rows) && so(rows);
+        told(self.type_anywhere(key, &Type::default(), quiet, so).await)
     }
 
     /// The same, with all that is known about whether it was read.
@@ -498,17 +535,21 @@ impl Turn {
     /// Never into an agent that somebody has just opened, nor while they are in the list of them,
     /// where Enter opens one.
     async fn type_as(&self, bytes: &[u8], how: &Type, so: impl Fn(&[String]) -> bool) -> Typed {
-        self.type_anywhere(bytes, how, |rows| !self.in_agents(rows) && so(rows)).await
+        self.type_anywhere(bytes, how, DRAWS, |rows| !self.in_agents(rows) && so(rows)).await
     }
 
+    /// `quiet`: for so many milliseconds nobody has typed at the desk.
     async fn type_anywhere(
         &self,
         bytes: &[u8],
         how: &Type,
+        quiet: u64,
         so: impl Fn(&[String]) -> bool,
     ) -> Typed {
+        // The keys that lead back wait also for a Stop: one too many would send a draft.
+        let stops = self.stops && quiet == DRAWS;
         let mut screens = self.cx.screens();
-        let end = Instant::now() + if self.stops { STOPS } else { STILL };
+        let end = Instant::now() + if stops { STOPS } else { STILL };
         let mut before = None;
         loop {
             if self.is_stopped() {
@@ -521,19 +562,21 @@ impl Turn {
                 return Typed::No { why: Not::Screen };
             }
             let mut only = self.stands(&rows);
-            let drawn = is_drawn(desk);
+            let drawn = !typed_within(desk, quiet);
             let last = Instant::now() >= end;
+            // Somebody may be opening an agent, and Esc would stop that one.
+            let stops = stops && (last || screen::agents(&rows).is_none());
             // A mouse that moves counts as typed too. It has changed nothing here in all this time.
             let still = *before.get_or_insert_with(|| only.rows.clone()) == only.rows;
             let calm = last && still;
-            if !self.stops && !drawn && !calm {
+            if !stops && !drawn && !calm {
                 if last {
                     return Typed::No { why: Not::Desk };
                 }
                 sleep(PICTURE).await;
                 continue;
             }
-            let guarded = !self.stops && !calm && (!how.words || bytes.len() <= AT_ONCE);
+            let guarded = !stops && !calm && (!how.words || bytes.len() <= AT_ONCE);
             only.desk = guarded.then_some(desk.keys);
             // Where Claude Code draws faster than this computer looks, the rows have to do at last.
             only.picture = (!self.stops && !last).then(|| self.picture());
@@ -550,6 +593,14 @@ impl Turn {
     fn stands(&self, rows: &[String]) -> Only {
         let at = screen::takes_keys(rows).into_iter().filter_map(|at| u16::try_from(at).ok());
         self.cx.screen().only(at)
+    }
+}
+
+fn told(typed: Typed) -> Result<(), Not> {
+    match typed {
+        Typed::Read => Ok(()),
+        Typed::No { why } => Err(why),
+        Typed::Part { .. } | Typed::Unknown => Err(Not::Late),
     }
 }
 

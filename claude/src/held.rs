@@ -395,6 +395,10 @@ async fn stop_all(
                 }
                 // The turn is over, and an Esc would only end the wait for the limit.
                 Err(_) if waits(&screen.rows()) => After::Rests,
+                // `kr` would press it without a look, and somebody may be opening an agent.
+                Err(_) if !key && screen::agents(&screen.rows()).is_some() => {
+                    break Stopped::GoesOn;
+                }
                 Err(Not::Screen | Not::Late) if first => break Stopped::Unpressed,
                 Err(_) => break Stopped::Gone,
             }
