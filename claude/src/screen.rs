@@ -599,7 +599,7 @@ pub fn ultracode(rows: &[String]) -> Option<bool> {
     if !packed(&rows[top + 1..bottom]).starts_with(['❯', '!', '#']) {
         return None;
     }
-    let footer = packed(&rows[bottom + 1..]);
+    let footer = packed(footer(rows));
     if footer.contains("·ultracode·") {
         return Some(true);
     }
@@ -615,8 +615,8 @@ pub fn ultracode(rows: &[String]) -> Option<bool> {
 /// The effort that is on, where the footer says so: "○ low · /effort". It does at the start and for
 /// some seconds after a change.
 pub fn effort_on(rows: &[String]) -> Option<&'static str> {
-    let (_, bottom) = box_of(rows)?;
-    let footer = packed(&rows[bottom + 1..]);
+    box_of(rows)?;
+    let footer = packed(footer(rows));
     let before = footer.split_once("·/effort")?.0;
     let before = before.strip_suffix("·ultracode").unwrap_or(before);
     // "xhigh" ends like "high".
@@ -672,9 +672,30 @@ pub const MODES: [(&str, &str, &str, &str); 5] = [
     ("bypassPermissions", "bypasspermissionson", "Never asks", "Does everything without asking"),
 ];
 
+/// What Claude Code says below its prompt, and a person's status line above that. The list of the
+/// agents that work in the background follows it and is left out: what they are called can read like
+/// anything.
+pub fn footer(rows: &[String]) -> &[String] {
+    let rule = |row: &String| row.trim_start().starts_with("────");
+    let Some(rule) = rows.iter().rposition(rule) else { return rows };
+    let below = &rows[rule + 1..];
+    // "● main", "❯ ◯ main", "● main      ↑ 1 more": the conversation itself is always the first.
+    let first = |row: &String| {
+        let row = row.trim_start_matches(['❯', ' ']).strip_prefix(['●', '⏺', '◯', '○']);
+        let rest = row.and_then(|row| row.trim_start().strip_prefix("main")).map(str::trim);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('↑'))
+    };
+    let from = |&at: &usize| below[at - 1].trim().is_empty() && first(&below[at]);
+    let Some(from) = (1..below.len()).rev().find(from) else { return below };
+    // A status line can have such a row too, but the mode stands below it.
+    let is_status = below[from..].iter().any(|row| row.trim_start().starts_with(['⏸', '⏵']));
+    if is_status { below } else { &below[..from] }
+}
+
 /// The mode that the footer shows, if it shows one. The footer is at the end of what is drawn,
 /// which is in the middle of the terminal while the conversation is short.
 pub fn mode(rows: &[String]) -> Option<&'static str> {
+    let rows = footer(rows);
     let end = rows.iter().rposition(|row| !row.trim().is_empty()).map_or(0, |at| at + 1);
     let footer = packed(&rows[end.saturating_sub(4)..end]);
     let found = MODES.iter().find(|(_, words, ..)| footer.contains(words));
@@ -904,6 +925,51 @@ mod tests {
         rows.resize(30, String::new());
         assert_eq!(mode(&rows), Some("acceptEdits"));
         assert!(dialog(&rows).is_none());
+    }
+
+    /// As 2.1.358 draws them: three agents, the list with the cursor in it, one of them opened, and
+    /// eight below a status line of three rows.
+    #[test]
+    fn the_agents_in_the_background_hide_no_footer_and_are_none() {
+        let rule = "─".repeat(100);
+        let drawn = |footer: &str, list: &str| {
+            let mut rows =
+                rows(&format!("● STARTED\n\n{rule}\n❯\u{a0}\n{rule}\n{footer}\n\n{list}"));
+            rows.resize(40, String::new());
+            rows
+        };
+        let three = "  ● main
+  ◯ general-purpose  Harbour one                                               5s · ↑ 10.0k tokens
+  ◯ general-purpose  plan mode on · /effort                                    4s · ↑ 10.1k tokens
+  ◯ general-purpose  esc to interrupt                                           4s · ↑ 9.9k tokens";
+        let eight =
+            "  ◯ main                                                                 ↑ 1 more
+  ◯ general-purpose  Harbour 4                                                12s · ↑ 11.2k tokens
+  ◯ general-purpose  Harbour 5                                                12s · ↑ 11.0k tokens
+  ● general-purpose  Harbour 6                                                12s · ↑ 11.0k tokens
+  ◯ general-purpose  Harbour 7                                                11s · ↑ 11.0k tokens
+  ◯ general-purpose  auto mode on                                             11s · ↑ 11.1k tokens
+  ↓ 1 more";
+        let status = "  ● main\n  cost 0.01 | context 12%\n\n  ● main\n";
+        for list in [three, eight, &three.replace('●', "⏺"), "  ● main"] {
+            for status in ["", status] {
+                let at = |footer: &str| drawn(&format!("{status}  {footer}"), list);
+                let rests = at("⏸ manual mode on · ? for shortcuts · ↓ to manage");
+                assert_eq!(mode(&rests), Some("default"), "{rests:#?}");
+                assert!(input(&rests) && !crate::say::turns(&rests));
+                assert_eq!(effort_on(&rests), None);
+                let works = at("⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt");
+                assert_eq!(mode(&works), Some("acceptEdits"));
+                assert!(crate::say::turns(&works));
+                // The cursor is in the list, and the keys go there.
+                let chosen = list.replacen("  ◯ g", "❯ ◯ g", 1);
+                let chosen = drawn(&format!("{status}  enter to view · x to stop"), &chosen);
+                assert_eq!(mode(&chosen), None, "{chosen:#?}");
+            }
+        }
+        // Without agents, the last row of a status line like this one hides nothing either.
+        let bare = drawn(&format!("{status}  ⏸ manual mode on"), "");
+        assert_eq!(mode(&bare), Some("default"));
     }
 
     #[test]

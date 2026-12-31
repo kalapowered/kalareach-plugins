@@ -469,9 +469,7 @@ pub fn pasted_in(held: &str) -> bool {
 
 /// What Claude Code says below its prompt, without spaces.
 fn footer(rows: &[String]) -> String {
-    let rule = |row: &String| row.trim_start().starts_with("────");
-    let below = rows.iter().rposition(rule).map_or(0, |at| at + 1);
-    rows[below..].concat().split_whitespace().collect()
+    screen::footer(rows).concat().split_whitespace().collect()
 }
 
 /// Whether Claude Code holds a draft that somebody put aside. It says so below its prompt, or,
