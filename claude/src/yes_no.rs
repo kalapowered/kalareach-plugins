@@ -84,8 +84,9 @@ struct Asked {
 /// What there is to pick on the screen.
 pub enum Picks {
     YesNo(&'static YesNo),
-    /// All rows of the menu at a limit, also those that a phone doesn't get.
-    Limit(Vec<String>, Follower),
+    /// All rows of the menu at a limit, also those that a phone doesn't get, and how often somebody
+    /// had typed at the desk before it came up.
+    Limit(Vec<String>, Follower, u64),
 }
 
 impl Picks {
@@ -97,7 +98,7 @@ impl Picks {
         };
         match self {
             Picks::YesNo(asks) => vec![choice("yes", asks.yes), choice("no", asks.no)],
-            Picks::Limit(rows, _) => limit::choices(rows),
+            Picks::Limit(rows, ..) => limit::choices(rows),
         }
     }
 
@@ -107,7 +108,7 @@ impl Picks {
             Answer::Allow { .. } => return None,
             Answer::Deny { .. } => match self {
                 Picks::YesNo(_) => "no",
-                Picks::Limit(rows, _) => return limit::stops(rows),
+                Picks::Limit(rows, ..) => return limit::stops(rows),
             },
             Answer::Replies { replies } => replies.first()?.choices.first()?,
         };
@@ -117,7 +118,7 @@ impl Picks {
     async fn choose(&self, screen: &Turn, words: &str) -> Chosen {
         match self {
             Picks::YesNo(asks) => choose(screen, asks, words == asks.yes).await,
-            Picks::Limit(rows, me) => limit::choose(screen, rows, words, me).await,
+            Picks::Limit(rows, me, desk) => limit::choose(screen, rows, words, (me, *desk)).await,
         }
     }
 }

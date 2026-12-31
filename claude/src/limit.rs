@@ -226,6 +226,12 @@ impl Follow {
         let shown = menu(rows);
         let input = shown.is_none() && screen::input(rows);
         self.screen.finds(shown.as_ref(), input);
+        let desk = self.cx.desk().keys;
+        if shown.is_some() {
+            self.limit_desk.get_or_insert(self.prompt_desk.unwrap_or(desk));
+        } else if input {
+            (self.limit_desk, self.prompt_desk) = (None, Some(desk));
+        }
         let asks = shown.filter(|menu| !free(&menu.rows).is_empty());
         match (asks, self.limit.take()) {
             (Some(menu), Some(open)) if free(&menu.rows) == free(&open.rows) && open.is_open() => {
@@ -233,8 +239,10 @@ impl Follow {
             }
             // It has other rows now, or an answer didn't reach it. The next look asks again.
             (Some(_), Some(open)) => self.limit_is_over(open),
-            // Where a key of ours went in and nothing moved, nobody knows where the cursor is.
-            (Some(_), None) if self.screen.lost.borrow().is_some() => {}
+            // Where a key of ours went in and nothing moved, nobody knows where the cursor is. And no
+            // answer from a phone counts once somebody has typed there.
+            (Some(_), None)
+                if self.screen.lost.borrow().is_some() || self.limit_desk != Some(desk) => {}
             (Some(menu), None) if self.connected.is_some() => self.ask_at_limit(menu.rows),
             (Some(_), None) => {}
             (None, Some(mut open)) => {
@@ -276,7 +284,8 @@ impl Follow {
             true => "",
             false => ". Adding funds is only possible at the computer.",
         };
-        let picks = Picks::Limit(rows.clone(), self.me.clone());
+        let desk = self.limit_desk.unwrap_or(self.cx.desk().keys);
+        let picks = Picks::Limit(rows.clone(), self.me.clone(), desk);
         let settle = self.ask_to_pick(picks, id, title, desk_only);
         self.limit = Some(Open { rows, settle, gone: None });
     }
@@ -338,9 +347,18 @@ pub fn stops(rows: &[String]) -> Option<String> {
 }
 
 /// Moves the cursor to this row and presses Enter: only in the menu that was asked about, only while
-/// the cursor is seen on the row, and only if nobody types at the desk meanwhile.
-pub async fn choose(screen: &Turn, asked: &[String], wanted: &str, me: &Follower) -> Chosen {
-    let Some(desk) = screen.quiet_desk().await else { return Chosen::Not };
+/// the cursor is seen on the row, and only if nobody has typed at the desk since it came up. A
+/// Claude Code that hangs takes such a key later, and then our Enter would be on the next row.
+pub async fn choose(
+    screen: &Turn,
+    asked: &[String],
+    wanted: &str,
+    (me, desk): (&Follower, u64),
+) -> Chosen {
+    // One that was typed just before the menu came may be on its way too.
+    if screen.quiet_desk().await != Some(desk) {
+        return Chosen::Not;
+    }
     for _ in 0..=asked.len() {
         let seen = menu(&screen.rows()).filter(|seen| free(&seen.rows) == free(asked));
         let Some(seen) = seen.filter(|_| screen.lost.borrow().is_none()) else {

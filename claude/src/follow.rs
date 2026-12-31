@@ -306,6 +306,7 @@ pub struct Kept {
     yes_no: Option<(String, String)>,
     /// The same for what to do at a limit, by its title.
     limit: Option<(String, String)>,
+    limit_desk: Option<u64>,
     limited_at: Option<u64>,
     /// A turn had ended at a limit, and its menu may still come.
     limit_due: Option<u64>,
@@ -403,6 +404,10 @@ pub struct Follow {
     pub limit: Option<limit::Open>,
     /// Its title and its id.
     pub limit_id: Option<(String, String)>,
+    /// How often somebody had typed at the desk before that menu came up.
+    pub limit_desk: Option<u64>,
+    /// The same as of the last look that saw the prompt.
+    pub prompt_desk: Option<u64>,
     /// When the turn ended at that limit, until the menu has closed and no wait goes on.
     pub limited_at: Option<u64>,
     /// When a turn ended at a limit, and until when its menu may still come.
@@ -548,6 +553,8 @@ impl Follow {
             yes_no_id: None,
             limit: None,
             limit_id: None,
+            limit_desk: None,
+            prompt_desk: None,
             limited_at: None,
             limit_due: None,
             goes_on: None,
@@ -714,7 +721,8 @@ impl Follow {
     /// What is kept and what no hook tells of.
     fn untold(&self) -> impl PartialEq + use<> {
         let asked = (self.yes_no_id.clone(), self.limit_id.clone());
-        (asked, self.limited_at, self.halted, self.screen.lost.borrow().clone())
+        let limit = (self.limited_at, self.limit_desk);
+        (asked, limit, self.halted, self.screen.lost.borrow().clone())
     }
 
     /// True for what is a reason to look often for a while.
@@ -2074,6 +2082,7 @@ impl Follow {
             before_plan: self.before_plan.clone(),
             yes_no: self.yes_no_id.clone(),
             limit: self.limit_id.clone(),
+            limit_desk: self.limit_desk,
             limited_at: self.limited_at,
             limit_due: self.limit_due.map(|(at, _)| at),
             lost: self.screen.lost.borrow().clone(),
@@ -2145,6 +2154,7 @@ impl Follow {
         self.before_plan = kept.before_plan;
         self.yes_no_id = kept.yes_no;
         self.limit_id = kept.limit;
+        self.limit_desk = kept.limit_desk;
         self.limited_at = kept.limited_at;
         self.limit_due = kept.limit_due.map(limit::due);
         *self.screen.lost.borrow_mut() = kept.lost;

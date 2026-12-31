@@ -372,6 +372,62 @@ fn nothing_is_confirmed_while_somebody_types_at_the_desk() {
     assert!(matches!(kr.answered.last(), Some((_, Taken::Refused { .. }))), "{:?}", kr.answered);
 }
 
+/// Claude Code hangs, and takes that key only with the ones from the phone: the row below would be
+/// confirmed, and that can be the one that costs money.
+#[test]
+fn nothing_is_confirmed_once_somebody_has_typed_in_the_menu() {
+    for (wanted, restarts) in [(STOP, false), (WAIT, false), (WAIT, true)] {
+        let (mut kr, taken) = at_menu(&[STOP, WAIT, FUNDS]);
+        let ask = kr.asks[0].clone();
+        kr.typed_at_the_desk();
+        kr.pass(Duration::from_secs(60));
+        if restarts {
+            kr.restart();
+        } else {
+            kr.answer(&ask.id, picks(&ask, wanted));
+            kr.pass(Duration::from_secs(8));
+            let last = kr.answered.last();
+            assert!(matches!(last, Some((_, Taken::Refused { .. }))), "{last:?}");
+        }
+        // The desk's own key draws nothing yet, and a phone isn't asked again. After a restart `kr`
+        // keeps a question for a while that nobody asks again.
+        kr.change(|_| {});
+        kr.pass(Duration::from_secs(12));
+        assert!(kr.asks.is_empty(), "{:?}", kr.asks);
+        assert!(kr.typed.is_empty() && taken.borrow().is_none(), "{:?}", kr.typed);
+        // What is left is to close it.
+        assert!(kr.card.as_ref().is_some_and(|card| card.only_back), "{:?}", kr.card);
+    }
+}
+
+/// In the moment in which the menu comes, before anybody has looked at it.
+#[test]
+fn a_key_that_comes_with_the_menu_counts_too() {
+    let (mut kr, taken) = works(&[STOP, WAIT, FUNDS], false);
+    kr.pass(Duration::from_secs(1));
+    kr.draw(&shows(&[STOP, WAIT, FUNDS], 0));
+    kr.typed_at_the_desk();
+    fails(&mut kr);
+    kr.pass(Duration::from_secs(4));
+    assert!(kr.asks.is_empty() && taken.borrow().is_none(), "{:?}", kr.asks);
+    assert!(kr.card.as_ref().is_some_and(|card| card.only_back), "{:?}", kr.card);
+}
+
+/// The next menu begins anew.
+#[test]
+fn what_was_typed_before_the_menu_came_does_not_count() {
+    let (mut kr, taken) = works(&[STOP, WAIT, FUNDS], false);
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(5));
+    kr.draw(&shows(&[STOP, WAIT, FUNDS], 0));
+    fails(&mut kr);
+    kr.pass(Duration::from_secs(4));
+    let ask = kr.asks[0].clone();
+    kr.answer(&ask.id, picks(&ask, WAIT));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(*taken.borrow(), Some(WAIT));
+}
+
 #[test]
 fn a_menu_that_the_desk_closes_at_once_leaves_a_turn_that_failed() {
     let (mut kr, _) = menu_opens(&[STOP, WAIT, FUNDS], false);
