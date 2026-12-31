@@ -501,7 +501,7 @@ pub struct Follow {
     /// `kr` has heard from this instance that Claude Code works.
     said_it_works: bool,
     /// What the turn had read whose end phones have heard of last.
-    rang: Option<(usize, usize)>,
+    pub rang: Option<(usize, usize)>,
     /// What the turn has written and run so far, for the files that it made.
     made: Option<Made>,
     /// Done when the cards for the files of the last turn are there. What comes after that turn in the

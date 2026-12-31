@@ -320,6 +320,8 @@ impl Follow {
         if self.wait_gone.get_or_insert_with(Instant::now).elapsed() > REDRAWS {
             (self.wait_gone, self.goes_on) = (None, None);
             if let Some(at) = self.limited_at.take() {
+                // Phones have rung already, for the menu or for the turn that the limit ended.
+                self.rang = Some((self.reading.said, self.reading.unasked));
                 self.rests(SessionState::Finished { at, failed: true });
             }
         }

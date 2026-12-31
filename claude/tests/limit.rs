@@ -6,7 +6,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, QuestionReply, SessionState, What};
-use kr_plugin::api::{Did, Row, Screen, Taken};
+use kr_plugin::api::{Did, Row, Screen, Taken, Want};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::json;
@@ -200,6 +200,24 @@ fn a_menu_that_is_drawn_otherwise_can_only_be_closed() {
         kr.pass(Duration::from_secs(4));
         assert!(kr.asks.is_empty(), "{menu}\n{:?}", kr.asks);
         assert!(kr.card.as_ref().is_some_and(|card| card.only_back), "{menu}\n{:?}", kr.card);
+    }
+}
+
+/// The menu has rung. `kr` rings for an end only after it has seen the work.
+#[test]
+fn what_is_picked_at_the_limit_rings_no_more() {
+    for names in [&[STOP, WAIT], &["Upgrade to Team", "Get more usage"]] {
+        let (mut kr, _) = at_menu(names);
+        let from = kr.wants.len();
+        match kr.asks.first().cloned() {
+            Some(ask) => kr.answer(&ask.id, picks(&ask, STOP)),
+            None => kr.draw(PROMPT),
+        }
+        kr.pass(Duration::from_secs(5));
+        let state = &kr.shows.state;
+        assert!(matches!(state, Some(SessionState::Finished { failed: true, .. })), "{state:?}");
+        let works = |want: &Want| matches!(want, Want::Show(show) if matches!(show.state, Some(SessionState::Working { .. })));
+        assert!(!kr.wants[from..].iter().any(works), "{:?}", &kr.wants[from..]);
     }
 }
 
