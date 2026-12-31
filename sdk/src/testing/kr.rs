@@ -1409,6 +1409,9 @@ impl Kr {
             Want::Run(run) if !crate::path::here().is_full(&run.folder) => {
                 self.fail(id, Error::NotAllowed, "its program starts in a folder with a full path");
             }
+            Want::Run(run) if !self.may_read(&run.folder) => {
+                self.fail(id, Error::NotAllowed, "the folder isn't for this plugin");
+            }
             Want::Run(run) => {
                 let allowed = self.manifest.allow.run.contains(&run.args);
                 assert!(allowed, "the manifest has no {:?} in `run` of [allow]", run.args);

@@ -1019,7 +1019,7 @@ impl Follow {
 
     /// The folder that Claude Code was started in. The person has trusted that one. Where it works
     /// just now, which every hook says, can be one that it has fetched itself.
-    fn started_in(&self) -> String {
+    pub fn started_in(&self) -> String {
         self.folder.clone().unwrap_or_else(|| self.cx.folder())
     }
 

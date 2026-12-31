@@ -99,9 +99,9 @@ impl Follow {
                 if self.connected.is_none() && !self.silent {
                     let quiet = self.quiet_since.elapsed();
                     if quiet > SLOW && !std::mem::replace(&mut self.version_asked, true) {
-                        let (me, home) = (self.me.clone(), self.home.clone());
+                        let (me, folder) = (self.me.clone(), self.started_in());
                         spawn(async move {
-                            let why = version::too_old(&home).await;
+                            let why = version::too_old(&folder).await;
                             if let (Some(why), Some(me)) = (why, me.upgrade()) {
                                 let _ = me.send(Msg::TooOld(why));
                             }

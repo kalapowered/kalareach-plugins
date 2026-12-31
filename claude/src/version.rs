@@ -8,8 +8,8 @@ use kr_plugin::process;
 /// The first one that takes the hooks of a folder that a variable names.
 const FIRST: [u32; 3] = [2, 1, 280];
 
-/// What a person is to be told, where this Claude Code is too old. `folder`: not the one it works in,
-/// as nothing in there is wanted.
+/// What a person is to be told, where this Claude Code is too old. `folder`: the one that it was
+/// started in, which we may read. This needs nothing that is in there.
 pub async fn too_old(folder: &str) -> Option<String> {
     let run = Run {
         args: vec!["--version".to_owned()],
