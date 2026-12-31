@@ -171,24 +171,26 @@ fn a_late_answer_is_no_sign_that_hooks_are_missing() {
 fn leaving_slowly_counts_as_sent() {
     let rule = "─".repeat(100);
     let shows = |words: &str| format!("{rule}\n❯ {words}\n{rule}\n");
-    let typed = format!("{}  ❯ /exit      Exit the CLI", shows("/exit"));
-    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
-        .on_run(|_, _| (Vec::new(), 1))
-        .on_type(move |screen, bytes| {
-            if bytes != b"\r" {
-                let rows = (0..).zip(typed.lines());
-                let row = |text: &str| Row { text: text.to_owned(), ..Row::default() };
-                screen.rows = rows.map(|(at, text)| (at, row(text))).collect();
-            }
-        })
-        .start();
-    kr.draw(&format!("{}  ⏸ manual mode on", shows("")));
-    kr.hook_tells("SessionStart", &json!({ "cwd": "/work", "source": "startup" }));
-    kr.pass(Duration::from_secs(2));
-    let wish = kr.say("/exit");
-    kr.pass(Duration::from_secs(9));
-    assert!(kr.did(wish).is_none(), "{:?}", kr.did(wish));
-    assert_eq!(kr.all_typed().matches('\r').count(), 1, "{:?}", kr.all_typed());
-    kr.end();
-    assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
+    for words in ["/exit", "/quit", "exit", "quit", ":q", ":q!", ":wq", ":wq!"] {
+        let typed = shows(words);
+        let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+            .on_run(|_, _| (Vec::new(), 1))
+            .on_type(move |screen, bytes| {
+                if bytes != b"\r" {
+                    let rows = (0..).zip(typed.lines());
+                    let row = |text: &str| Row { text: text.to_owned(), ..Row::default() };
+                    screen.rows = rows.map(|(at, text)| (at, row(text))).collect();
+                }
+            })
+            .start();
+        kr.draw(&format!("{}  ⏸ manual mode on", shows("")));
+        kr.hook_tells("SessionStart", &json!({ "cwd": "/work", "source": "startup" }));
+        kr.pass(Duration::from_secs(2));
+        let wish = kr.say(words);
+        kr.pass(Duration::from_secs(12));
+        assert!(kr.did(wish).is_none(), "{words}: {:?}", kr.did(wish));
+        assert_eq!(kr.all_typed().matches('\r').count(), 1, "{words}: {:?}", kr.all_typed());
+        kr.end();
+        assert!(matches!(kr.did(wish), Some(Did::Done)), "{words}: {:?}", kr.did(wish));
+    }
 }

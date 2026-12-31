@@ -14,8 +14,9 @@ use kr_plugin::{no, path};
 pub const DRAW: Duration = Duration::from_secs(2);
 /// How long it may take to clear its prompt once it has Enter.
 const TAKE: Duration = Duration::from_secs(5);
-/// The same for a command that ends it. It says nothing until then, and may need a while.
+/// The same for what ends it. It says nothing until then, and may need a while.
 const LEAVE: Duration = Duration::from_secs(20);
+const LEAVES: [&str; 8] = ["/exit", "/quit", "exit", "quit", ":q", ":q!", ":wq", ":wq!"];
 /// How long `kr` may take to see that something else is in front.
 const SEES: Duration = Duration::from_millis(500);
 /// What a phone hears of a message that Stop came before.
@@ -297,7 +298,7 @@ async fn enter(
         let told = screen.has_submitted(&end, before);
         gone || marked && !stashed(rows) || told || screen.ended.get()
     };
-    let leaves = ["/exit", "/quit"].contains(&words.trim());
+    let leaves = LEAVES.contains(&words.trim());
     let mut taken = screen.until(if leaves { LEAVE } else { TAKE }, sent).await;
     if !taken && screen.is_stopped() {
         return Said::Entered;
