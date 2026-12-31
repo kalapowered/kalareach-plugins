@@ -34,6 +34,8 @@ const DRAWS: u64 = 250;
 const QUIET: Duration = Duration::from_secs(2);
 /// How many keys may lead back from one of the agents: there can be many.
 const STEPS: usize = 100;
+/// How long the way back from one of the agents may take while somebody moves there at the desk.
+const LEADS: Duration = Duration::from_secs(8);
 /// So long nothing moves in the list of the agents once it has followed the last key.
 const RESTS: Duration = Duration::from_millis(150);
 /// How long Down may take to leave the prompt, if it stands in the last row of what is there.
@@ -181,6 +183,11 @@ impl Screen {
         in_agent(&self.rows())
     }
 
+    /// The same, or their cursor is in the list of the agents.
+    pub fn is_in_agents(&self) -> bool {
+        in_agents(&self.rows())
+    }
+
     /// Why a person's wish got no turn, and so nothing of it was typed.
     pub fn no_turn(&self) -> Did {
         let why = match self.is_in_agent() {
@@ -249,33 +256,44 @@ impl Turn {
     }
 
     /// Leads from an agent that somebody at the desk looks into back to the conversation itself, and
-    /// from the list of the agents to the prompt. What stands in the prompt stays there. False where
+    /// from the list of the agents, or from the tasks above it, to the prompt. What stands in the prompt stays there. False where
     /// that takes too long.
-    async fn leaves_agents(&self) -> bool {
+    pub async fn leaves_agents(&self) -> bool {
         // In front of a dialog these keys mean something else.
-        let at = |rows: &[String]| screen::agents(rows).filter(|_| screen::input(rows));
+        let at = |rows: &[String]| {
+            let agents = screen::agents(rows).unwrap_or(Agents { opened: false, cursor: None });
+            screen::input(rows).then(|| (agents, screen::on_tasks(rows)))
+        };
         // Its name stands in the rule above the prompt. A picture that is only half drawn can lack
         // the list for a moment, but then that name is still there.
         let mut name = None;
         let mut downs = 0;
+        let end = Instant::now() + LEADS;
         for _ in 0..STEPS {
             let rows = self.rows();
-            let seen = at(&rows).unwrap_or(Agents { opened: false, cursor: None });
+            let Some((seen, on_tasks)) = at(&rows) else { return true };
             if seen.opened {
                 name = screen::above(&rows).map(str::to_owned);
             }
             let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
+                (false, None) if on_tasks => (b"\x1b[A", say::DRAW),
                 (false, None) => {
                     let left = |rows: &[String]| {
                         name.is_none() || !in_agent(rows) && screen::above(rows) != name.as_deref()
                     };
-                    return self.until(say::DRAW, left).await;
+                    if !self.until(say::DRAW, left).await {
+                        return false;
+                    }
+                    if !self.is_in_agents() {
+                        return true;
+                    }
+                    name = None;
+                    continue;
                 }
                 // Down leads out of the prompt, from the last row of what stands in it.
                 (true, None) => {
                     let held = screen::box_of(&rows).map_or(1, |(top, bottom)| bottom - top - 1);
-                    downs += 1;
-                    if downs > held + 1 {
+                    if downs > held {
                         return false;
                     }
                     (b"\x1b[B", ROW)
@@ -283,20 +301,24 @@ impl Turn {
                 (true, Some(0)) => (b"\r", say::DRAW),
                 (_, Some(_)) => (b"\x1b[A", say::DRAW),
             };
-            let same = |rows: &[String]| at(rows) == Some(seen);
+            let same = |rows: &[String]| at(rows) == Some((seen, on_tasks));
             // The list also moves by itself, when an agent ends. One key more than it takes would
             // be in the prompt, where Enter sends a draft: so not before the picture rests.
-            if seen.cursor == Some(0) && self.until(RESTS, |rows| !same(rows)).await {
+            let last = seen.cursor == Some(0) || on_tasks;
+            if last && self.until(RESTS, |rows| !same(rows)).await {
                 continue;
             }
             // The phone hears of it in time, and nothing goes in after that.
-            if self.by.is_some_and(|by| Instant::now() + SPARE > by) {
+            if Instant::now() > end || self.by.is_some_and(|by| Instant::now() + SPARE > by) {
                 return false;
             }
             // The only keys that may go in there.
             let typed = self.type_anywhere(key, &Type::default(), same).await;
-            if typed != Typed::Read {
-                return false;
+            match typed {
+                Typed::Read => downs += usize::from(seen.cursor.is_none()),
+                // Somebody moves in the list at the desk, or one of the agents has ended.
+                Typed::No { why: Not::Screen | Not::Desk } => continue,
+                _ => return false,
             }
             let follows = self.until(most, |rows| !same(rows)).await;
             if !follows && seen.cursor.is_some() {
@@ -434,9 +456,10 @@ impl Turn {
     /// was looked at would be something else otherwise. And only for the very picture that was looked
     /// at: a dialog can open above a prompt that stays as it is.
     ///
-    /// Never into an agent that somebody has just opened.
+    /// Never into an agent that somebody has just opened, nor while they are in the list of them,
+    /// where Enter opens one.
     async fn type_as(&self, bytes: &[u8], how: &Type, so: impl Fn(&[String]) -> bool) -> Typed {
-        self.type_anywhere(bytes, how, |rows| !in_agent(rows) && so(rows)).await
+        self.type_anywhere(bytes, how, |rows| !in_agents(rows) && so(rows)).await
     }
 
     async fn type_anywhere(
@@ -494,6 +517,12 @@ impl Turn {
 /// While a dialog is in front, that takes the keys.
 fn in_agent(rows: &[String]) -> bool {
     screen::agents(rows).is_some_and(|agents| agents.opened) && screen::input(rows)
+}
+
+/// The same, or the cursor is in the list of them or on the tasks above it.
+fn in_agents(rows: &[String]) -> bool {
+    let is_out = screen::agents(rows).is_some_and(|it| it.opened || it.cursor.is_some());
+    (is_out || screen::on_tasks(rows)) && screen::input(rows)
 }
 
 /// Whether the screen shows the last key of the desk by now.

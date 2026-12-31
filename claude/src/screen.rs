@@ -746,6 +746,14 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
     Some(Agents { opened, cursor: cursor.map(|at| if at == 0 { 0 } else { at + above }) })
 }
 
+/// The cursor is on "3 background tasks · enter to view tasks", between the prompt and the list of
+/// the agents. Esc only leaves that, and stops nothing.
+pub fn on_tasks(rows: &[String]) -> bool {
+    let rule = rows.iter().rposition(|row| is_rule(row));
+    let below = rule.map_or(&[][..], |rule| &rows[rule + 1..]);
+    below.iter().any(|row| row.trim_end().ends_with("enter to view tasks"))
+}
+
 /// Where the list of the agents begins.
 fn agents_from(rows: &[String]) -> Option<usize> {
     let rule = rows.iter().rposition(|row| is_rule(row))?;

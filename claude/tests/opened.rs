@@ -15,6 +15,9 @@ const SHOWN: usize = 5;
 
 struct Desk {
     subagents: usize,
+    /// Commands run in the background too, and whether the cursor is on them.
+    tasks: bool,
+    on_tasks: bool,
     /// Which of them is on the screen.
     opened: usize,
     /// Where the cursor is, if it is in the list.
@@ -37,6 +40,8 @@ impl Default for Desk {
     fn default() -> Desk {
         Desk {
             subagents: 2,
+            tasks: false,
+            on_tasks: false,
             opened: 0,
             cursor: None,
             held: String::new(),
@@ -59,11 +64,15 @@ impl Desk {
         let rows = self.held.lines().count().max(1);
         match (bytes, self.cursor) {
             (b"\x1b[B", None) if self.row + 1 < rows => self.row += 1,
-            (b"\x1b[B", None) => self.cursor = Some(0),
+            (b"\x1b[B", None) if self.tasks && !self.on_tasks => self.on_tasks = true,
+            (b"\x1b[B", None) => (self.cursor, self.on_tasks) = (Some(0), false),
+            (b"\x1b[A" | b"\x1b", None) if self.on_tasks => self.on_tasks = false,
+            (b"\x1b[A", Some(0)) if self.tasks => (self.cursor, self.on_tasks) = (None, true),
             (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(self.subagents)),
             (b"\x1b[A", Some(at)) => self.cursor = at.checked_sub(1),
             (b"\r", Some(_)) if self.half => self.entered = true,
             (b"\r", Some(at)) => self.opened = at,
+            (b"\r", None) if self.on_tasks => panic!("the tasks were opened"),
             (b"\r", None) => {
                 self.told.push((self.opened, std::mem::take(&mut self.held)));
                 self.held = std::mem::take(&mut self.aside);
@@ -72,7 +81,7 @@ impl Desk {
             (b"\x1b", None) => self.stopped.push(self.opened),
             (b"\x13", _) => self.aside = std::mem::take(&mut self.held),
             (words, _) if words[0] >= b' ' => {
-                self.cursor = None;
+                (self.cursor, self.on_tasks) = (None, false);
                 self.held.push_str(&String::from_utf8_lossy(words));
             }
             (other, cursor) => panic!("{other:?} was typed at {cursor:?}"),
@@ -92,6 +101,9 @@ impl Desk {
         };
         let works = if self.stopped.contains(&self.opened) { "" } else { " · esc to interrupt" };
         let below = match (self.cursor, self.opened) {
+            (None, _) if self.on_tasks => {
+                "  ⏸ manual mode on · 3 background tasks · enter to view tasks".to_owned()
+            }
             (None, 0) => format!("  ⏸ manual mode on{works} · ↓ to manage"),
             (None, _) => "  ⏸ manual mode on · esc to stop · ↓ to manage".to_owned(),
             (Some(0), _) => "  ↑/↓ to select · enter to view".to_owned(),
@@ -187,6 +199,58 @@ fn a_stop_ends_what_claude_does_and_no_subagent() {
         assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
         assert_eq!(desk.borrow().stopped, [0], "{opened} {cursor:?}");
     }
+}
+
+/// With commands in the background the cursor has one more place, above the list. Esc only leaves
+/// that.
+#[test]
+fn the_tasks_above_the_list_are_on_the_way_too() {
+    for (opened, on_tasks, cursor) in
+        [(0, true, None), (1, true, None), (1, false, None), (1, false, Some(1))]
+    {
+        let desk = Desk { opened, on_tasks, cursor, tasks: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(desk);
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        kr.stop();
+        kr.pass(Duration::from_secs(3));
+        assert_eq!(desk.borrow().stopped, [0], "{opened} {on_tasks} {cursor:?}");
+        assert!(!desk.borrow().on_tasks);
+    }
+}
+
+/// The keys of somebody who moves in the list go on while the way back is walked.
+#[test]
+fn somebody_who_moves_in_the_list_only_makes_the_way_back_longer() {
+    let (mut kr, desk) =
+        at_the_desk(Desk { subagents: 6, opened: 2, cursor: Some(5), ..Desk::default() });
+    kr.say("Say hello.");
+    for cursor in [4, 6, 3, 5] {
+        kr.pass(Duration::from_millis(30));
+        desk.borrow_mut().cursor = Some(cursor);
+        kr.typed_at_the_desk();
+        kr.change(|screen| desk.borrow().draw(screen));
+    }
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+    assert!(desk.borrow().stopped.is_empty());
+}
+
+/// Enter would open that subagent, with the message in its prompt.
+#[test]
+fn enter_waits_for_somebody_who_goes_into_the_list_after_the_words() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.say("Say hello.");
+    for _ in 0..200 {
+        kr.pass(Duration::from_millis(5));
+        if !desk.borrow().held.is_empty() {
+            break;
+        }
+    }
+    desk.borrow_mut().cursor = Some(2);
+    kr.typed_at_the_desk();
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
 }
 
 /// Then nothing at all goes in, and the phone says so and keeps the words.

@@ -172,7 +172,7 @@ pub async fn message(
         Typed::Read => {}
         Typed::No { why } if files.is_empty() => {
             let rows = screen.rows();
-            let theirs = here(&rows) && !ready(&rows);
+            let theirs = screen.is_in_agents() || here(&rows) && !ready(&rows);
             if aside {
                 bring_back(screen).await;
             }
@@ -227,7 +227,7 @@ fn is_only(held: &str, words: &str, files: &[String]) -> bool {
 async fn bring_back(screen: &Turn) {
     let brings =
         |rows: &[String]| stashed(rows) && screen::prompt(rows).is_some_and(|held| empty(&held));
-    if screen.until(DRAW, brings).await {
+    if screen.leaves_agents().await && screen.until(DRAW, brings).await {
         let _ = screen.press_on(b"\x13", brings).await;
     }
 }
@@ -271,6 +271,10 @@ async fn enter(
     };
     let drawn = !end.is_empty() && screen.until(DRAW, held).await;
     sleep(Duration::from_millis(150)).await;
+    // Somebody at the desk can be in the list of the agents since, and Enter opens one there.
+    if !screen.leaves_agents().await {
+        return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
+    }
     // Neither the words nor the footer of the prompt: something else is in front, and Enter would
     // answer it.
     let rows = screen.rows();
