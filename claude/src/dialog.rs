@@ -118,15 +118,24 @@ impl Dialog {
 /// What a subagent asks for in its dialog, in a line for the lock screen: the title says that it is a
 /// subagent's.
 fn helper_asks(rows: &[String]) -> Option<String> {
-    let at = rows.iter().position(|row| row.contains(" · from the "))?;
-    let title = rows[at].split(" · from the ").next()?.trim();
-    let mut below = rows[at + 1..].iter().map(|row| row.trim()).filter(|row| !row.is_empty());
+    let mut rows = rows.iter().map(|row| row.trim()).filter(|row| !row.is_empty());
+    let (title, _) = rows.next()?.split_once(" · from the ")?;
+    let title = title.trim();
     let is_rule = |row: &&str| row.starts_with('╌');
-    if !title.ends_with("command") {
-        return Some(format!("A subagent asks: {title}, {}", below.find(|row| !is_rule(row))?));
+    if !title.ends_with("command") && title != "Monitor" {
+        // A file stands right above its change, below why a hook of the person's own asks.
+        let below: Vec<_> = rows.collect();
+        let of = match below.iter().position(is_rule) {
+            Some(rule) => below[..rule].last(),
+            None => below.first(),
+        };
+        return Some(match of {
+            Some(of) => format!("A subagent asks: {title}, {of}"),
+            None => format!("A subagent asks: {title}"),
+        });
     }
     // The command stands between two rules, below what the model says that it does.
-    let mut command = below.skip_while(|row| !is_rule(row)).skip(1).take_while(|row| !is_rule(row));
+    let mut command = rows.skip_while(|row| !is_rule(row)).skip(1).take_while(|row| !is_rule(row));
     let first = command.next()?;
     let more = if command.next().is_some() { " …" } else { "" };
     Some(format!("A subagent wants to run: {first}{more}"))

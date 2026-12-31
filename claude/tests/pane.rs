@@ -77,6 +77,13 @@ fn a_dialog_beside_the_pane_has_its_card() {
         .replace("Create fs-back.txt in project directory", &format!("{:39}", "a.sh"));
     draws(&mut kr, &edit);
     assert_eq!(text(&kr), "A subagent asks: Edit file, a.sh");
+    // Above the file stands why a hook of the person's own asks.
+    let mut rows: Vec<_> = edit.lines().map(str::to_owned).collect();
+    let file = rows.iter().position(|row| row.contains("a.sh ")).expect("the file");
+    rows.insert(file, rows[file].replace("a.sh ", "Look!"));
+    rows.pop();
+    draws(&mut kr, &rows.join("\n"));
+    assert_eq!(text(&kr), "A subagent asks: Edit file, a.sh");
     assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
 }
 
