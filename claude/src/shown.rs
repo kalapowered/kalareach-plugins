@@ -244,11 +244,16 @@ impl Turn {
     /// The same, as long as this is so. It is looked at once more in the step in which the key is
     /// typed: by the rows that say what would take it.
     pub async fn press_on(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Result<(), Not> {
-        match self.type_as(keys, &Type::default(), so).await {
+        match self.press_told(keys, so).await {
             Typed::Read => Ok(()),
             Typed::No { why } => Err(why),
             Typed::Part { .. } | Typed::Unknown => Err(Not::Late),
         }
+    }
+
+    /// The same, with all that is known about whether it was read.
+    pub async fn press_told(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Typed {
+        self.type_as(keys, &Type::default(), so).await
     }
 
     /// Types words into the prompt, as long as this is so. A dialog that opens meanwhile ends it.

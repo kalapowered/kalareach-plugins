@@ -5,7 +5,7 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, AskWhat, QuestionReply, SessionState, What};
-use kr_plugin::api::{Desk, Over, Phones, Stands, Taken};
+use kr_plugin::api::{Desk, Not, Over, Phones, Stands, Taken, Typed};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, now};
 use serde_json::{Value, json};
@@ -303,6 +303,34 @@ fn a_folder_is_trusted_from_a_phone() {
     scene.to("answered");
     assert_eq!(scene.kr.answered.len(), 1);
     scene.finish();
+}
+
+/// Enter was pressed, or may have been. Nobody says then that it wasn't answered, and only where no
+/// key went in is a person told so.
+#[test]
+fn an_answer_that_may_have_arrived_is_not_called_unanswered() {
+    let late = "asked -> Yes, I trust this folder, but it may not have arrived";
+    let not = Typed::No { why: Not::Gone };
+    for (typed, row) in
+        [(Typed::Unknown, late), (Typed::Read, late), (Typed::Part { read: 1 }, late), (not, "")]
+    {
+        let mut scene = Scene::open("trust");
+        scene.to("asks whether to trust the folder");
+        let ask = scene.asked();
+        let yes = replies(&ask.what, &[(&["Yes, I trust this folder"], None)]);
+        // First the arrow. Then the dialog stays there, whatever came of Enter.
+        scene.kr.next_typed(Typed::Read);
+        scene.kr.next_typed(typed);
+        scene.kr.answer(&ask.id, yes);
+        scene.to("the cursor is on yes");
+        scene.kr.pass(Duration::from_secs(20));
+        let (_, taken) = scene.kr.answered.last().unwrap();
+        let row = if row.is_empty() { "asked -> Not answered" } else { row };
+        assert_eq!(scene.in_short(), [row], "{typed:?}");
+        let refused = matches!(taken, Taken::Refused { .. });
+        let unsure = matches!(taken, Taken::Unsure);
+        assert_eq!((refused, unsure), (typed == not, typed != not), "{taken:?}");
+    }
 }
 
 #[test]

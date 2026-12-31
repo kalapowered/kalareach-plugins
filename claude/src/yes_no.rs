@@ -8,6 +8,7 @@ use crate::follow::Follow;
 use crate::say;
 use crate::screen::{self, AUTO, TRUST_ALL, YesNo};
 use crate::shown::{PICTURE, Screen, Turn};
+use kr_plugin::api::Typed;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Choice, Question, What};
 use kr_plugin::sync::oneshot;
 use kr_plugin::time::{Duration, Instant, sleep};
@@ -110,30 +111,48 @@ async fn wait(
     let said = match reply {
         None => {
             ticket.answered_here("Answered in Terminal");
-            "Answered in Terminal"
+            "Answered in Terminal".to_owned()
         }
         Some(reply) => {
             let turn = screen.turn(reply.on()).await;
-            match (wanted(&reply.answer), turn) {
-                (Some(yes), Some(screen)) if choose(&screen, asks, yes).await => {
+            let yes = wanted(&reply.answer);
+            let words = if yes == Some(true) { asks.yes } else { asks.no };
+            let chosen = match (yes, turn) {
+                (Some(yes), Some(screen)) => choose(&screen, asks, yes).await,
+                _ => Chosen::Not,
+            };
+            match chosen {
+                Chosen::Taken => {
                     reply.taken();
-                    if yes { asks.yes } else { asks.no }
+                    words.to_owned()
                 }
-                _ => {
+                Chosen::Unsure => {
+                    reply.unsure();
+                    format!("{words}, but it may not have arrived")
+                }
+                Chosen::Not => {
                     reply.refused("That didn't work. Answer it in Terminal.");
-                    "Not answered"
+                    "Not answered".to_owned()
                 }
             }
         }
     };
-    let reply = Some(said.to_owned());
-    cx.put(item, What::Asked { ask: id, title, detail: String::new(), reply });
+    cx.put(item, What::Asked { ask: id, title, detail: String::new(), reply: Some(said) });
+}
+
+/// What became of an answer at the dialog.
+enum Chosen {
+    Taken,
+    /// Enter was given to Claude Code, and nobody knows whether it took it.
+    Unsure,
+    /// Enter was never pressed.
+    Not,
 }
 
 /// Moves the cursor to the answer and presses Enter. It presses Enter only while the dialog is in
 /// front and the cursor is seen on that answer. A later Claude Code that draws it otherwise is left
 /// to the person.
-async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> bool {
+async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> Chosen {
     let words = say::packed(if yes { asks.yes } else { asks.no });
     let arrow: &[u8] = if yes == asks.yes_first { b"\x1b[A" } else { b"\x1b[B" };
     let on = |rows: &[String]| screen::dialog(rows).is_some_and(|one| one.asks == Some(asks));
@@ -141,20 +160,25 @@ async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> bool {
     // cursor.
     let cursor = |rows: &[String]| screen::cursor(rows).filter(|_| on(rows));
     for _ in 0..3 {
-        let Some(at) = cursor(&screen.rows()) else { return false };
+        let Some(at) = cursor(&screen.rows()) else { return Chosen::Not };
         let start = at.trim_start_matches('❯');
         let same = |rows: &[String]| cursor(rows).as_ref() == Some(&at);
         if at.contains(&words) || start.chars().count() >= START && words.starts_with(start) {
-            // "No" ends Claude Code, and its screen then stays as it was.
-            return screen.press_on(b"\r", same).await.is_ok()
-                && until(|| !on(&screen.rows()) || screen.ended.get()).await;
+            return match screen.press_told(b"\r", same).await {
+                Typed::No { .. } => Chosen::Not,
+                // "No" ends Claude Code, and its screen then stays as it was.
+                Typed::Read if until(|| !on(&screen.rows()) || screen.ended.get()).await => {
+                    Chosen::Taken
+                }
+                Typed::Read | Typed::Part { .. } | Typed::Unknown => Chosen::Unsure,
+            };
         }
         if screen.press_on(arrow, same).await.is_err() {
-            return false;
+            return Chosen::Not;
         }
         until(|| cursor(&screen.rows()).is_some_and(|now| now != at)).await;
     }
-    false
+    Chosen::Not
 }
 
 async fn until(done: impl Fn() -> bool) -> bool {
