@@ -15,7 +15,13 @@ const DIFF: usize = 16 * 1024;
 pub fn hidden(name: &str) -> bool {
     matches!(
         name,
-        "ToolSearch" | "TaskCreate" | "TaskGet" | "TaskList" | "TaskOutput" | "ReportFindings"
+        "ToolSearch"
+            | "TaskCreate"
+            | "TaskGet"
+            | "TaskList"
+            | "TaskOutput"
+            | "ListAgents"
+            | "ReportFindings"
     )
 }
 
@@ -56,15 +62,61 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
                 about => about,
             };
             let to = Some(field("to")).filter(|to| is_a_name(to)).unwrap_or("an agent");
-            (format!("Message to {to}: {about}"), short(field("message"), 2000))
+            (format!("Message to {to}: {about}"), String::new())
         }
-        _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
-            Some((server, tool)) => {
-                (format!("{server}: {}", tool.replace('_', " ")), String::new())
-            }
-            None => (name.to_owned(), String::new()),
+        "Monitor" => {
+            let address = input["ws"]["url"].as_str().unwrap_or("what happens");
+            (format!("Listen to {}", line(address)), String::new())
+        }
+        "TaskStop" => ("Stop what runs in the background".to_owned(), String::new()),
+        "PushNotification" => (format!("Notification: {}", line(field("message"))), String::new()),
+        "Workflow" => (format!("Workflow: {}", line(workflow(input))), String::new()),
+        _ => match mcp(name) {
+            Some((server, tool)) => (format!("{server}: {tool}"), String::new()),
+            None => (in_words(name), String::new()),
         },
     }
+}
+
+/// The server and the tool in `mcp__shop__list_orders`, in words. One that the person has connected
+/// at claude.ai has only its own name.
+fn mcp(name: &str) -> Option<(String, String)> {
+    let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+    let server = server.strip_prefix("claude_ai_").unwrap_or(server);
+    Some((server.replace('_', " "), tool.replace('_', " ")))
+}
+
+/// "EnterWorktree" as "Enter worktree".
+fn in_words(name: &str) -> String {
+    let mut words = String::new();
+    let mut before = None;
+    for (at, letter) in name.char_indices() {
+        let begins = letter.is_uppercase() && before.is_some_and(char::is_lowercase);
+        // Not the first of more capitals, such as in "LSP".
+        let alone = !name[at + letter.len_utf8()..].starts_with(char::is_uppercase);
+        match begins {
+            true if alone => words.extend([' ', letter.to_ascii_lowercase()]),
+            true => words.extend([' ', letter]),
+            false => words.push(letter),
+        }
+        before = Some(letter);
+    }
+    words
+}
+
+/// What a workflow is called: by its own name, that in its script, or that of its file.
+fn workflow(input: &Value) -> &str {
+    fn quoted(text: &str) -> Option<&str> {
+        let text = text.trim_start();
+        let quote = text.chars().next().filter(|c| matches!(c, '\'' | '"' | '`'))?;
+        text[1..].split(quote).next()
+    }
+    let script = input["script"].as_str().and_then(|script| script.split_once("name:"));
+    input["name"]
+        .as_str()
+        .or_else(|| script.and_then(|(_, rest)| quoted(rest)))
+        .or_else(|| input["scriptPath"].as_str().map(file_name))
+        .unwrap_or("without a name")
 }
 
 /// A file, of which `kr` finds out the rest.
@@ -171,14 +223,31 @@ mod tests {
                 json!({ "to": to, "summary": "tests are green", "message": "All 12.\nGo on." });
             title("SendMessage", &input)
         };
-        let (named, detail) = row("reviewer");
-        assert_eq!(named, "Message to reviewer: tests are green");
-        assert_eq!(detail, "All 12.\nGo on.");
+        assert_eq!(row("reviewer").0, "Message to reviewer: tests are green");
         for number in ["a1b2c3d4e5f60718a", "uds:/tmp/a.sock", ""] {
             assert_eq!(row(number).0, "Message to an agent: tests are green");
         }
         let input = json!({ "to": "reviewer", "message": "All 12.\nGo on." });
         assert_eq!(title("SendMessage", &input).0, "Message to reviewer: All 12.");
+    }
+
+    #[test]
+    fn a_tool_is_shown_in_words() {
+        let row = |name: &str, input: Value| title(name, &input).0;
+        let stop = json!({ "task_id": "bfipgc4ty" });
+        assert_eq!(row("TaskStop", stop), "Stop what runs in the background");
+        let push = json!({ "message": "The build is done." });
+        assert_eq!(row("PushNotification", push), "Notification: The build is done.");
+        let listen = json!({ "ws": { "url": "wss://example.com" } });
+        assert_eq!(row("Monitor", listen), "Listen to wss://example.com");
+        assert_eq!(row("EnterWorktree", json!({})), "Enter worktree");
+        assert_eq!(row("LSP", json!({})), "LSP");
+        assert_eq!(row("mcp__shop__list_orders", json!({})), "shop: list orders");
+        assert_eq!(row("mcp__claude_ai_Gmail__get_thread", json!({})), "Gmail: get thread");
+        let script = "export const meta = {\n  name: 'find-flaky',\n}\nphase('Scan')";
+        assert_eq!(row("Workflow", json!({ "script": script })), "Workflow: find-flaky");
+        let path = json!({ "scriptPath": "/w/audit.js" });
+        assert_eq!(row("Workflow", path), "Workflow: audit.js");
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod behind;
 mod catalog;
 mod dialog;
 mod drive;
+mod fields;
 mod first_start;
 mod follow;
 mod held;
