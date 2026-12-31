@@ -138,7 +138,11 @@ impl Follow {
                 self.cx.line("Summarising the conversation");
             }
         } else if std::mem::take(&mut self.summarising) {
-            self.turn_over(SessionState::Idle);
+            // Subagents work on beside it.
+            let helped = self.helped.filter(|_| self.background.iter().any(|task| task.agent));
+            self.turn_over(
+                helped.map_or(SessionState::Idle, |since| SessionState::Working { since }),
+            );
         }
     }
 
@@ -201,7 +205,10 @@ impl Follow {
             && !self.is_away()
             && self.runs();
         let rests = self.status() == Some(false);
-        let ends = !asks && (rests && self.working.is_some() || left && (rests || !self.runs()));
+        // The last subagent has ended, and no turn followed: such as when somebody stopped it.
+        let helped = self.working.is_none() && self.helped.is_some();
+        let runs = self.working.is_some() || helped;
+        let ends = !asks && (rests && runs || left && (rests || !self.runs()));
         if !begins && !ends {
             self.differs_since = None;
             return;
@@ -218,11 +225,10 @@ impl Follow {
         } else if begins {
             self.work();
         } else {
-            let done = (rests || self.reading.answered) && !self.stopped;
-            self.turn_over(match done {
-                true => SessionState::Finished { at: now(), failed: false },
-                false => SessionState::Idle,
-            });
+            match (rests || self.reading.answered) && !self.stopped {
+                true => self.finished(),
+                false => self.turn_over(SessionState::Idle),
+            }
         }
     }
 

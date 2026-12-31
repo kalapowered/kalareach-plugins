@@ -432,7 +432,9 @@ impl Follow {
         if by != By::Itself && !closes {
             self.stops += 1;
             self.screen.halts.set(self.stops);
-            self.halted |= self.working.is_some() || !self.asks.is_empty();
+            // Also while only subagents work: what they report begins no turn then.
+            let works = self.working.is_some() || self.helped.is_some();
+            self.halted |= works || !self.asks.is_empty();
             self.drop_waiting(UNTAKEN);
             self.hold_later();
             self.keep();

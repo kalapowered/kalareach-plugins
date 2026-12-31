@@ -206,6 +206,10 @@ pub struct Reading {
     /// No person asked for the newest turn: work in the background has ended, or another agent
     /// said something.
     pub news: bool,
+    /// The person's own words are in the newest turn, from its beginning or since.
+    pub asked: bool,
+    /// The line that is read now says only what Claude has had already: no turn begins with it.
+    had_already: bool,
     /// How many turns nobody asked for.
     pub unasked: usize,
     /// The person has said something in this conversation.
@@ -243,6 +247,7 @@ impl Reading {
         }
         let at = record["timestamp"].as_str().and_then(millis).unwrap_or(0);
         let id = record["uuid"].as_str().unwrap_or_default();
+        self.had_already = record["queueTranscriptOnly"] == true;
         match record["type"].as_str() {
             Some("user") if record["isMeta"] == true => {
                 // "Another Claude session sent a message:", which begins a turn here.
@@ -437,6 +442,9 @@ impl Reading {
         // Many a command of Claude Code's own begins no turn.
         if command.is_none() {
             self.begins();
+        } else if !self.turn {
+            // The person's all the same, if one begins.
+            (self.news, self.asked) = (false, true);
         }
         let text = command.unwrap_or_else(|| as_written(text));
         // Of two with the same words, the one that has left the queue.
@@ -461,12 +469,15 @@ impl Reading {
     fn begins(&mut self) {
         self.turn = true;
         self.answered = false;
-        self.news = false;
+        (self.news, self.asked) = (false, true);
     }
 
     fn begins_unasked(&mut self) {
+        if self.had_already {
+            return;
+        }
         self.begins();
-        self.news = true;
+        (self.news, self.asked) = (true, false);
         self.unasked += 1;
     }
 
@@ -1025,6 +1036,8 @@ impl Reading {
             let (id, text, _) = self.queued.remove(which);
             out.push(said(&id, at, text, false));
         }
+        // In the middle of a turn it has left the queue already.
+        self.asked |= !is_its_own(text);
     }
 }
 

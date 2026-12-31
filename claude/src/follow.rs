@@ -99,6 +99,12 @@ const LATER: &str = "later-";
 /// What a turn begins with that no person asked for: work in the background has ended, or another
 /// agent says something.
 const NEWS: [&str; 3] = ["<task-notification>", FROM_AGENTS[0], FROM_AGENTS[1]];
+
+fn is_news(submitted: &Value) -> bool {
+    let prompt = submitted["prompt"].as_str().unwrap_or_default();
+    NEWS.iter().any(|news| prompt.starts_with(news))
+}
+
 /// What the tasks of the follower tell it.
 pub enum Msg {
     /// A picker was used, and it worked.
@@ -244,6 +250,9 @@ pub struct Task {
     id: String,
     /// A subagent, and not a command.
     pub agent: bool,
+    /// What it is for. An update from before this was kept has none.
+    #[serde(default)]
+    task: String,
 }
 
 /// What the end of a turn leaves at work.
@@ -255,9 +264,29 @@ fn in_background(event: &Value) -> Vec<Task> {
             "shell" | "monitor" => false,
             _ => return None,
         };
-        Some(Task { id: task["id"].as_str()?.to_owned(), agent })
+        let text = |name: &str| task[name].as_str().map(str::to_owned);
+        Some(Task { id: text("id")?, agent, task: text("description").unwrap_or_default() })
     });
     runs.collect()
+}
+
+/// Whether whoever reads this reply is asked something at its end. If not, its closing line is how it
+/// begins.
+fn ends_on_question(reply: &str) -> bool {
+    const BEGINS: &str = "Done.";
+    closing_line(&format!("{BEGINS}\n\n{reply}")) != BEGINS
+}
+
+/// What a phone reads while only subagents work. A command in the background doesn't count: it may be
+/// a server that runs all day.
+fn at_work(background: &[Task]) -> String {
+    let agents: Vec<&Task> = background.iter().filter(|task| task.agent).collect();
+    match agents[..] {
+        [] => String::new(),
+        [one] if one.task.is_empty() => "One agent still works".to_owned(),
+        [one] => format!("An agent still works: {}", one.task),
+        _ => format!("{} agents still work", agents.len()),
+    }
 }
 
 /// The number of [`Kept`]'s shape.
@@ -318,6 +347,7 @@ pub struct Kept {
     /// Its Stop hooks were running.
     stopping: bool,
     background: Vec<Task>,
+    helped: Option<u64>,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
     /// The messages that wait behind a question. A version from before plugins knows only by these
@@ -446,6 +476,9 @@ pub struct Follow {
     pub background: Vec<Task>,
     /// The person has said nothing in this conversation yet, so nothing is lost with it.
     pub empty: bool,
+    /// Since when it works, once a turn has ended and left subagents at work. Claude Code begins
+    /// another one for each that ends, and only the last of those is the end for a person.
+    pub helped: Option<u64>,
     /// What the turn has written and run so far, for the files that it made.
     made: Option<Made>,
     /// Done when the cards for the files of the last turn are there. What comes after that turn in the
@@ -574,6 +607,7 @@ impl Follow {
             stopping: false,
             background: Vec::new(),
             empty: false,
+            helped: None,
             made: None,
             cards: None,
             ends: None,
@@ -722,7 +756,8 @@ impl Follow {
     fn untold(&self) -> impl PartialEq + use<> {
         let asked = (self.yes_no_id.clone(), self.limit_id.clone());
         let limit = (self.limited_at, self.limit_desk);
-        (asked, limit, self.halted, self.screen.lost.borrow().clone())
+        let turn = (self.working, self.helped, self.stopping, self.halted);
+        (asked, limit, turn, self.screen.lost.borrow().clone())
     }
 
     /// True for what is a reason to look often for a while.
@@ -946,12 +981,7 @@ impl Follow {
             // A command or a subagent in the background has ended, and Claude Code begins a turn
             // for that. After a stop nothing begins by itself: Claude reads of it with the next
             // message.
-            "UserPromptSubmit"
-                if self.halted
-                    && event["prompt"]
-                        .as_str()
-                        .is_some_and(|prompt| NEWS.iter().any(|news| prompt.starts_with(news))) =>
-            {
+            "UserPromptSubmit" if self.halted && is_news(&event) => {
                 self.stop(By::Itself, None).await;
             }
             // Also for a message that waits its turn, so an open ask stays.
@@ -964,7 +994,10 @@ impl Follow {
                 // However soon this turn began after that one.
                 let since = now().max(self.over + COARSE);
                 self.made.get_or_insert_with(|| files_of_turn(&event, since));
-                self.submitted = now();
+                // What somebody has half typed at the desk stays there meanwhile.
+                if !is_news(&event) {
+                    self.submitted = now();
+                }
                 self.screen.submits(event["prompt"].as_str().unwrap_or_default());
                 self.said.clear();
                 self.live.new_turn(hook.about.since);
@@ -1014,7 +1047,7 @@ impl Follow {
                 self.background = in_background(&event);
                 self.stopping = self.reading.turn && (self.status().is_some() || self.runs());
                 if !self.stopping {
-                    self.turn_over(SessionState::Finished { at: now(), failed: false });
+                    self.finished();
                 }
             }
             "StopFailure" => {
@@ -1036,6 +1069,9 @@ impl Follow {
             }
             "SubagentStop" => {
                 self.background.retain(|task| Some(&task.id) != agent.as_ref());
+                if self.helped.is_some() && self.working.is_none() {
+                    self.cx.line(at_work(&self.background));
+                }
                 self.settle_of(&agent);
             }
             "SessionEnd" => {
@@ -1173,11 +1209,28 @@ impl Follow {
         if self.working.is_none() {
             let since = now();
             self.working = Some(since);
-            self.cx.state(SessionState::Working { since });
+            self.cx.state(SessionState::Working { since: self.helped.unwrap_or(since) });
             self.cx.line("");
             self.cx.can_queue(true);
             self.palette();
         }
+    }
+
+    /// The turn has come to its end, and nobody stopped it. Phones ring for what the person asked, for
+    /// a question to them, and once no subagent works any more: not each time that Claude has heard
+    /// from one of several.
+    pub fn finished(&mut self) {
+        let at = now();
+        let for_them = self.reading.asked || ends_on_question(&self.said);
+        // Without a word about itself nothing would tell that the last one is done.
+        let works = self.background.iter().any(|task| task.agent) && self.status() == Some(true);
+        let state = if works && !for_them {
+            let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
+            SessionState::Working { since }
+        } else {
+            SessionState::Finished { at, failed: false }
+        };
+        self.turn_over(state);
     }
 
     pub fn turn_over(&mut self, state: SessionState) {
@@ -1269,9 +1322,13 @@ impl Follow {
         self.limit_due = None;
         self.left_working = false;
         self.stopping = false;
+        if !matches!(state, SessionState::Working { .. }) {
+            self.helped = None;
+        }
         // Before the state: phones ring for that, and show this line.
         self.cx.line(match state {
             SessionState::Finished { .. } => closing_line(&self.said),
+            SessionState::Working { .. } => at_work(&self.background),
             _ => String::new(),
         });
         self.cx.state(state);
@@ -1861,10 +1918,10 @@ impl Follow {
             // At once: what the next line begins is another turn. An error of the service ends
             // one too, and `StopFailure` says that.
             match self.reading.round {
-                Some(Round::Over) if self.stopping => {
-                    let done = SessionState::Finished { at: now(), failed: false };
-                    self.turn_over(if self.stopped { SessionState::Idle } else { done });
-                }
+                Some(Round::Over) if self.stopping => match self.stopped {
+                    true => self.turn_over(SessionState::Idle),
+                    false => self.finished(),
+                },
                 Some(Round::SentOn) => self.stopping = false,
                 Some(Round::Refused) if self.working.is_some() => {
                     self.turn_over(SessionState::Idle);
@@ -2090,6 +2147,7 @@ impl Follow {
             asked_rows: self.asked_rows(),
             stopping: self.stopping,
             background: self.background.clone(),
+            helped: self.helped,
             later: self.later_before(),
         };
         let kept = serde_json::to_vec(&kept).expect("it is all JSON");
@@ -2135,6 +2193,7 @@ impl Follow {
         self.mode = kept.mode;
         self.bypass = kept.bypass;
         self.left_working = kept.working.is_some();
+        self.helped = kept.helped;
         self.reading.began = kept.began;
         self.reading.typed = kept.typed;
         for typed in &mut self.reading.typed {
@@ -2172,11 +2231,13 @@ impl Follow {
         }
         if let Some(path) = kept.transcript {
             let waits = self.later_typed(&path);
+            // A turn that ends in what is read now may leave subagents at work.
+            self.read_about().await;
             self.load(path, kept.read).await;
             self.reading.typed.retain(|typed| !waits.contains(&typed.serial));
             // Its hooks may have run out while no kr was there to see it.
             if self.stopping && !self.reading.turn {
-                self.turn_over(SessionState::Finished { at: now(), failed: false });
+                self.finished();
             }
             self.look_for_past();
             self.palette();
@@ -2338,6 +2399,23 @@ mod tests {
             ..Made::default()
         };
         assert_eq!(printed_in_background(&made), [own, own]);
+    }
+
+    #[test]
+    fn a_question_at_the_end_is_told_from_one_that_the_reply_answers() {
+        let asks = [
+            "Shall I?",
+            "Shall I go on?",
+            "The till is 3 short.\n\nShall I look for them? Otherwise I stop here.",
+            "Which of them?\n- The till\n- The door",
+        ];
+        let says = [
+            "",
+            "Done.",
+            "Why was it short?\n\nSomebody took 3 out.\n\nIt is right again.\n\nI have written it down.",
+        ];
+        assert!(asks.iter().all(|reply| ends_on_question(reply)));
+        assert!(!says.iter().any(|reply| ends_on_question(reply)));
     }
 
     #[test]

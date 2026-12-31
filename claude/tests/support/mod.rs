@@ -49,6 +49,11 @@ fn read(name: &str) -> String {
 impl Scene {
     /// Begins a scene, with the plugin following the Claude Code in it.
     pub fn open(name: &str) -> Scene {
+        Scene::open_in(name, |_| {})
+    }
+
+    /// The same with another `kr`.
+    pub fn open_in(name: &str, about: impl FnOnce(&mut Kr)) -> Scene {
         let read = read(&format!("{name}.jsonl"));
         let mut lines: VecDeque<Value> =
             read.lines().map(|line| serde_json::from_str(line).expect("a line of JSON")).collect();
@@ -61,9 +66,10 @@ impl Scene {
         claude.process.folder = Some(claude.folder.clone());
         let words = start["args"].as_array().unwrap().iter();
         claude.process.args.extend(words.map(|word| word.as_str().unwrap().to_owned()));
-        let kr = Kr::new(kr_claude::plugin(), claude)
-            .on_run(|_, _| (self::read("lists.json").into_bytes(), 0))
-            .start();
+        let mut kr = Kr::new(kr_claude::plugin(), claude)
+            .on_run(|_, _| (self::read("lists.json").into_bytes(), 0));
+        about(&mut kr);
+        let kr = kr.start();
         Scene {
             kr,
             pid,
@@ -240,6 +246,11 @@ impl Scene {
         let mut hooks = self.lines.iter().map(|line| &line["hook"]);
         let hook = hooks.find(|hook| hook["name"] == "UserPromptSubmit").expect("a message");
         hook["event"]["prompt"].as_str().expect("its words").to_owned()
+    }
+
+    /// Whether this mark is what comes next.
+    pub fn is_before(&self, mark: &str) -> bool {
+        self.lines.front().expect("the scene goes on")["mark"] == mark
     }
 
     /// Goes on by one line.
