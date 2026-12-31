@@ -354,6 +354,48 @@ fn only_the_words_of_another_session_end_without_a_ring() {
     assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
 }
 
+/// The second waits in the queue when Claude has answered to the first.
+#[test]
+fn two_messages_of_another_session_end_without_a_ring_too() {
+    // Unless something is over with the first turn, and nothing else tells of that.
+    for ends in [false, true] {
+        let mut shop = Shop::open();
+        shop.says("Build it.");
+        shop.commands = vec!["b1"];
+        shop.replies("It builds.");
+        shop.rings("It builds.");
+        match ends {
+            true => shop.hears_of("b1", "completed"),
+            false => shop.hears("shop-2", "I use the till now.", false),
+        }
+        let second = "<agent-message from=\"shop-2\">\nAnd the door.\n</agent-message>";
+        shop.queue("enqueue", second);
+        shop.replies_and_goes_on("Noted.");
+        shop.works("");
+        shop.hears("shop-2", "And the door.", false);
+        shop.replies("That too.");
+        match ends {
+            true => shop.rings("That too."),
+            false => shop.rests(),
+        }
+    }
+}
+
+/// What it kept says only that it waited, and it did so for nothing but subagents.
+#[test]
+fn the_last_subagent_rings_also_after_a_module_that_kept_less() {
+    let mut shop = Shop::with_one_left();
+    let (_, state) = shop.kr.saved.as_mut().expect("a state");
+    let mut kept: Value = serde_json::from_slice(state).expect("JSON");
+    kept.as_object_mut().expect("fields").remove("had_agents").expect("a newer one");
+    *state = kept.to_string().into_bytes();
+    shop.restarts();
+    shop.ends("a2");
+    shop.hears("a2", "The door is shut.", false);
+    shop.replies("The door is shut.");
+    shop.rings("The door is shut.");
+}
+
 /// Claude has had the report by then, and the note about it begins no turn.
 #[test]
 fn a_note_about_what_claude_has_heard_already_begins_no_turn() {

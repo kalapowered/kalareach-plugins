@@ -353,7 +353,8 @@ pub struct Kept {
     stopping: bool,
     background: Vec<Task>,
     helped: Option<u64>,
-    had_agents: bool,
+    /// None in what a version kept that waited only for subagents.
+    had_agents: Option<bool>,
     owes: bool,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
@@ -487,7 +488,7 @@ pub struct Follow {
     /// Code's queue. It begins another turn for each, and only the last of those is the end for a
     /// person.
     pub helped: Option<u64>,
-    /// Such a turn has left subagents at work.
+    /// Such a turn has left subagents at work, or was worth a ring itself.
     had_agents: bool,
     /// The person has said something, and no phone has heard of its end yet.
     owes: bool,
@@ -1292,7 +1293,11 @@ impl Follow {
         let asked = !self.reading.news || self.reading.asked || self.owes && !follows;
         // It waits for the person, whatever still works.
         let asks = Reply::read(&self.said).asks().is_some();
+        let theirs = self.reading.by_agent && !self.had_agents && self.cx.can_notify();
+        let quiet = !asked && !asks && (theirs || self.heard_only_from_what_runs());
         if follows && !works && !asked && !asks {
+            // What is worth a ring gets it at the end of all.
+            self.had_agents |= !quiet;
             let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
             self.turn_over(SessionState::Working { since });
             self.follows = true;
@@ -1313,8 +1318,6 @@ impl Follow {
             }
             return self.turn_over(SessionState::Working { since });
         }
-        let theirs = self.reading.by_agent && self.helped.is_none() && self.cx.can_notify();
-        let quiet = !asked && !asks && (theirs || self.heard_only_from_what_runs());
         self.turn_over(match quiet {
             true => SessionState::Idle,
             false => SessionState::Finished { at, failed: false },
@@ -2336,7 +2339,7 @@ impl Follow {
             stopping: self.stopping,
             background: self.background.clone(),
             helped: self.helped,
-            had_agents: self.had_agents,
+            had_agents: Some(self.had_agents),
             owes: self.owes,
             later: self.later_before(),
         };
@@ -2384,7 +2387,8 @@ impl Follow {
         self.mode = kept.mode;
         self.bypass = kept.bypass;
         self.left_working = kept.working.is_some();
-        (self.helped, self.had_agents, self.owes) = (kept.helped, kept.had_agents, kept.owes);
+        (self.helped, self.owes) = (kept.helped, kept.owes);
+        self.had_agents = kept.had_agents.unwrap_or(kept.helped.is_some());
         self.reading.began = kept.began;
         self.reading.typed = kept.typed;
         for typed in &mut self.reading.typed {
