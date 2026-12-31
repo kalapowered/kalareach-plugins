@@ -221,7 +221,7 @@ impl Follow {
             return;
         }
         self.differs_since = None;
-        if begins && self.halted && self.reading.news {
+        if begins && self.holds_news() && self.reading.news {
             // It waited in the queue when the person stopped the turn, or began while nobody
             // listened, so no hook told of it.
             self.stop(By::Itself, None).await;

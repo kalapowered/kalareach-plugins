@@ -60,6 +60,9 @@ const CHOSEN: Duration = Duration::from_secs(2);
 const SAID: Duration = Duration::from_secs(3);
 /// Two Esc within this time at rest open a list or empty the prompt.
 const AGAIN: Duration = Duration::from_secs(2);
+/// How long after a Stop a report that had waited for the end of that turn may take to begin one of
+/// its own.
+const WAITED: Duration = Duration::from_secs(5);
 /// How long the next rows wait for the cards of the turn before.
 const CARDS: Duration = Duration::from_secs(1);
 /// Some disks keep a file's time only to two seconds.
@@ -545,10 +548,18 @@ pub struct Follow {
     taking: Option<Taking>,
     /// When the last Stop left Claude Code at rest.
     rested: Option<Instant>,
-    /// The person stopped Claude Code and has said nothing since.
-    pub halted: bool,
+    /// The person stopped Claude Code and has said nothing since. See [`Follow::holds_news`].
+    halted: bool,
+    /// So long. None: that Stop isn't over yet.
+    halted_until: Option<Instant>,
+    /// Reports waited in Claude Code's queue when that Stop came.
+    halted_news: bool,
+    /// The count of [`Reading::waited`] when that Stop came.
+    halted_at: u64,
+    /// What the next instance would know of it now.
+    halted_kept: bool,
     /// The same as it was before a Stop that isn't over yet.
-    pub halted_before: Option<bool>,
+    halted_before: Option<bool>,
     pub stops: u64,
     pub bypass: bool,
     pub catalog: Catalog,
@@ -659,6 +670,10 @@ impl Follow {
             taking: None,
             rested: None,
             halted: false,
+            halted_until: None,
+            halted_news: false,
+            halted_at: 0,
+            halted_kept: false,
             halted_before: None,
             stops: 0,
             bypass: false,
@@ -775,7 +790,7 @@ impl Follow {
             self.watch().await;
         }
         // No hook says so: this has to be kept when it changes.
-        if self.untold() != before {
+        if self.untold() != before || self.is_halted() != self.halted_kept {
             self.keep();
         }
     }
@@ -929,12 +944,18 @@ impl Follow {
                 self.keep();
             }
             Msg::Stopped { number, rests } => {
+                self.follow().await;
                 if rests {
                     self.halted_before = None;
                 } else if number == self.stops
                     && let Some(before) = self.halted_before.take()
                 {
                     self.halted = before;
+                }
+                // One at rest had nothing to hold back.
+                if number == self.stops && self.halted_until.is_none() {
+                    // What came to wait before its Esc went in counts too.
+                    self.halts_until(self.halted_news || self.reading.waited > self.halted_at);
                 }
                 self.keep();
             }
@@ -1020,10 +1041,9 @@ impl Follow {
                     self.rests(SessionState::Idle);
                 }
             }
-            // A command or a subagent in the background has ended, and Claude Code begins a turn
-            // for that. After a stop nothing begins by itself: Claude reads of it with the next
-            // message.
-            "UserPromptSubmit" if self.halted && is_news(&event) => {
+            // A command or a subagent in the background had ended when Stop came, and Claude Code
+            // begins a turn for that. Claude reads of it with the next message.
+            "UserPromptSubmit" if self.holds_news() && is_news(&event) => {
                 self.stop(By::Itself, None).await;
             }
             // Also for a message that waits its turn, so an open ask stays.
@@ -1693,10 +1713,33 @@ impl Follow {
         say::turns(&rows) || say::is_silent(&rows) && sure && self.status() == Some(true)
     }
 
-    /// The person stops Claude Code: nothing begins by itself then, unless that Stop comes to nothing.
+    /// The person stops Claude Code. What had waited for the end of the turn begins none then, unless
+    /// that Stop comes to nothing.
     pub fn halts(&mut self) {
-        self.halted_before.get_or_insert(self.halted);
-        self.halted = true;
+        let before = self.holds_news();
+        // While another one is under way, what waited when that came still counts, and no more.
+        if !self.halted || self.halted_until.is_some() {
+            (self.halted_news, self.halted_at) = (before, self.reading.waited);
+        }
+        self.halted_news |= self.reading.news_waits();
+        self.halted_before.get_or_insert(before);
+        (self.halted, self.halted_until) = (true, None);
+    }
+
+    /// What the next instance has to know of that. A Stop that is under way may come to nothing.
+    fn is_halted(&self) -> bool {
+        self.halted_before.unwrap_or(self.holds_news())
+    }
+
+    fn halts_until(&mut self, news: bool) {
+        let rest = if news { WAITED } else { Duration::ZERO };
+        self.halted_until = Some(Instant::now() + rest);
+    }
+
+    /// The person has stopped Claude Code just now. What is reported later does begin a turn, as it
+    /// does after an Esc at the desk: whoever leads others from the phone waits for that.
+    pub fn holds_news(&self) -> bool {
+        self.halted && self.halted_until.is_none_or(|until| Instant::now() < until)
     }
 
     /// From here on a turn may begin by itself again, whatever comes of a Stop from before.
@@ -2324,6 +2367,7 @@ impl Follow {
 
     /// Keeps what the next instance needs, if anything of it changed.
     pub fn keep(&mut self) {
+        self.halted_kept = self.is_halted();
         let kept = Kept {
             transcript: self.path.clone(),
             earlier: self.earlier.clone(),
@@ -2346,7 +2390,7 @@ impl Follow {
             rows: self.reading.rows.clone(),
             ours: self.reading.ours_waiting(),
             // Nobody will hear what came of a Stop that is under way.
-            halted: self.halted_before.unwrap_or(self.halted),
+            halted: self.halted_kept,
             before_plan: self.before_plan.clone(),
             yes_no: self.yes_no_id.clone(),
             limit: self.limit_id.clone(),
@@ -2421,6 +2465,7 @@ impl Follow {
         self.reading.rows = kept.rows;
         self.reading.ours = kept.ours;
         self.halted = kept.halted;
+        self.halts_until(true);
         self.stopping = kept.stopping;
         self.background = kept.background;
         self.live.restore(kept.unwritten);

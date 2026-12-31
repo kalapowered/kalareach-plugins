@@ -209,6 +209,8 @@ pub struct Reading {
     dequeued: Vec<(String, String, u64)>,
     /// How many wait there too that aren't the person's.
     others: usize,
+    /// How many of those have ever had to wait for the end of a turn.
+    pub waited: u64,
     /// So many have left since then without a word of which. The records that follow say it.
     unnamed: usize,
     /// Those that went back to the box, one record each: after a stop, or by Up at the desk.
@@ -566,6 +568,11 @@ impl Reading {
             true => (self.heard, self.by_agent) = (None, false),
             false => self.heard.iter_mut().for_each(|heard| heard.extend(runs.iter().cloned())),
         }
+    }
+
+    /// Whether something that isn't the person's waits in Claude Code's queue.
+    pub fn news_waits(&self) -> bool {
+        self.others > 0
     }
 
     /// Whether something waits in Claude Code's queue, which begins the next turn by itself.
@@ -1124,7 +1131,11 @@ impl Reading {
         // Claude Code queues what it tells itself too.
         let own = text.starts_with("<task-notification>") || is_its_own(text);
         match record["operation"].as_str() {
-            Some("enqueue") if own => self.others += usize::from(at >= self.began),
+            Some("enqueue") if own && at >= self.began => {
+                self.others += 1;
+                self.waited += u64::from(self.turn);
+            }
+            Some("enqueue") if own => {}
             Some(_) if own => self.others = self.others.saturating_sub(1),
             // Between the person's and others it names none, and they need not leave in the order in
             // which they came.

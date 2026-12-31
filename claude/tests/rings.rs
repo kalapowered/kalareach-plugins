@@ -632,9 +632,9 @@ fn what_an_old_conversation_was_notified_of_rings_no_more() {
     assert!(shop.kr.notified.is_empty(), "{:?}", shop.kr.notified);
 }
 
-/// Then Claude reads of what they did with the person's next message.
+/// It ends nothing, as Esc at the desk, and Claude goes on to read what they report.
 #[test]
-fn a_stop_while_only_subagents_work_keeps_their_reports_from_beginning_a_turn() {
+fn a_stop_while_only_subagents_work_keeps_no_report_of_theirs_back() {
     let mut shop = Shop::with_two_at_work();
     shop.kr.stop();
     shop.kr.pass(Duration::from_secs(2));
@@ -642,7 +642,7 @@ fn a_stop_while_only_subagents_work_keeps_their_reports_from_beginning_a_turn() 
     shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
     shop.hears("a1", "The till is right.", true);
     shop.kr.pass(Duration::from_secs(2));
-    assert!(shop.kr.typed.len() > before, "no Esc: {:?}", shop.kr.typed);
+    assert_eq!(shop.kr.typed.len(), before, "{:?}", shop.kr.typed);
 }
 
 /// Somebody at the desk stops Claude before it answers, and writes on in what comes back into the

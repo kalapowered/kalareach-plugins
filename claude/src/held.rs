@@ -456,8 +456,8 @@ impl Follow {
         if counts {
             self.stops += 1;
             self.screen.halts.set(self.stops);
-            // Also while only subagents work: what they report begins no turn then. And for a turn
-            // that only the last instance knew.
+            // Also while only subagents work: a report of theirs may begin a turn just now. And for a
+            // turn that only the last instance knew.
             let works = self.working.is_some() || self.left_working || self.helped.is_some();
             if works || !self.asks.is_empty() {
                 self.halts();
@@ -466,7 +466,7 @@ impl Follow {
             self.hold_later();
             self.keep();
         }
-        let (halts, number) = (self.halted, self.stops);
+        let (halts, number) = (self.holds_news(), self.stops);
         let (screen, me, holds) = (self.screen.clone(), self.me.clone(), self.cx.shows_held());
         spawn(async move {
             // Nothing else is being typed once this has the keyboard, and then it is known what

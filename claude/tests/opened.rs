@@ -448,6 +448,29 @@ const REPORTS: &str = "<task-notification>\n<task-id>b1</task-id>\n<status>compl
                        <summary>Background command \"Wait\" completed</summary>\n\
                        </task-notification>";
 
+/// That one waits in Claude Code's queue while Claude works.
+fn report_waits(kr: &mut Kr) {
+    report_comes(kr);
+    kr.pass(Duration::from_millis(300));
+}
+
+/// Claude Code takes it out of the queue, to begin its turn.
+fn report_leaves(kr: &mut Kr) {
+    let left = json!({
+        "type": "queue-operation", "operation": "dequeue", "timestamp": "2026-01-01T00:01:01.500Z",
+        "sessionId": "s",
+    });
+    kr.append("/home/me/.claude/projects/-work/s.jsonl", format!("{left}\n"));
+}
+
+fn report_comes(kr: &mut Kr) {
+    let queued = json!({
+        "type": "queue-operation", "operation": "enqueue", "timestamp": "2026-01-01T00:01:00.500Z",
+        "sessionId": "s", "content": REPORTS,
+    });
+    kr.append("/home/me/.claude/projects/-work/s.jsonl", format!("{queued}\n"));
+}
+
 /// The phone says that Claude wasn't stopped, and the person lets it go on. What is reported to it
 /// later begins its turn, and nobody stops that.
 #[test]
@@ -483,6 +506,7 @@ fn a_stop_that_came_to_nothing_ends_no_later_turn() {
 fn a_stop_that_is_left_to_kr_counts_like_any_other() {
     let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
     kr.next_typed(Typed::No { why: Not::Late });
     let stop = kr.stop();
     kr.pass(Duration::from_secs(3));
@@ -498,10 +522,11 @@ fn a_stop_that_is_left_to_kr_counts_like_any_other() {
 fn a_stop_right_after_an_update_counts_like_any_other() {
     let (mut kr, desk) = at_the_desk(Desk::default());
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
     kr.pass(Duration::from_secs(1));
     kr.restart();
     let stop = kr.stop();
-    kr.pass(Duration::from_secs(5));
+    kr.pass(Duration::from_secs(3));
     assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
     assert_eq!(desk.borrow().stopped, [0]);
     desk.borrow_mut().stopped.clear();
@@ -511,18 +536,110 @@ fn a_stop_right_after_an_update_counts_like_any_other() {
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
+/// As after an Esc at the desk: whoever leads others from the phone waits for what they report.
+#[test]
+fn what_is_reported_long_after_a_stop_begins_its_turn() {
+    // After how many seconds a new instance goes on, if one does.
+    for restarts in [None, Some(0), Some(20)] {
+        let (mut kr, desk) = at_the_desk(Desk::default());
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        report_waits(&mut kr);
+        let stop = kr.stop();
+        kr.until("an answer", |kr| kr.did(stop).is_some());
+        assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+        assert_eq!(desk.borrow().stopped, [0]);
+        desk.borrow_mut().stopped.clear();
+        kr.change(|screen| desk.borrow().draw(screen));
+        if let Some(after) = restarts {
+            kr.pass(Duration::from_secs(after));
+            kr.restart();
+        }
+        kr.pass(Duration::from_secs(20 - restarts.unwrap_or(0)));
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+        kr.pass(Duration::from_secs(5));
+        assert!(desk.borrow().stopped.is_empty(), "{restarts:?}");
+    }
+}
+
+/// The phone has sent Stop, and its Esc isn't there yet.
+#[test]
+fn what_comes_to_wait_before_the_esc_of_a_stop_begins_no_turn() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let asked = json!({
+        "type": "user", "uuid": "u", "timestamp": "2026-01-01T00:01:00.000Z", "sessionId": "s",
+        "message": { "role": "user", "content": "Make it" },
+    });
+    kr.append("/home/me/.claude/projects/-work/s.jsonl", format!("{asked}\n"));
+    kr.pass(Duration::from_secs(1));
+    let stop = kr.stop();
+    report_comes(&mut kr);
+    kr.until("an answer", |kr| kr.did(stop).is_some());
+    assert_eq!(desk.borrow().stopped, [0]);
+    desk.borrow_mut().stopped.clear();
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_millis(300));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// Neither two in a row nor one at rest holds back what comes after them.
+#[test]
+fn another_stop_keeps_no_later_report_back() {
+    for rests in [false, true] {
+        let (mut kr, desk) = at_the_desk(Desk::default());
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        if rests {
+            report_waits(&mut kr);
+        }
+        let mut stops = vec![kr.stop()];
+        if rests {
+            kr.until("an answer", |kr| kr.did(stops[0]).is_some());
+            report_leaves(&mut kr);
+            kr.change(|screen| desk.borrow().draw(screen));
+            kr.pass(Duration::from_secs(20));
+        }
+        stops.push(kr.stop());
+        kr.until("both answers", |kr| stops.iter().all(|stop| kr.did(*stop).is_some()));
+        desk.borrow_mut().stopped.clear();
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_millis(500));
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+        kr.pass(Duration::from_secs(5));
+        assert!(desk.borrow().stopped.is_empty(), "{rests}");
+    }
+}
+
+/// Whoever stops Claude while much happens doesn't lose what comes a moment later.
+#[test]
+fn what_did_not_wait_when_stop_came_begins_its_turn_at_once() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let stop = kr.stop();
+    kr.until("an answer", |kr| kr.did(stop).is_some());
+    assert_eq!(desk.borrow().stopped, [0]);
+    desk.borrow_mut().stopped.clear();
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_millis(300));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert!(desk.borrow().stopped.is_empty());
+}
+
 /// The first one did stop Claude, and that one still counts.
 #[test]
 fn a_second_stop_that_came_to_nothing_takes_nothing_from_the_first() {
     let (mut kr, desk) = at_the_desk(Desk::default());
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
     kr.stop();
     kr.pass(Duration::from_secs(3));
     assert_eq!(desk.borrow().stopped, [0]);
     (desk.borrow_mut().opened, desk.borrow_mut().stays) = (1, true);
     kr.change(|screen| desk.borrow().draw(screen));
     let stop = kr.stop();
-    kr.pass(Duration::from_secs(30));
+    kr.until("an answer", |kr| kr.did(stop).is_some());
     assert!(matches!(kr.did(stop), Some(Did::No { .. })), "{:?}", kr.did(stop));
     (desk.borrow_mut().opened, desk.borrow_mut().stays) = (0, false);
     desk.borrow_mut().stopped.clear();
@@ -716,12 +833,33 @@ fn enter_waits_for_a_key_of_the_desk_that_is_drawn_late() {
 fn a_turn_after_a_stop_ends_also_with_the_cursor_in_the_list() {
     let (mut kr, desk) = at_the_desk(Desk::default());
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
     kr.stop();
     kr.pass(Duration::from_secs(3));
     assert_eq!(desk.borrow().stopped, [0]);
     (desk.borrow_mut().cursor, desk.borrow_mut().stopped) = (Some(1), Vec::new());
     kr.change(|screen| desk.borrow().draw(screen));
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// It began in time, and only its Esc has to wait.
+#[test]
+fn a_turn_right_after_a_stop_ends_however_long_its_esc_waits() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
+    let stop = kr.stop();
+    kr.until("an answer", |kr| kr.did(stop).is_some());
+    kr.pass(Duration::from_millis(4500));
+    (desk.borrow_mut().cursor, desk.borrow_mut().stopped) = (Some(1), Vec::new());
+    kr.change(|screen| desk.borrow().draw(screen));
+    desk.borrow_mut().late = true;
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_millis(700));
+    desk.borrow_mut().late = false;
+    kr.change(|screen| desk.borrow().draw(screen));
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().stopped, [0]);
 }
