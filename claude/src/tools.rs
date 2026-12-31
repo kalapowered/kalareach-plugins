@@ -50,6 +50,14 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
         "Agent" | "Task" => (format!("Subagent: {}", line(field("description"))), String::new()),
         "ExitPlanMode" => ("Show the plan".to_owned(), String::new()),
         "Skill" => (format!("Use the skill {}", field("skill")), String::new()),
+        "SendMessage" => {
+            let about = match line(field("summary")) {
+                none if none.is_empty() => line(field("message")),
+                about => about,
+            };
+            let to = Some(field("to")).filter(|to| is_a_name(to)).unwrap_or("an agent");
+            (format!("Message to {to}: {about}"), short(field("message"), 2000))
+        }
         _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
             Some((server, tool)) => {
                 (format!("{server}: {}", tool.replace('_', " ")), String::new())
@@ -62,6 +70,13 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
 /// A file, of which `kr` finds out the rest.
 pub fn file(path: &str) -> FileRef {
     FileRef { path: path.to_owned(), ..FileRef::default() }
+}
+
+/// Whether a message goes to a name, and not to a number such as `a1b2c3d4e5f60718a` or to an
+/// address, which say nothing to a person.
+fn is_a_name(to: &str) -> bool {
+    let number = to.len() >= 12 && to.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+    !to.is_empty() && !number && !to.contains([':', '/', '*'])
 }
 
 /// The picture of its row.
@@ -148,6 +163,23 @@ pub fn edited(name: &str, result: &Value) -> Option<What> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_message_to_an_agent_says_what_it_is_about() {
+        let row = |to: &str| {
+            let input =
+                json!({ "to": to, "summary": "tests are green", "message": "All 12.\nGo on." });
+            title("SendMessage", &input)
+        };
+        let (named, detail) = row("reviewer");
+        assert_eq!(named, "Message to reviewer: tests are green");
+        assert_eq!(detail, "All 12.\nGo on.");
+        for number in ["a1b2c3d4e5f60718a", "uds:/tmp/a.sock", ""] {
+            assert_eq!(row(number).0, "Message to an agent: tests are green");
+        }
+        let input = json!({ "to": "reviewer", "message": "All 12.\nGo on." });
+        assert_eq!(title("SendMessage", &input).0, "Message to reviewer: All 12.");
+    }
 
     #[test]
     fn the_answers_stand_as_the_questions_were_asked() {
