@@ -122,6 +122,8 @@ struct Call {
     name: String,
     input: Value,
     at: u64,
+    /// Of its work in the background.
+    number: String,
 }
 
 /// A call that has its result, which came at this time. The name and the input only of the newest.
@@ -623,7 +625,10 @@ impl Reading {
         let id = block["id"].as_str().unwrap_or_default();
         let name = block["name"].as_str().unwrap_or_default();
         let input = &block["input"];
-        self.open.insert(id.to_owned(), Call { name: name.to_owned(), input: input.clone(), at });
+        self.open.insert(
+            id.to_owned(),
+            Call { name: name.to_owned(), input: input.clone(), at, number: String::new() },
+        );
         match name {
             "TodoWrite" => {
                 let todos = input["todos"].as_array().into_iter().flatten().enumerate();
@@ -722,7 +727,11 @@ impl Reading {
                 if !failed
                     && (tool["status"] == "async_launched" || tool["backgroundTaskId"].is_string())
                 {
-                    self.is_for(&tool["agentId"], &call.input["description"]);
+                    let number = [&tool["agentId"], &tool["backgroundTaskId"]];
+                    let number = number.into_iter().find(|number| number.is_string());
+                    let number = number.unwrap_or(&Value::Null);
+                    self.is_for(number, &call.input["description"]);
+                    let number = number.as_str().unwrap_or_default().to_owned();
                     let (title, detail) = tools::title(name, &call.input);
                     let detail = match detail.as_str() {
                         "" => "Runs in the background".to_owned(),
@@ -730,8 +739,14 @@ impl Reading {
                     };
                     let icon = tools::icon(name);
                     out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
-                    self.background.insert(id.to_owned(), call);
+                    self.background.insert(id.to_owned(), Call { number, ..call });
                     return;
+                }
+                // Claude Code says no more of a command that Claude stopped.
+                if name == "TaskStop" && !failed {
+                    let is_it = |(_, call): &(&String, &Call)| tool["task_id"] == call.number[..];
+                    let which = self.background.iter().find(is_it).map(|(id, _)| id.clone());
+                    out.extend(which.and_then(|id| self.over(&id, at, RunState::Stopped, None)));
                 }
                 let state = match (stopped, failed) {
                     (true, _) => RunState::Stopped,
@@ -885,16 +900,21 @@ impl Reading {
             out.push(entry(id, at, what));
         }
         let Some(id) = between(text, "<tool-use-id>", "</tool-use-id>") else { return };
-        let Some(call) = self.background.remove(id) else { return };
+        let code = summary.rsplit_once("(exit code ").and_then(|(_, rest)| rest.split_once(')'));
+        let exit = code.and_then(|(code, _)| code.parse().ok());
+        out.extend(self.over(id, at, state, exit));
+    }
+
+    /// The row of a call whose work in the background has come to its end.
+    fn over(&mut self, id: &str, at: u64, state: RunState, exit: Option<i32>) -> Option<Entry> {
+        let call = self.background.remove(id)?;
         let (title, detail) = tools::title(&call.name, &call.input);
         let mut what = tools::ran(tools::icon(&call.name), title, detail, state);
         if let What::Ran(ran) = &mut what {
-            let code =
-                summary.rsplit_once("(exit code ").and_then(|(_, rest)| rest.split_once(')'));
-            ran.exit = code.and_then(|(code, _)| code.parse().ok());
+            ran.exit = exit;
             ran.took = Some(at.saturating_sub(call.at));
         }
-        out.push(entry(id, at, what));
+        Some(entry(id, at, what))
     }
 
     fn writes_a_plan(&self, input: &Value) -> bool {
@@ -1125,6 +1145,47 @@ mod tests {
         reading.line(0, &records[1].to_string());
         let left = reading.stop_background(0);
         assert!(matches!(&left[..], [Entry { what: What::Ran(Ran { state: Stopped, .. }), .. }]));
+    }
+
+    /// As 2.1.358 writes it, which says nothing more of a command that Claude has stopped.
+    #[test]
+    fn a_command_that_claude_stops_in_the_background_is_over() {
+        let mut reading = Reading::default();
+        let mut shown = |record: Value| {
+            let entries = reading.line(0, &record.to_string());
+            let rows = entries.into_iter().map(|entry| match entry.what {
+                What::Ran(ran) => (entry.id, ran.title, ran.state),
+                other => panic!("{other:?}"),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let call = |id: &str, name: &str, input: Value| {
+            json!({ "type": "assistant", "uuid": "c", "message": { "content": [
+                { "type": "tool_use", "id": id, "name": name, "input": input }] } })
+        };
+        let result = |id: &str, told: Value| {
+            json!({ "type": "user", "uuid": "r", "toolUseResult": told, "message": { "content": [
+                { "type": "tool_result", "tool_use_id": id, "content": "Told." }] } })
+        };
+        let row = |id: &str, title: &str, state| (id.to_owned(), title.to_owned(), state);
+        use RunState::{Good, Running, Stopped};
+        for (id, number, title) in [("t1", "b1", "Wait for the tea"), ("t2", "b2", "Serve")] {
+            let input = json!({ "command": "sleep 300", "description": title });
+            shown(call(id, "Bash", input));
+            let began = shown(result(id, json!({ "stdout": "", "backgroundTaskId": number })));
+            assert_eq!(began, [row(id, title, Running)]);
+        }
+        let title = "Stop: Wait for the tea";
+        assert_eq!(
+            shown(call("t3", "TaskStop", json!({ "task_id": "b1" }))),
+            [row("t3", title, Running)]
+        );
+        let told = json!({ "message": "Successfully stopped task: b1 (sleep 300)",
+            "task_id": "b1", "task_type": "local_bash", "command": "sleep 300" });
+        let over = [row("t1", "Wait for the tea", Stopped), row("t3", title, Good)];
+        assert_eq!(shown(result("t3", told)), over);
+        // The other one runs on.
+        assert!(reading.is_in_background());
     }
 
     /// As 2.1.358 writes it: the queue has the bare message, and the turn begins with more words.
