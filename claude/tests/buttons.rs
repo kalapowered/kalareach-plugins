@@ -8,7 +8,7 @@ use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
 use kr_plugin::api::{Did, Run, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 use support::Scene;
@@ -75,6 +75,31 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     // One that isn't in the list.
     assert_eq!(desk("claude-opus-5"), "Model");
     scene.finish();
+}
+
+/// What a turn tells has the model that it began with, or one that came after that.
+#[test]
+fn a_model_that_changes_twice_in_a_turn_stays_the_last_one() {
+    for named in ["claude-sonnet-5-6", "claude-opus-5-6"] {
+        let mut scene = Scene::open("model");
+        scene.to("the picker at the start");
+        let mut hook = |name: &str, mut event: Value| {
+            event["hook_event_name"] = name.into();
+            scene.kr.hook_tells(name, &event);
+            scene.kr.pass(Duration::from_secs(1));
+            button(&scene, "model").map(|button| button.name.clone())
+        };
+        let change = |from: &str, to: &str| json!({ "from_model": from, "to_model": to, "source": "command" });
+        let ends = |model: &str| json!({ "model": model, "last_assistant_message": "hello" });
+        hook("UserPromptSubmit", json!({ "model": "claude-sonnet-5-6", "prompt": "hello" }));
+        hook("PostModelSwitch", change("claude-sonnet-5-6", "claude-opus-5-6"));
+        hook("PostModelSwitch", change("claude-opus-5-6", "claude-haiku-5-5"));
+        assert_eq!(hook("Stop", ends(named)).as_deref(), Some("Model: Haiku"), "{named}");
+        // The next turn may name any of them.
+        hook("UserPromptSubmit", json!({ "model": "claude-sonnet-5-6", "prompt": "hello" }));
+        let next = hook("Stop", ends("claude-sonnet-5-6"));
+        assert_eq!(next.as_deref(), Some("Model: Sonnet"), "{named}");
+    }
 }
 
 /// Before the first message nothing may have said which model it is.
