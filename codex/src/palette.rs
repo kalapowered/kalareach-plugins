@@ -139,11 +139,11 @@ pub fn commands(
         .collect();
     if !efforts.is_empty() {
         let effort = settings["effort"].as_str().or_else(|| settings["reasoningEffort"].as_str());
-        let button = button("effort", "Effort", "/model", "");
+        let button = button("effort", "Effort", "/model", "effort");
         commands.push(setting(button, efforts, effort));
     }
     let permissions = PERMISSIONS.iter().map(|(id, name, ..)| choice(id, name, "")).collect();
-    let allowed = button("permissions", "Permissions", "/permissions", "");
+    let allowed = button("permissions", "Permissions", "/permissions", "permissions");
     commands.push(setting(allowed, permissions, permission(settings)));
     let modes = vec![choice("default", "Off", ""), choice("plan", "On", "")];
     let mode = settings["collaborationMode"]["mode"].as_str().unwrap_or("default");
@@ -309,6 +309,9 @@ mod tests {
             "sandbox": { "type": "workspaceWrite" }, "collaborationMode": { "mode": "plan" } });
         let named = ["Model: m", "Effort: Low", "Permissions: Ask for approval", "Plan mode: On"];
         assert_eq!(names(&plan)[1..], named);
+        let all = commands(&catalog, &plan, "other", 0, Of::default());
+        let icon = |id: &str| all.iter().find(|one| one.id == id).map(|one| one.icon.as_str());
+        assert_eq!(["effort", "permissions"].map(icon), [Some("effort"), Some("permissions")]);
         // Codex' menu has no name for these permissions.
         let other = json!({ "model": "x", "approvalPolicy": "untrusted" });
         assert_eq!(names(&other)[1..], ["Model", "Permissions", "Plan mode: Off"]);
