@@ -19,6 +19,12 @@ pub fn hidden(name: &str) -> bool {
     )
 }
 
+/// Whether this call gives a command to a shell. `Monitor` runs one too, and Claude reads each line
+/// that it prints. It can also listen to an address, and then there is no command.
+pub fn runs_a_command(name: &str, input: &Value) -> bool {
+    matches!(name, "Bash" | "PowerShell") || name == "Monitor" && input["command"].is_string()
+}
+
 /// What a tool does, as one line, and a second line about it if there is one.
 pub fn title(name: &str, input: &Value) -> (String, String) {
     let field = |key: &str| input[key].as_str().unwrap_or_default();
@@ -30,7 +36,7 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
     match name {
         // Claude Code says what a command is for, which reads better than its first line. The
         // command itself is then the second line.
-        "Bash" | "PowerShell" => match line(field("description")) {
+        _ if runs_a_command(name, input) => match line(field("description")) {
             said if !said.is_empty() => (said, short(field("command"), 2000)),
             _ => (line(field("command")), String::new()),
         },
@@ -61,7 +67,7 @@ pub fn file(path: &str) -> FileRef {
 /// The picture of its row.
 pub fn icon(name: &str) -> &'static str {
     match name {
-        "Bash" | "PowerShell" => "command",
+        "Bash" | "PowerShell" | "Monitor" => "command",
         "Read" => "file",
         "Edit" | "NotebookEdit" | "Write" => "edit",
         "Grep" | "Glob" => "search",

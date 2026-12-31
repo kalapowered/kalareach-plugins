@@ -3,6 +3,7 @@
 //! What Claude Code waits for, and what its hook prints when a person has decided.
 
 use crate::screen::{self, Call};
+use crate::tools;
 use kr_plugin::api::diff;
 use kr_plugin::api::talk::{Answer, AskWhat, Choice, DetailIs, Edit, Files, Question};
 use kr_plugin::path;
@@ -38,12 +39,13 @@ pub fn what(tool: &str, input: &Value, suggestions: &Value, folder: &str) -> Ask
     let mut why = None;
     let mut diff = None;
     let (title, detail) = match tool {
-        "Bash" | "PowerShell" => {
+        _ if tools::runs_a_command(tool, input) => {
             why = input["description"].as_str().map(str::to_owned);
             // In the title, which every view shows and none cuts: a yes gives this command the
             // whole computer.
             let title = match input["dangerouslyDisableSandbox"] == true {
                 true => "Run a command outside the sandbox",
+                false if tool == "Monitor" => "Run a command and watch it",
                 false => "Run a command",
             };
             (title.to_owned(), field("command"))
@@ -85,7 +87,7 @@ pub fn what(tool: &str, input: &Value, suggestions: &Value, folder: &str) -> Ask
         _ => always(suggestions),
     };
     let detail_is = match tool {
-        "Bash" | "PowerShell" => DetailIs::Command,
+        _ if tools::runs_a_command(tool, input) => DetailIs::Command,
         "Edit" | "Write" | "NotebookEdit" | "Read" => DetailIs::Paths,
         "ExitPlanMode" => DetailIs::Text,
         _ => DetailIs::Other,
@@ -103,7 +105,7 @@ pub fn has_reason(event: &Value) -> bool {
 pub fn reason(rows: &[String], tool: &str, input: &Value) -> Option<String> {
     let field = |key: &str| input[key].as_str().filter(|field| !field.is_empty());
     let call = match tool {
-        "Bash" | "PowerShell" => Call::Command(field("command")?),
+        _ if tools::runs_a_command(tool, input) => Call::Command(field("command")?),
         "WebFetch" => Call::Box(format!("url: {}", field("url")?)),
         "Read" => Call::Box(format!("Read({})", field("file_path")?)),
         "Edit" | "Write" => Call::File(field("file_path")?),
@@ -417,6 +419,34 @@ mod tests {
         assert_eq!(title(input), "Run a command outside the sandbox");
         let input = json!({ "command": "make", "dangerouslyDisableSandbox": false });
         assert_eq!(title(input), "Run a command");
+    }
+
+    #[test]
+    fn a_command_that_is_watched_is_shown_and_read_as_a_command() {
+        // The call and the dialog of Claude Code 2.1.358.
+        let command = "touch made.txt && for i in 1 2; do echo tick; sleep 2; done";
+        let input = json!({ "command": command, "description": "ticks of a clock",
+            "timeout_ms": 60000 });
+        let AskWhat::Permission { title, detail, detail_is, why, .. } =
+            what("Monitor", &input, &Value::Null, "/w")
+        else {
+            panic!("not a permission")
+        };
+        assert_eq!((title.as_str(), detail.as_str()), ("Run a command and watch it", command));
+        assert_eq!((detail_is, why.as_deref()), (DetailIs::Command, Some("ticks of a clock")));
+        let (rule, dashes) = ("─".repeat(80), "╌".repeat(80));
+        let dialog = format!(
+            "{rule}\n Monitor\n ticks of a clock\n{dashes}\n {command}\n{dashes}\n\n \
+             Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel"
+        );
+        let rows: Vec<String> = dialog.lines().map(str::to_owned).collect();
+        assert_eq!(reason(&rows, "Monitor", &input).as_deref(), Some(""));
+        let other = json!({ "command": "rm -r made" });
+        assert_eq!(reason(&rows, "Monitor", &other), None);
+        // It can listen to an address too, which is no command.
+        let input = json!({ "ws": { "url": "wss://example.com" }, "description": "news" });
+        let shown = what("Monitor", &input, &Value::Null, "/w");
+        assert!(matches!(shown, AskWhat::Permission { detail_is: DetailIs::Other, .. }));
     }
 
     #[test]

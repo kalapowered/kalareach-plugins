@@ -10,6 +10,7 @@ use crate::ask;
 use crate::behind::PLACE;
 use crate::follow::{Follow, Msg};
 use crate::shown::Screen;
+use crate::tools;
 use kr_plugin::api::Desk;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
 use kr_plugin::sync::{mpsc, oneshot};
@@ -564,7 +565,7 @@ fn card(cx: &Cx, asks: &Asks, back: &str) -> Ask {
     let mut what = ask::what(tool, input, suggestions, folder);
     if let AskWhat::Permission { detail, .. } = &mut what {
         // A `cd` moves where a command runs, and nothing in the command says so.
-        if matches!(tool, "Bash" | "PowerShell") && !folder.is_empty() && folder != cx.folder() {
+        if tools::runs_a_command(tool, input) && !folder.is_empty() && folder != cx.folder() {
             detail.push_str(&format!("\nin {folder}"));
         }
         if tool == "ExitPlanMode" {
