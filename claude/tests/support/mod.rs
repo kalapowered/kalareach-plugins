@@ -159,6 +159,26 @@ impl Scene {
         });
     }
 
+    /// The same where the prompt has more rows than it can show, and these words are the last ones.
+    pub fn in_a_small_prompt(&mut self, words: &str) {
+        self.in_the_prompt(words);
+        self.kr.change(|screen| {
+            let at = screen.cursor.0;
+            let rule = "─── ↑ 5 more ".to_owned() + &"─".repeat(60);
+            screen.rows.get_mut(&at).unwrap().text = format!("  {words}");
+            screen.rows.get_mut(&(at - 1)).unwrap().text = rule;
+        });
+    }
+
+    /// Its first row is in view again.
+    pub fn in_the_whole_prompt(&mut self, words: &str) {
+        self.kr.change(|screen| {
+            let at = screen.cursor.0;
+            screen.rows.get_mut(&at).unwrap().text = format!("❯\u{a0}{words}");
+            screen.rows.get_mut(&(at - 1)).unwrap().text = "─".repeat(80);
+        });
+    }
+
     /// Lets the plugin type, and gives what was typed since the last look.
     pub fn typed_now(&mut self, within: Duration) -> String {
         self.kr.pass(within);

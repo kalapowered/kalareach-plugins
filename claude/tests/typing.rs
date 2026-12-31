@@ -489,6 +489,23 @@ fn a_prompt_is_emptied_until_nothing_of_ours_is_left() {
     assert_eq!(stands(&scene, &item), Some(Stands::Held));
 }
 
+/// One that has more rows than the prompt has room for: the first ones are out of view.
+#[test]
+fn a_prompt_that_is_taller_than_its_room_is_emptied_too() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_a_small_prompt("then s");
+    scene.kr.restart();
+    let erased = "\u{15}".repeat(39) + "\u{b}";
+    assert_eq!(scene.typed_now(Duration::from_millis(1500)), erased);
+    scene.in_the_whole_prompt("And th");
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), erased);
+    scene.in_the_whole_prompt("");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+}
+
 #[test]
 fn a_message_that_claude_code_took_before_the_restart_is_not_sent_again() {
     let (mut scene, item) = held();

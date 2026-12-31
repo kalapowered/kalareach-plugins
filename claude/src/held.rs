@@ -325,6 +325,7 @@ async fn stop_all(
     // What began by itself may only be stopped, by the key that stops.
     let person = by.presses();
     let (mut boxed, mut aside, mut up, mut first) = (None, false, person, person);
+    let mut taken = None;
     let mut pressed = by == By::Host;
     let stopped = loop {
         // The person has said something meanwhile, and that turn is theirs.
@@ -352,6 +353,7 @@ async fn stop_all(
             }
             if was.as_deref().is_none_or(say::empty) {
                 boxed = take_back(screen, me, &now).await;
+                taken = boxed.is_some().then(|| say::packed(&now.queued.concat()));
                 now = look(me).await;
             }
         }
@@ -398,7 +400,7 @@ async fn stop_all(
         if holds && now.keeps && rests {
             // So that it doesn't read them as one with the Esc.
             sleep(CLOSES).await;
-            if say::erase(screen, boxed, |_| true).await.is_ok() {
+            if say::erase(screen, boxed, taken, |_| true).await.is_ok() {
                 *back = Back::Held;
             }
         }

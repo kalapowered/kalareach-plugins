@@ -301,16 +301,29 @@ pub fn asks_code(rows: &[String]) -> bool {
     dialog(rows).is_some_and(|dialog| dialog.text == SIGN_IN_CODE)
 }
 
+/// Whether the prompt has more rows than it shows there: "─── ↑ 5 more ───", and below it "↓".
+fn goes_on(row: &str) -> bool {
+    row.trim_start().strip_prefix("─── ").is_some_and(|rest| rest.starts_with(['↑', '↓']))
+}
+
+/// A rule above or below the prompt.
+fn is_rule(row: &str) -> bool {
+    row.trim_start().starts_with("────") || goes_on(row)
+}
+
 /// The rows of the two rules that the prompt lies between: the last two.
 pub fn box_of(rows: &[String]) -> Option<(usize, usize)> {
-    let rule = |row: &str| row.trim_start().starts_with("────");
-    let bottom = rows.iter().rposition(|row| rule(row))?;
+    let bottom = rows.iter().rposition(|row| is_rule(row))?;
     // A conversation's name stands in the upper one, and in a narrow terminal little else has room:
     // " repair the sign-in page an… ─".
     let name = |at: usize| {
         rows[at].trim_end().ends_with(" ─") && rows[at + 1].starts_with(['❯', '!', '#'])
     };
-    let top = (0..bottom).rev().find(|&at| rule(&rows[at]) || name(at))?;
+    let top = (0..bottom).rev().find(|&at| is_rule(&rows[at]) || name(at))?;
+    // Its sign stands in a row that isn't in view.
+    if goes_on(&rows[top]) {
+        return Some((top, bottom));
+    }
     // What the person writes stands further right than its sign in each row. A Claude Code that has
     // ended can leave the lower rule of its prompt and "❯ /exit" from its list of commands behind,
     // and the next one draws a rule below that and what the shell printed.
@@ -334,26 +347,32 @@ pub fn takes_keys(rows: &[String]) -> Vec<usize> {
     at
 }
 
-/// What stands in the prompt, as words only and with its sign, if the prompt is on the screen.
+/// What stands in the prompt, as words only and with its sign, if the prompt is on the screen. Where
+/// it has more than it shows, [`MORE`] stands for that.
 pub fn prompt(rows: &[String]) -> Option<String> {
     let (top, bottom) = box_of(rows)?;
-    Some(packed(&rows[top + 1..bottom])).filter(|held| held.starts_with('❯'))
+    let held = packed(&rows[top + 1..bottom]);
+    let above = if goes_on(&rows[top]) { MORE } else { "" };
+    let below = if goes_on(&rows[bottom]) { "…" } else { "" };
+    Some(format!("{above}{held}{below}")).filter(|held| held.starts_with('❯'))
 }
+
+/// How [`prompt`] begins where the first rows are out of view.
+pub const MORE: &str = "❯…";
 
 /// True while the prompt takes a shell command, or a note to remember, and no message.
 pub fn command_prompt(rows: &[String]) -> bool {
-    box_of(rows).is_some_and(|(top, bottom)| packed(&rows[top + 1..bottom]).starts_with(['!', '#']))
+    // Without its first row only words are in view.
+    box_of(rows).is_some_and(|(top, bottom)| {
+        !goes_on(&rows[top]) && packed(&rows[top + 1..bottom]).starts_with(['!', '#'])
+    })
 }
 
 /// True while the line that takes what a person types is on the screen, with its footer or
 /// between its two rules. Without it, Claude Code waits for something else.
 pub fn input(rows: &[String]) -> bool {
     panel(rows).is_none()
-        && (mode(rows).is_some()
-            || !list(rows)
-                && box_of(rows).is_some_and(|(top, bottom)| {
-                    packed(&rows[top + 1..bottom]).starts_with(['❯', '!', '#'])
-                }))
+        && (mode(rows).is_some() || !list(rows) && (prompt(rows).is_some() || command_prompt(rows)))
 }
 
 /// A dialog that Claude Code draws above its prompt while a turn goes on, such as the list of
@@ -587,6 +606,9 @@ pub fn above(rows: &[String]) -> Option<&str> {
 }
 
 fn in_rule(row: &str) -> Option<&str> {
+    if goes_on(row) {
+        return None;
+    }
     let words = row.trim_matches(|c: char| c == '─' || c.is_whitespace());
     Some(words).filter(|words| !words.is_empty())
 }
@@ -676,8 +698,7 @@ pub const MODES: [(&str, &str, &str, &str); 5] = [
 /// agents that work in the background follows it and is left out: what they are called can read like
 /// anything.
 pub fn footer(rows: &[String]) -> &[String] {
-    let rule = |row: &String| row.trim_start().starts_with("────");
-    let Some(rule) = rows.iter().rposition(rule) else { return rows };
+    let Some(rule) = rows.iter().rposition(|row| is_rule(row)) else { return rows };
     let below = &rows[rule + 1..];
     // "● main", "❯ ◯ main", "● main      ↑ 1 more": the conversation itself is always the first.
     let first = |row: &String| {
@@ -981,6 +1002,34 @@ mod tests {
         assert_eq!(prompt(&typed).as_deref(), Some("❯askmewhichofthetwoiwant,thenanswer."));
         let dialog = rows("────────\n Do you want to proceed?\n ❯ 1. Yes\n────────\n  2. No");
         assert_eq!(prompt(&dialog), None);
+    }
+
+    /// As 2.1.358 draws them on its full screen: with the cursor at the end, and further up.
+    #[test]
+    fn reads_a_prompt_that_has_more_rows_than_there_is_room_for() {
+        let line = "─".repeat(60);
+        let drawn = |top: &str, bottom: &str| {
+            rows(&format!(
+                "{line}\n❯ Write a story.\n\n● There was a lighthouse.\n\n{top}\n  # ROW 8 of \
+                 9\n  ROW 9 of 9\n{bottom}\n  ⏸ manual mode on\n"
+            ))
+        };
+        let above = format!("─── ↑ 7 more {line}");
+        let end = drawn(&above, &line);
+        assert_eq!(prompt(&end).as_deref(), Some("❯…#row8of9row9of9"));
+        assert!(input(&end) && !command_prompt(&end));
+        assert_eq!(named(&end), None);
+        assert_eq!(mode(&end), Some("default"));
+        let words = (1..9).map(|n| format!("# ROW {n} of 9\n")).collect::<String>();
+        let known = crate::say::stands(&prompt(&end), &(words + "ROW 9 of 9"));
+        // Of so few words nobody can tell.
+        assert_eq!(known, None);
+        let whole = "Write a poem.\nROW 8 of 9 and it goes on\nROW 9 of 9";
+        let there = rows(&format!("{above}\n  ROW 8 of 9 and it goes on\n  ROW 9 of 9\n{line}\n"));
+        assert_eq!(crate::say::stands(&prompt(&there), whole), Some(true));
+        let further_up = drawn(&above, &format!("─── ↓ 3 more {line}"));
+        assert_eq!(prompt(&further_up).as_deref(), Some("❯…#row8of9row9of9…"));
+        assert_eq!(mode(&further_up), Some("default"));
     }
 
     #[test]

@@ -114,7 +114,7 @@ pub async fn message(
     }
     let mut aside = false;
     if clear {
-        if let Err(why) = erase(screen, there.clone(), here).await {
+        if let Err(why) = erase(screen, there.clone(), None, here).await {
             return untyped(why);
         }
     } else if there.as_deref() != Some("❯") {
@@ -178,8 +178,12 @@ pub async fn message(
             // So that the box can be emptied of it, where nothing else stands there.
             sleep(Duration::from_millis(150)).await;
             let part = |held: &String| {
-                let held = held.trim_start_matches('❯');
-                !held.is_empty() && packed(&words).starts_with(held)
+                let (there, words) = (bare(held), packed(&words));
+                let is = match held.starts_with(screen::MORE) {
+                    true => words.contains(there),
+                    false => words.starts_with(there),
+                };
+                !there.is_empty() && is
             };
             *screen.last.borrow_mut() = screen::prompt(&screen.rows()).filter(part);
             return kept(screen).await;
@@ -201,7 +205,7 @@ fn is_only(held: &str, words: &str, files: &[String]) -> bool {
         parts.fold(first, |all, part| all + part.split_once(']').map_or(part, |(_, rest)| rest))
     };
     let words = packed(words);
-    let mut rest = signs(held.trim_start_matches('❯'), "[image#");
+    let mut rest = signs(bare(held), "[image#");
     for file in files {
         for path in [packed(&dragged(file, path::here().0)), packed(file)] {
             rest = rest.replacen(&path, "", 1);
@@ -381,16 +385,23 @@ pub async fn finish(
     }
 }
 
+/// What is in view of the prompt, without its sign.
+fn bare(held: &str) -> &str {
+    held.strip_prefix(screen::MORE).unwrap_or(held.trim_start_matches('❯'))
+}
+
 /// Whether the prompt holds all of these words, or only the first of them. None if it is something
 /// else that stands there.
 pub fn stands(there: &Option<String>, words: &str) -> Option<bool> {
-    let held = there.as_deref()?.trim_start_matches('❯');
-    let words = packed(words);
+    let there = there.as_deref()?;
+    let (held, words) = (bare(there), packed(words));
     if held.is_empty() {
         None
     } else if held == words || held.chars().count() > 24 && words.ends_with(held) {
         // Of a long one only the end is in view.
         Some(true)
+    } else if there.starts_with(screen::MORE) {
+        words.contains(held).then_some(false)
     } else {
         words.starts_with(held).then_some(false)
     }
@@ -430,13 +441,15 @@ pub async fn take_out(screen: &Turn, idle: bool) -> bool {
     let sure = |rows: &[String]| {
         idle && screen::mode(rows).is_some() && screen::panel(rows).is_none() && !turns(rows)
     };
-    erase(screen, ours, sure).await.is_ok()
+    erase(screen, ours, None, sure).await.is_ok()
 }
 
-/// Empties the prompt of these words, which it shows now, as long as this is so.
+/// Empties the prompt of these words, which it shows now, as long as this is so. `all`: every word
+/// that is in it, where that is known, as it may have more than it shows.
 pub async fn erase(
     screen: &Turn,
     words: Option<String>,
+    all: Option<String>,
     so: impl Fn(&[String]) -> bool,
 ) -> Result<(), Not> {
     let mut held = words.ok_or(Not::Screen)?;
@@ -445,9 +458,16 @@ pub async fn erase(
         let is = |rows: &[String]| screen::prompt(rows).as_ref() == Some(&held);
         screen.press_on(&ERASE, |rows| is(rows) && so(rows)).await?;
         let now = screen.seen(DRAW, |rows| screen::prompt(rows).filter(|now| *now != held)).await;
+        // The keys take the end away first.
+        let is_left = |now: &str| {
+            let more = held.starts_with(screen::MORE);
+            now != "❯"
+                && (now.starts_with(screen::MORE)
+                    || held.starts_with(now)
+                    || more && all.as_ref().is_none_or(|all| all.contains(bare(now))))
+        };
         match now {
-            // The beginning of a long one is still there.
-            Some(now) if now != "❯" && held.starts_with(&now) => (held, lost) = (now, false),
+            Some(now) if is_left(&now) => (held, lost) = (now, false),
             Some(_) => return Ok(()),
             None if lost => return Err(Not::Late),
             // Just after an Esc it may not take a key.
