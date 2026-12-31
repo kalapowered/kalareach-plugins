@@ -119,6 +119,26 @@ fn nobody_says_yes_to_a_folder_without_its_warnings() {
     }
 }
 
+/// In a terminal of few rows Claude Code leaves out the empty ones, and maybe the second answer.
+#[test]
+fn the_warnings_are_in_the_question_in_a_small_terminal_too() {
+    let small = "────────────────────\n Trust this folder?\n /home/me/a_long…  [+129 chars]  …e name\n ⚠ This \
+                 folder configures hooks\n Files here can run code without asking.  Learn more\n ❯ No, \
+                 exit\n enter to confirm · esc to cancel\n Trusting: /home/me/a_long…";
+    let mut claude = program("claude");
+    claude.process.folder = Some("/home/me/a_long_folder".to_owned());
+    let mut kr = Kr::new(kr_claude::plugin(), claude).on_run(|_, _| (Vec::new(), 1)).start();
+    kr.change(|screen| screen.paste = true);
+    kr.draw(small);
+    kr.pass(Duration::from_secs(2));
+    let AskWhat::Question { questions } = &kr.asks[0].what else { panic!("{:?}", kr.asks) };
+    assert_eq!(
+        questions[0].text,
+        "Do you trust the files in /home/me/a_long_folder? This folder configures hooks Files here can \
+         run code without asking."
+    );
+}
+
 fn notes(kr: &Kr) -> Vec<&str> {
     let texts = kr.items.iter().filter_map(|(_, what)| match what {
         What::Note { text, .. } => Some(text.as_str()),

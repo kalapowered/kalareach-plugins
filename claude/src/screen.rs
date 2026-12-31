@@ -201,23 +201,34 @@ fn trusted(rows: &[String]) -> Option<(Vec<&str>, Vec<&str>)> {
     // A path that is broken over two rows has a bar in front of each.
     let below = rows[rows.iter().rposition(asks)? + 1..].iter();
     let below = below.map(|row| row.trim().trim_start_matches(['│', ' ']));
-    let below: Vec<&str> = below.skip_while(|row| row.is_empty()).collect();
+    let below: Vec<&str> = below.collect();
+    let gap = below.iter().take_while(|row| row.is_empty()).count();
+    let below = below[gap..].to_vec();
     // A long path goes on in the next row. In a worktree the row after it says which one it is.
     let path = |row: &&&str| !row.is_empty() && !row.starts_with("Opened from ");
-    let path = below.iter().take_while(path).count();
-    Some((below[..path].to_vec(), below[path..].to_vec()))
+    // In a terminal of few rows there is no gap, the path is cut to one row, and the warnings begin
+    // in the next.
+    let most = if gap == 0 { 1 } else { below.len() };
+    let path = below.iter().take(most).take_while(path).count();
+    let mut others = below[path..].to_vec();
+    if gap == 0 && others.first().is_some_and(|row| row.starts_with("Opened from ")) {
+        others.insert(1, "");
+    }
+    Some((below[..path].to_vec(), others))
 }
 
 /// What the question about a folder says between the folder and its answers.
 pub fn trust_facts(rows: &[String]) -> String {
     let Some((_, rows)) = trusted(rows) else { return String::new() };
-    let parts = rows.split(|row| row.is_empty()).filter(|part| !part.is_empty());
-    // "❯ No, exit", and in older versions "❯ 1. Yes, I trust this folder".
-    let answer = |row: &str| {
+    // "❯ No, exit", and in older versions "❯ 1. Yes, I trust this folder". A warning may have a row
+    // that begins like that too, so only the last ones count.
+    let answer = |row: &&str| {
         let row = row.trim_start_matches(|c: char| "❯ .".contains(c) || c.is_ascii_digit());
         row.starts_with("No,") || row.starts_with("Yes,")
     };
-    let parts = parts.take_while(|part| !answer(part[0]));
+    let end = rows.iter().rposition(answer).map_or(rows.len(), |last| last + 1);
+    let answers = rows[..end].iter().rev().take_while(|row| answer(row)).count();
+    let parts = rows[..end - answers].split(|row| row.is_empty()).filter(|part| !part.is_empty());
     let said = parts.map(|part| part.join(" "));
     said.fold(String::new(), |all, part| {
         let part = part.split(" Learn more").next().unwrap_or_default();
@@ -232,9 +243,10 @@ pub fn trust_facts(rows: &[String]) -> String {
     })
 }
 
-/// The repository that the question is about, which stands below it.
+/// The repository that the question is about, which stands below it, if all of its path does.
 pub fn repository(rows: &[String]) -> Option<String> {
-    trusted(rows).map(|(path, _)| path.concat()).filter(|path| !path.is_empty())
+    let path = trusted(rows).map(|(path, _)| path.concat());
+    path.filter(|path| !path.is_empty() && !path.contains('…'))
 }
 
 /// What stands between the question about auto mode and its answers.
@@ -1050,6 +1062,23 @@ mod tests {
         assert_eq!(repository(&narrow).as_deref(), Some("/tmp/a-long-name/shop"));
         // The screen begins below the name.
         assert!(dialog(&all[5..]).is_none());
+        // A terminal of few rows has no empty ones, and cuts a long name.
+        let small = |name: &str| {
+            rows(&format!(
+                " Trust this repository?\n {name}\n Files here can run code without asking. Learn \
+                 more\n \u{276f} No, exit\n   Yes, I trust this repository\n enter to confirm \
+                 \u{00b7} esc to cancel"
+            ))
+        };
+        let whole = small("/home/sam/shop");
+        assert_eq!(repository(&whole).as_deref(), Some("/home/sam/shop"));
+        assert_eq!(trust_facts(&whole), " Files here can run code without asking.");
+        assert_eq!(
+            trust_facts(&small("/home/sam/shop\n Opened from /home/sam/tree")),
+            " Opened from /home/sam/tree. Files here can run code without asking."
+        );
+        assert_eq!(dialog(&whole).and_then(|dialog| dialog.asks), Some(&TRUST_ALL));
+        assert!(dialog(&small("/home/sam…  [+129 chars]  …shop")).is_none());
         let home = rows(
             " Trust this repository and your home folder?\n\n /home/sam\n\n Files here can run code \
              without asking.\n\n \u{276f} No, exit\n   Yes, I trust this repository and my home \
