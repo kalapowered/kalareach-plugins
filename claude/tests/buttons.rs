@@ -101,8 +101,7 @@ fn the_lists_are_never_asked_for_in_a_folder_that_claude_just_works_in() {
             kr.hook_tells(name, &event);
         }
         kr.pass(Duration::from_secs(1));
-        let folders = folders.borrow().clone();
-        folders
+        folders.take()
     };
     let cloned = "/work/cloned";
     // The folder of the process is "/work" here.
