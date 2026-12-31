@@ -197,6 +197,8 @@ pub struct Reading {
     queued: Vec<(String, String, u64)>,
     /// Those of them that carry a picture, by item id.
     pictured: BTreeSet<String>,
+    /// Claude Code's number for the message that the last words to Claude belong to.
+    pub prompt: Option<String>,
     /// When this Claude Code started, if it did while we listened: what the transcript says was
     /// queued before went with the one before it.
     pub began: u64,
@@ -304,6 +306,7 @@ impl Reading {
                 self.attached(&record, at, &mut out);
             }
             Some("user") if record["isCompactSummary"] != true => {
+                self.prompt = record["promptId"].as_str().map(str::to_owned);
                 self.user(&record, id, at, &mut out);
             }
             Some("assistant") => {

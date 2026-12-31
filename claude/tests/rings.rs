@@ -669,6 +669,53 @@ fn a_draft_at_the_desk_is_still_one_after_a_subagent_has_reported() {
     assert_eq!(typed, b"\x13");
 }
 
+/// Claude hasn't answered yet, so no word in the transcript says that this turn is over.
+#[test]
+fn what_claude_hears_after_an_esc_at_the_desk_is_not_what_the_person_asked() {
+    for what in ["subagent", "session", "log"] {
+        let mut shop = Shop::with_two_at_work();
+        shop.commands = vec!["m1"];
+        shop.says("And the window?");
+        shop.writes(json!({ "type": "api-request" }));
+        shop.hook("Interrupt", json!({ "source": "user" }));
+        match what {
+            "subagent" => {
+                shop.ends("a1");
+                shop.hears("a1", "The till is right.", true);
+            }
+            "session" => shop.hears("shop-2", "We open.", false),
+            _ => shop.hears_of("m1", ""),
+        }
+        shop.replies("Noted.");
+        assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
+        shop.is_quiet();
+    }
+}
+
+/// Claude Code begins the next turn before the hook of the interruption has come.
+#[test]
+fn a_message_that_waited_behind_an_esc_at_the_desk_goes_on() {
+    let mut shop = Shop::open();
+    let said = |words: &str, prompt: &str| {
+        json!({ "type": "user", "promptId": prompt,
+                "message": { "role": "user", "content": words } })
+    };
+    shop.is("busy");
+    shop.hook("UserPromptSubmit", json!({ "prompt": "Look at the till.", "prompt_id": "p1" }));
+    shop.writes(said("Look at the till.", "p1"));
+    shop.queue("enqueue", "And the window?");
+    shop.queue("dequeue", "");
+    shop.writes(said("[Request interrupted by user]", "p1"));
+    shop.writes(said("And the window?", "p2"));
+    // Somebody writes in the prompt, so its footer doesn't say that a turn runs.
+    shop.kr.draw(&PROMPT.replace('❯', "❯\u{a0}A half line"));
+    shop.hook("Interrupt", json!({ "source": "user", "prompt_id": "p1" }));
+    shop.kr.pass(Duration::from_secs(3));
+    assert!(matches!(shop.state(), SessionState::Working { .. }), "{:?}", shop.state());
+    shop.replies("It is shut.");
+    shop.rings("It is shut.");
+}
+
 /// It is taken once the turn is over, and then no hook tells of it.
 #[test]
 fn a_message_that_waits_for_the_end_of_such_a_turn_has_its_ring() {

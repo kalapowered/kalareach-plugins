@@ -1114,6 +1114,13 @@ impl Follow {
                 if event["source"] == "user" && event["reason"] == "permission_denied" {
                     self.denied_here();
                 }
+                // Where Claude hasn't answered yet, the transcript says nothing of it. A message that
+                // waited can have begun the next turn by now.
+                let ended = event["prompt_id"].as_str();
+                let next = self.reading.prompt.as_deref().filter(|_| ended.is_some());
+                if next.is_none() || next == ended {
+                    self.reading.turn = false;
+                }
                 self.turn_over(SessionState::Idle);
             }
             "SubagentStop" => {
