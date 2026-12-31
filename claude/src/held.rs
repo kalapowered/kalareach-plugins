@@ -448,17 +448,20 @@ impl Follow {
         }
         let closes = by == By::Key
             && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
-        if by != By::Itself && !closes {
+        let counts = by != By::Itself && !closes;
+        if counts {
             self.stops += 1;
             self.screen.halts.set(self.stops);
             // Also while only subagents work: what they report begins no turn then.
             let works = self.working.is_some() || self.helped.is_some();
-            self.halted |= works || !self.asks.is_empty();
+            if works || !self.asks.is_empty() {
+                self.halts();
+            }
             self.drop_waiting(UNTAKEN);
             self.hold_later();
             self.keep();
         }
-        let halts = self.halted;
+        let (halts, number) = (self.halted, self.stops);
         let (screen, me, holds) = (self.screen.clone(), self.me.clone(), self.cx.shows_held());
         spawn(async move {
             // Nothing else is being typed once this has the keyboard, and then it is known what
@@ -495,6 +498,9 @@ impl Follow {
             wish.say(match stopped {
                 Stopped::Rests => Did::Done,
                 Stopped::Unpressed => Did::Plain,
+            if counts {
+                tell(&me, Msg::Stopped { number, rests: matches!(stopped, Stopped::Rests) });
+            }
                 Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
                 Stopped::Unsure => no(
                     Why::NotNow,

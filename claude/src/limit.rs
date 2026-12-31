@@ -302,7 +302,9 @@ impl Follow {
         if let Some(words) = goes_on(rows) {
             self.wait_gone = None;
             // Nobody has stopped the turn that begins then.
-            self.halted &= !only_waits(rows) || !self.reading.waiting().is_empty();
+            if only_waits(rows) && self.reading.waiting().is_empty() {
+                self.goes_on_alone();
+            }
             if self.goes_on.replace(words.clone()).is_none() {
                 self.limited_at.get_or_insert_with(now);
                 self.rests(SessionState::Idle);

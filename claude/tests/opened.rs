@@ -386,6 +386,60 @@ fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
+const REPORTS: &str = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+                       <summary>Background command \"Wait\" completed</summary>\n\
+                       </task-notification>";
+
+/// The phone says that Claude wasn't stopped, and the person lets it go on. What is reported to it
+/// later begins its turn, and nobody stops that.
+#[test]
+fn a_stop_that_came_to_nothing_ends_no_later_turn() {
+    // How long after the Stop a new instance goes on, if one does.
+    for restarted in [None, Some(100), Some(30_000)] {
+        for refused in [false, true] {
+            let stuck = Desk { opened: usize::from(!refused), stays: !refused, ..Desk::default() };
+            let (mut kr, desk) = at_the_desk(stuck);
+            kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+            if refused {
+                kr.next_typed(Typed::No { why: Not::Late });
+            }
+            let stop = kr.stop();
+            kr.pass(Duration::from_millis(restarted.unwrap_or(30_000)));
+            if restarted.is_some() {
+                kr.restart();
+            }
+            assert!(matches!(kr.did(stop), Some(Did::No { .. })), "{:?}", kr.did(stop));
+            (desk.borrow_mut().opened, desk.borrow_mut().stays) = (0, false);
+            kr.change(|screen| desk.borrow().draw(screen));
+            kr.pass(Duration::from_secs(1));
+            kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+            kr.pass(Duration::from_secs(5));
+            assert!(desk.borrow().stopped.is_empty(), "{restarted:?} {refused}");
+        }
+    }
+}
+
+/// The first one did stop Claude, and that one still counts.
+#[test]
+fn a_second_stop_that_came_to_nothing_takes_nothing_from_the_first() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.stop();
+    kr.pass(Duration::from_secs(3));
+    assert_eq!(desk.borrow().stopped, [0]);
+    (desk.borrow_mut().opened, desk.borrow_mut().stays) = (1, true);
+    kr.change(|screen| desk.borrow().draw(screen));
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(30));
+    assert!(matches!(kr.did(stop), Some(Did::No { .. })), "{:?}", kr.did(stop));
+    (desk.borrow_mut().opened, desk.borrow_mut().stays) = (0, false);
+    desk.borrow_mut().stopped.clear();
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
 /// The keys of somebody who moves in the list go on while the way back is walked.
 #[test]
 fn somebody_who_moves_in_the_list_only_makes_the_way_back_longer() {
@@ -575,9 +629,7 @@ fn a_turn_after_a_stop_ends_also_with_the_cursor_in_the_list() {
     assert_eq!(desk.borrow().stopped, [0]);
     (desk.borrow_mut().cursor, desk.borrow_mut().stopped) = (Some(1), Vec::new());
     kr.change(|screen| desk.borrow().draw(screen));
-    let news = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
-                <summary>Background command \"Wait\" completed</summary>\n</task-notification>";
-    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": news }));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().stopped, [0]);
 }

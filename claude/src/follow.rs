@@ -138,6 +138,8 @@ pub enum Msg {
     Taking { halts: bool },
     /// Stop is done, with what became of the messages that waited. `rests`: nothing runs.
     Took { back: Back, rests: bool },
+    /// The person's Stop of this number is over. If nothing rests, it has changed nothing.
+    Stopped { number: u64, rests: bool },
     /// How things are, for whoever has the keyboard in hand and types next.
     Now(oneshot::Sender<Now>),
     /// The next instance has to know how things are now.
@@ -542,6 +544,8 @@ pub struct Follow {
     rested: Option<Instant>,
     /// The person stopped Claude Code and has said nothing since.
     pub halted: bool,
+    /// The same as it was before a Stop that isn't over yet.
+    pub halted_before: Option<bool>,
     pub stops: u64,
     pub bypass: bool,
     pub catalog: Catalog,
@@ -651,6 +655,7 @@ impl Follow {
             taking: None,
             rested: None,
             halted: false,
+            halted_before: None,
             stops: 0,
             bypass: false,
             catalog: Catalog::default(),
@@ -895,7 +900,7 @@ impl Follow {
                 let _ = reply.send(now);
             }
             Msg::Sent { serial, command } => {
-                self.halted = false;
+                self.goes_on_alone();
                 self.follow().await;
                 let typed = self.reading.typed.iter_mut().find(|typed| typed.serial == serial);
                 if command
@@ -909,12 +914,24 @@ impl Follow {
             }
             Msg::Taking { halts } => {
                 // A message that was being typed when Stop came has ended that.
-                self.halted |= halts;
+                if halts {
+                    self.halts();
+                }
                 self.taking = Some(Taking { halts, ..Taking::default() });
             }
             Msg::Took { back, rests } => {
                 self.follow().await;
                 self.took(back, rests);
+                self.keep();
+            }
+            Msg::Stopped { number, rests } => {
+                if rests {
+                    self.halted_before = None;
+                } else if number == self.stops
+                    && let Some(before) = self.halted_before.take()
+                {
+                    self.halted = before;
+                }
                 self.keep();
             }
             Msg::TooOld(why) => self.is_silent(&why),
@@ -994,7 +1011,7 @@ impl Follow {
                     self.keep();
                 }
                 if event["source"] != "compact" {
-                    self.halted = false;
+                    self.goes_on_alone();
                     self.forget_limit();
                     self.rests(SessionState::Idle);
                 }
@@ -1009,7 +1026,7 @@ impl Follow {
             "UserPromptSubmit" => {
                 self.ends_without_menu();
                 self.turned = true;
-                self.halted = false;
+                self.goes_on_alone();
                 // A turn of its own, which its end ends.
                 self.summarising = false;
                 // However soon this turn began after that one.
@@ -1654,6 +1671,17 @@ impl Follow {
     }
 
     /// Stop is done.
+    /// The person stops Claude Code: nothing begins by itself then, unless that Stop comes to nothing.
+    pub fn halts(&mut self) {
+        self.halted_before.get_or_insert(self.halted);
+        self.halted = true;
+    }
+
+    /// From here on a turn may begin by itself again, whatever comes of a Stop from before.
+    pub fn goes_on_alone(&mut self) {
+        (self.halted, self.halted_before) = (false, None);
+    }
+
     fn took(&mut self, back: Back, rests: bool) {
         let Some(taking) = self.taking.take() else { return };
         self.rested = rests.then(Instant::now);
@@ -2293,7 +2321,8 @@ impl Follow {
             typed: self.reading.typed.clone(),
             rows: self.reading.rows.clone(),
             ours: self.reading.ours_waiting(),
-            halted: self.halted,
+            // Nobody will hear what came of a Stop that is under way.
+            halted: self.halted_before.unwrap_or(self.halted),
             before_plan: self.before_plan.clone(),
             yes_no: self.yes_no_id.clone(),
             limit: self.limit_id.clone(),
