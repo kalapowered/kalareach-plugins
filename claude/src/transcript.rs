@@ -3,7 +3,7 @@
 //! Claude Code's transcript, one JSON record a line, as items of a conversation.
 
 use crate::text::file_name;
-use crate::tools;
+use crate::{limit, tools};
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
 use kr_plugin::text::{end_of, millis, plain, short};
@@ -115,6 +115,10 @@ pub enum Round {
     /// There was no turn: a hook of the person's refused the message.
     Refused,
 }
+
+/// How Claude Code's words to Claude end once a limit is over.
+const GOES_ON: &str = " Continue the task you were working on when the limit was reached; do not repeat \
+                       work that is already complete.";
 
 /// How Claude Code's word begins for a message that a hook refused.
 const REFUSED: &str = "UserPromptSubmit operation blocked by hook";
@@ -236,7 +240,10 @@ impl Reading {
             // goes on by itself once a limit is over.
             Some("system") if record["subtype"] == "informational" => {
                 if let Some(text) = record["content"].as_str()
-                    && (record["level"] == "warning" || text.starts_with("Usage limit"))
+                    && (record["level"] == "warning"
+                        || ["Usage limit", "Automatic continue"]
+                            .iter()
+                            .any(|own| text.starts_with(own)))
                 {
                     // The message is back in the prompt, and no turn began.
                     if text.starts_with(REFUSED) && !self.turn {
@@ -335,6 +342,12 @@ impl Reading {
         if text.starts_with("<agent-message ") {
             self.begins_unasked();
         }
+        if text.starts_with("Your claude.ai usage ") && text.ends_with(GOES_ON) {
+            // Its own words to Claude, not the person's.
+            self.begins_unasked();
+            let text = "The limit is over, so Claude Code goes on.".to_owned();
+            return out.push(entry(id, at, What::Note { text, bad: false }));
+        }
         if text.is_empty() || ITS_OWN.iter().any(|own| text.starts_with(own)) {
             return;
         }
@@ -370,6 +383,9 @@ impl Reading {
         }
         let waited = waited.map(|at| self.dequeued.remove(at).0);
         let again = self.phone(&text, at).and_then(|typed| typed.id);
+        if text == limit::OPENS && waited.is_none() && again.is_none() {
+            return;
+        }
         if let Some(id) = &again {
             self.ours.insert(id.clone());
         }
@@ -1020,10 +1036,18 @@ mod tests {
         assert!(!open(json!({"type": "assistant", "isApiErrorMessage": true,
                              "message": {"content": []}})));
         assert!(open(user("<agent-message from=\"a\">Done</agent-message>")));
+        assert!(!open(json!({"type": "system", "subtype": "turn_duration"})));
+        let resets = "Your claude.ai usage limit has reset. Continue the task you were working on \
+                      when the limit was reached; do not repeat work that is already complete.";
+        assert!(open(user(resets)));
         // Nobody asked for that one, and somebody for the next.
         assert!(reading.news);
         reading.line(0, &user("Go on").to_string());
         assert!(reading.turn && !reading.news);
+        // The person's own.
+        let asks = "Your claude.ai usage limit was reached. Why?";
+        let said = reading.line(0, &user(asks).to_string());
+        assert!(matches!(&said[0].what, What::Said(said) if said.text == asks));
     }
 
     #[test]

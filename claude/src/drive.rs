@@ -83,7 +83,8 @@ async fn for_this_session(screen: &Turn) -> Option<()> {
         })
         .await?;
     if asks {
-        press(screen, b"\r").await?;
+        // Whatever else may have come over it, such as what to do at a limit.
+        screen.press_on(b"\r", screen::asks_to_switch).await.ok()?;
         screen.seen(DRAW, screen::mode).await?;
     }
     Some(())

@@ -12,7 +12,7 @@ use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
 use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
-use crate::{past, say, screen, sessions, tools};
+use crate::{limit, past, say, screen, sessions, tools};
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
@@ -133,6 +133,8 @@ pub enum Msg {
     Took { back: Back, rests: bool },
     /// How things are, for whoever has the keyboard in hand and types next.
     Now(oneshot::Sender<Now>),
+    /// The next instance has to know how things are now.
+    Keep(oneshot::Sender<()>),
     /// An ask is over, with what it came to if that is known.
     /// `phone`: a phone answered it, and Claude Code has that.
     AskOver { ask: String, reply: Option<String>, phone: bool },
@@ -187,6 +189,8 @@ pub struct Waiting {
     pub just: bool,
     /// The person stopped Claude Code and has said nothing since.
     pub halted: bool,
+    /// It waits for the end of a limit, as far as it has said, and no turn runs.
+    pub limited: bool,
 }
 
 /// What may have changed while a message waited for its turn at the keyboard.
@@ -275,6 +279,13 @@ pub struct Kept {
     /// What waits for an answer without a hook: under the same id after a restart, so that no
     /// phone rings twice for it.
     yes_no: Option<(String, String)>,
+    /// The same for what to do at a limit, by its title.
+    limit: Option<(String, String)>,
+    limited_at: Option<u64>,
+    /// A turn had ended at a limit, and its menu may still come.
+    limit_due: Option<u64>,
+    /// The menu while a key of ours in it doesn't show.
+    lost: Option<limit::Menu>,
     /// The calls of the questions that are open, by the hooks that ask them.
     asked: BTreeMap<String, String>,
     asked_rows: Vec<Row>,
@@ -353,6 +364,18 @@ pub struct Follow {
     pub yes_no: Option<(&'static screen::YesNo, oneshot::Sender<()>)>,
     /// Its yes and its id, also after a restart, until it is answered.
     pub yes_no_id: Option<(String, String)>,
+    /// The menu at a limit, while a phone has it.
+    pub limit: Option<limit::Open>,
+    /// Its title and its id.
+    pub limit_id: Option<(String, String)>,
+    /// When the turn ended at that limit, until the menu has closed and no wait goes on.
+    pub limited_at: Option<u64>,
+    /// When a turn ended at a limit, and until when its menu may still come.
+    pub limit_due: Option<(u64, Instant)>,
+    /// What Claude Code says while it waits to go on by itself.
+    pub goes_on: Option<String>,
+    /// Since when it hasn't said that any more.
+    pub wait_gone: Option<Instant>,
     /// Whatever else waits for a key and that nothing tells.
     pub card: Dialog,
     /// Conversation has said that no hook came.
@@ -394,7 +417,7 @@ pub struct Follow {
     /// When the turn before was over: what was written by then is not this turn's.
     over: u64,
     /// The last thing that Claude Code wrote in this turn.
-    said: String,
+    pub said: String,
     /// The commands that buttons typed of late, and when.
     pressed: Vec<(String, u64)>,
     pub submitted: u64,
@@ -484,6 +507,12 @@ impl Follow {
             rows: Vec::new(),
             yes_no: None,
             yes_no_id: None,
+            limit: None,
+            limit_id: None,
+            limited_at: None,
+            limit_due: None,
+            goes_on: None,
+            wait_gone: None,
             card: Dialog::default(),
             silent: false,
             version_asked: false,
@@ -621,8 +650,11 @@ impl Follow {
 
     /// One look at everything that nothing tells of. `watches`: also at what changes slowly.
     async fn look(&mut self, busy: bool, watches: bool) {
-        let asked = self.yes_no_id.clone();
+        let before = self.untold();
         self.follow().await;
+        if self.limit_due.is_some() {
+            self.watch_end(&self.screen.rows());
+        }
         self.look_for_said();
         self.look_for_rows();
         self.look_for_dialog();
@@ -633,9 +665,15 @@ impl Follow {
             self.watch().await;
         }
         // No hook says so: this has to be kept when it changes.
-        if self.yes_no_id != asked {
+        if self.untold() != before {
             self.keep();
         }
+    }
+
+    /// What is kept and what no hook tells of.
+    fn untold(&self) -> impl PartialEq + use<> {
+        let asked = (self.yes_no_id.clone(), self.limit_id.clone());
+        (asked, self.limited_at, self.halted, self.screen.lost.borrow().clone())
     }
 
     /// True for what is a reason to look often for a while.
@@ -656,7 +694,11 @@ impl Follow {
                 let picture = self.screen.picture();
                 return std::mem::replace(&mut self.pictured, picture) != picture;
             }
-            Event::Desk | Event::Phones | Event::Waits => return false,
+            Event::Desk => {
+                self.screen.is_still();
+                return false;
+            }
+            Event::Phones | Event::Waits => return false,
             Event::Ended | Event::StandIn(..) => {}
         }
         true
@@ -731,6 +773,10 @@ impl Follow {
                 self.follow().await;
                 self.read_about().await;
                 let _ = reply.send(self.what_waits());
+            }
+            Msg::Keep(kept) => {
+                self.keep();
+                let _ = kept.send(());
             }
             Msg::Now(reply) => {
                 self.read_about().await;
@@ -844,7 +890,8 @@ impl Follow {
                 }
                 if event["source"] != "compact" {
                     self.halted = false;
-                    self.rest(SessionState::Idle);
+                    self.forget_limit();
+                    self.rests(SessionState::Idle);
                 }
             }
             // A command or a subagent in the background has ended, and Claude Code begins a turn
@@ -860,6 +907,7 @@ impl Follow {
             }
             // Also for a message that waits its turn, so an open ask stays.
             "UserPromptSubmit" => {
+                self.ends_without_menu();
                 self.turned = true;
                 self.halted = false;
                 // A turn of its own, which its end ends.
@@ -922,7 +970,12 @@ impl Follow {
             "StopFailure" => {
                 let message = event["last_assistant_message"].as_str().unwrap_or_default();
                 message.clone_into(&mut self.said);
-                self.turn_over(SessionState::Finished { at: now(), failed: true });
+                let at = now();
+                if event["error"] == "rate_limit" {
+                    self.ends_at_limit(at);
+                } else {
+                    self.turn_over(SessionState::Finished { at, failed: true });
+                }
             }
             "Interrupt" => {
                 // A no at the desk. It can be here some milliseconds before the hook that asked ends.
@@ -1063,6 +1116,7 @@ impl Follow {
     pub fn work(&mut self) {
         self.stopped = false;
         self.left_working = false;
+        (self.limit_due, self.limited_at) = (None, None);
         if self.working.is_none() {
             let since = now();
             self.working = Some(since);
@@ -1080,7 +1134,7 @@ impl Follow {
         }
         self.began.clear();
         self.puts_cards();
-        self.rest(state);
+        self.rests(state);
     }
 
     /// The turn is over, and its files get their cards.
@@ -1155,8 +1209,9 @@ impl Follow {
         made.shown.push(path);
     }
 
-    fn rest(&mut self, state: SessionState) {
+    pub fn rests(&mut self, state: SessionState) {
         self.working = None;
+        self.limit_due = None;
         self.left_working = false;
         self.stopping = false;
         // Before the state: phones ring for that, and show this line.
@@ -1176,9 +1231,10 @@ impl Follow {
         self.cx.desk().last.is_some_and(|typed| typed > self.submitted)
     }
 
-    /// A question with a yes and a no is on the phones that no hook reported.
-    pub fn asks_yes_no(&self) -> bool {
+    /// A question is on the phones that no hook reported.
+    pub fn asks_without_hook(&self) -> bool {
         self.yes_no.as_ref().is_some_and(|(_, open)| !open.is_closed())
+            || self.limit.as_ref().is_some_and(limit::Open::is_open)
     }
 
     /// Why a message can't be typed now, if something stands in its way. Text and Enter would
@@ -1190,7 +1246,10 @@ impl Follow {
             Some("Claude Code asks something in Terminal. Answer that first.")
         } else if !self.asks.is_empty()
             // The desk may have answered since the last look.
-            || self.asks_yes_no() && screen::dialog(&self.screen.rows()).is_some()
+            || self.asks_without_hook() && {
+                let rows = self.screen.rows();
+                screen::dialog(&rows).is_some() || limit::menu(&rows).is_some()
+            }
         {
             Some("Claude Code waits for your answer first.")
         } else {
@@ -1334,7 +1393,8 @@ impl Follow {
         let left = self.taking.as_ref().map_or(0, |taking| taking.left);
         let queued = self.reading.waiting();
         let halted = self.halted;
-        Waiting { queued, coming, keeps, begun, left, unasked, works, rests, just, halted }
+        let limited = self.goes_on.is_some() && self.working.is_none();
+        Waiting { queued, coming, keeps, begun, left, unasked, works, rests, just, halted, limited }
     }
 
     /// Reads what Claude Code writes down about itself.
@@ -1935,6 +1995,10 @@ impl Follow {
             halted: self.halted,
             before_plan: self.before_plan.clone(),
             yes_no: self.yes_no_id.clone(),
+            limit: self.limit_id.clone(),
+            limited_at: self.limited_at,
+            limit_due: self.limit_due.map(|(at, _)| at),
+            lost: self.screen.lost.borrow().clone(),
             asked: self.asked_calls(),
             asked_rows: self.asked_rows(),
             stopping: self.stopping,
@@ -2000,6 +2064,10 @@ impl Follow {
         self.live.told = kept.told;
         self.before_plan = kept.before_plan;
         self.yes_no_id = kept.yes_no;
+        self.limit_id = kept.limit;
+        self.limited_at = kept.limited_at;
+        self.limit_due = kept.limit_due.map(limit::due);
+        *self.screen.lost.borrow_mut() = kept.lost;
         self.asking = kept.asked;
         self.rows = kept.asked_rows;
         if self.behind.is_some() {

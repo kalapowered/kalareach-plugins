@@ -486,8 +486,12 @@ pub fn stashed(rows: &[String]) -> bool {
 /// Whether the footer says that a turn runs. A narrow terminal cuts these words.
 pub fn turns(rows: &[String]) -> bool {
     let (footer, words) = (footer(rows), "esctointerrupt");
+    // Where it waits for a limit to end, "esc to cancel" is cut there too.
+    let waits = footer.to_lowercase().contains("continuingautom");
+    let least = if waits { "esctoi" } else { "e" };
     let cut = |part: &str| {
-        part.split_once('…').is_some_and(|(cut, _)| !cut.is_empty() && words.starts_with(cut))
+        part.split_once('…')
+            .is_some_and(|(cut, _)| cut.starts_with(least) && words.starts_with(cut))
     };
     footer.contains(words) || footer.split('·').any(cut)
 }
@@ -596,6 +600,7 @@ mod tests {
         assert!(!turns(&rows("  bypass permissions on \u{b7} \u{2193} to man\u{2026}")));
         // Only the footer says it, not what the conversation shows above the prompt.
         assert!(!turns(&rows("  manual mode on")));
+        assert!(!turns(&rows("  Continuing automatically at 3pm \u{b7} esc to\u{2026}")));
         assert!(stashed(&rows("  ? for shortcuts      draft stashed ")));
         assert!(!stashed(&rows("  ? for shortcuts")));
         let mut above = rows("  ? for shortcuts");

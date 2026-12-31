@@ -9,7 +9,7 @@ use crate::follow::{Back, Follow, Msg, Now, Waiting};
 use crate::say::{How, Said, UNTAKEN};
 use crate::shown::{On, Screen, Turn, Wished};
 use crate::transcript::Typed;
-use crate::{say, screen};
+use crate::{limit, say, screen};
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Message, Not};
 use kr_plugin::sync::{mpsc, oneshot};
@@ -64,7 +64,7 @@ enum Stopped {
     Elsewhere(&'static str),
 }
 
-type Follower = mpsc::WeakUnboundedSender<Msg>;
+pub type Follower = mpsc::WeakUnboundedSender<Msg>;
 
 fn tell(me: &Follower, message: Msg) {
     if let Some(me) = me.upgrade() {
@@ -167,6 +167,13 @@ async fn look(me: &Follower) -> Waiting {
     answer.await.unwrap_or_default()
 }
 
+/// Done once the next instance would know how things are now.
+pub async fn keep(me: &Follower) {
+    let (kept, done) = oneshot::channel();
+    tell(me, Msg::Keep(kept));
+    let _ = done.await;
+}
+
 /// The same, once what a phone sent just before is written down.
 async fn waiting(me: &Follower) -> Waiting {
     let end = Instant::now() + say::DRAW;
@@ -230,6 +237,15 @@ async fn has_work(screen: &Screen, me: &Follower, by: By, first: bool) -> bool {
         // The person has said something meanwhile.
         if !by.presses() && !now.halted {
             return false;
+        }
+        // An Esc would end the wait for a limit. A turn that has only just begun says so in a moment.
+        let rows = screen.rows();
+        if limit::only_waits(&rows) || now.limited && !say::turns(&rows) {
+            if !now.works || Instant::now() > until {
+                return false;
+            }
+            sleep(Duration::from_millis(50)).await;
+            continue;
         }
         // Twice in a row, such as from two phones, is too much where it isn't sure.
         let unsure = !now.rests || now.coming || !screen::input(&screen.rows());
@@ -368,8 +384,12 @@ async fn stop_all(
         } else if !key && !has_work(screen, me, by, first).await {
             After::Rests
         } else {
-            match screen.press_as_seen(ESC).await {
+            let waits = |rows: &[String]| !key && limit::only_waits(rows);
+            let list = screen::list(&rows);
+            match screen.press_on(ESC, |rows| screen::list(rows) == list && !waits(rows)).await {
                 Ok(()) => after_esc(screen, me, over, &now, was.as_deref()).await,
+                // The turn is over, and an Esc would only end the wait for the limit.
+                Err(_) if waits(&screen.rows()) => After::Rests,
                 Err(Not::Screen | Not::Late) if first => break Stopped::Unpressed,
                 Err(_) => break Stopped::Gone,
             }

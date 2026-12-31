@@ -4,7 +4,7 @@
 
 use crate::follow::{Follow, Msg};
 use crate::held::By;
-use crate::{first_start, screen, version};
+use crate::{first_start, limit, screen, version};
 use kr_plugin::api::talk::{SessionState, What};
 use kr_plugin::time::{Duration, Instant, now};
 use kr_plugin::{random, spawn};
@@ -35,14 +35,16 @@ impl Follow {
             }
         }
         self.card.close(&self.cx);
-        self.yes_no = None;
+        (self.yes_no, self.limit) = (None, None);
         self.watch_sign_in(&[]);
     }
 
     pub async fn watch(&mut self) {
         self.read_about().await;
         let rows = self.screen.rows();
+        self.screen.is_still();
         self.watch_dialog(&rows);
+        self.watch_limit(&rows);
         self.watch_sign_in(&rows);
         self.watch_shown().await;
         self.watch_summary(&rows);
@@ -231,7 +233,7 @@ impl Follow {
         if self.screen.is_typing() {
             return;
         }
-        if !self.asks.is_empty() || self.asks_yes_no() {
+        if !self.asks.is_empty() || self.asks_without_hook() {
             self.card.close(&self.cx);
             return;
         }
@@ -242,7 +244,7 @@ impl Follow {
                 // Before the first conversation, all that is asked stands below the greeting, also
                 // where the shell's rows are still above it.
                 let first = self.connected.is_none() && first_start::greets(&rows);
-                let cut = !(first || screen::top_in_view(&rows));
+                let cut = limit::may_sell(&rows) || !(first || screen::top_in_view(&rows));
                 self.card.look(&self.cx, self.screen.picture(), &rows, text, cut);
             }
         }

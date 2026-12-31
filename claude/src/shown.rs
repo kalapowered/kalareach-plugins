@@ -2,6 +2,7 @@
 
 //! The screen of Claude Code as it is now, and its keyboard.
 
+use crate::limit::Menu;
 use crate::{say, screen};
 use kr_plugin::api::Did;
 pub use kr_plugin::api::On;
@@ -27,6 +28,8 @@ const STILL: Duration = Duration::from_secs(2);
 const STOPS: Duration = Duration::from_millis(500);
 /// How long Claude Code may take to draw a key that somebody pressed at the desk, in milliseconds.
 const DRAWS: u64 = 250;
+/// The same where a key costs money if the screen shows less than what was typed.
+const QUIET: Duration = Duration::from_secs(2);
 /// Words up to this length go in at one go, so that a key at the desk comes before or after them.
 const AT_ONCE: usize = 64;
 
@@ -63,6 +66,11 @@ pub struct Screen {
     pub halts: Rc<Cell<u64>>,
     /// Held while something is typed, so that two things never mix.
     typing: Arc<Mutex<()>>,
+    /// The menu at a limit as it stood when a key of ours went into it, while that key doesn't show:
+    /// it may still move the cursor, and so nothing is confirmed.
+    pub lost: Rc<RefCell<Option<Menu>>>,
+    /// How often somebody has typed at the desk or in Terminal, and since when nobody has since.
+    still: Rc<Cell<(u64, Instant)>>,
 }
 
 impl Screen {
@@ -75,6 +83,28 @@ impl Screen {
             ended: Rc::default(),
             halts: Rc::default(),
             typing: Arc::default(),
+            lost: Rc::default(),
+            still: Rc::new(Cell::new((0, Instant::now()))),
+        }
+    }
+
+    /// How often somebody has typed, and for how long nobody has as far as we have looked. The time
+    /// that `kr` gives is only of the desk's window, and of a clock that can be put back.
+    pub fn is_still(&self) -> (u64, Duration) {
+        let keys = self.cx.desk().keys;
+        if self.still.get().0 != keys {
+            self.still.set((keys, Instant::now()));
+        }
+        (keys, self.still.get().1.elapsed())
+    }
+
+    /// The menu that is on the screen now, or that the prompt is. The key may have come through only
+    /// where the cursor is on another row.
+    pub fn finds(&self, menu: Option<&Menu>, input: bool) {
+        let mut lost = self.lost.borrow_mut();
+        let moved = |was: &Menu| menu.is_some_and(|menu| menu.at != was.at);
+        if input || lost.as_ref().is_some_and(moved) {
+            *lost = None;
         }
     }
 
@@ -254,6 +284,52 @@ impl Turn {
     /// The same, with all that is known about whether it was read.
     pub async fn press_told(&self, keys: &[u8], so: impl Fn(&[String]) -> bool) -> Typed {
         self.type_as(keys, &Type::default(), so).await
+    }
+
+    /// How often somebody has typed at the desk, once nobody has for a moment: so all of it shows.
+    pub async fn quiet_desk(&self) -> Option<u64> {
+        let end = Instant::now() + QUIET + STILL;
+        loop {
+            let (keys, since) = self.is_still();
+            if since >= QUIET {
+                return Some(keys);
+            }
+            if Instant::now() > end || self.is_stopped() {
+                return None;
+            }
+            sleep(PICTURE).await;
+        }
+    }
+
+    /// One key where a wrong one costs money: never without the very picture that this is so of, and
+    /// never once somebody has typed at the desk since `desk`.
+    pub async fn press_surely(
+        &self,
+        key: &[u8],
+        desk: u64,
+        so: impl Fn(&[String]) -> bool,
+    ) -> Typed {
+        let mut screens = self.cx.screens();
+        let end = Instant::now() + STILL;
+        loop {
+            if self.is_stopped() {
+                return Typed::No { why: Not::Stopped };
+            }
+            screens.mark_unchanged();
+            let rows = self.rows();
+            if !so(&rows) {
+                return Typed::No { why: Not::Screen };
+            }
+            let mut only = self.stands(&rows);
+            (only.desk, only.picture) = (Some(desk), Some(self.picture()));
+            let how = Type { on: self.on.clone(), only, ..Type::default() };
+            match self.cx.type_if(key, how).await {
+                Typed::No { why: Not::Screen } if Instant::now() < end => {
+                    comes(&mut screens, end).await;
+                }
+                typed => return typed,
+            }
+        }
     }
 
     /// Types words into the prompt, as long as this is so. A dialog that opens meanwhile ends it.

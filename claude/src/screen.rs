@@ -183,7 +183,7 @@ pub fn usual_signs(rows: &mut [String]) {
 }
 
 /// Words only, in lower case, however the screen spaces them.
-fn packed(rows: &[String]) -> String {
+pub fn packed(rows: &[String]) -> String {
     packed_each(&rows.iter().collect::<Vec<_>>())
 }
 
@@ -649,9 +649,10 @@ pub fn cursor(rows: &[String]) -> Option<String> {
 }
 
 /// True while Claude Code asks whether it should switch the model or the effort after all, with
-/// the cursor on yes.
+/// the cursor on yes. Not where that would cost credits.
 pub fn asks_to_switch(rows: &[String]) -> bool {
     cursor(rows).is_some_and(|row| row.starts_with("❯1.yes,switch"))
+        && !packed(&rows[asked_about(rows)]).contains("credits")
 }
 
 /// The permission modes: what Claude Code calls them, how their footer reads, their name, and in a
@@ -990,6 +991,9 @@ mod tests {
             "   Switch model?\n   ❯   1.  Yes, switch to Sonnet 5.6\n     2.  No, go back"
         )));
         assert!(!asks_to_switch(&picker));
+        assert!(!asks_to_switch(&rows(
+            "   Sonnet 5.6 now runs on usage credits. Switch models?\n   ❯ 1. Yes, switch\n     2. No, go back"
+        )));
         let (names, at) = models(&picker).unwrap();
         assert_eq!(names, ["Sonnet 5.6", "Haiku 5.5"]);
         assert_eq!(at, 1);

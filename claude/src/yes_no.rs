@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The questions with a yes and a no that no hook reports: whether to trust a folder, which Claude
-//! Code asks before it starts, and whether auto mode is to be the default. They can be answered
-//! from a phone: the keys go to the dialog while it is in front.
+//! The questions that no hook reports and that a phone can answer: whether to trust a folder, which
+//! Claude Code asks before it starts, whether auto mode is to be the default, and what to do at a
+//! limit. The keys go to the dialog while it is in front.
 
 use crate::follow::Follow;
-use crate::say;
+use crate::held::Follower;
 use crate::screen::{self, AUTO, TRUST_ALL, YesNo};
 use crate::shown::{PICTURE, Screen, Turn};
+use crate::{limit, say};
 use kr_plugin::api::Typed;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, Choice, Question, What};
 use kr_plugin::sync::oneshot;
@@ -33,17 +34,34 @@ impl Follow {
             let place = whole.unwrap_or_else(|| self.named(self.process.folder.as_deref()));
             (format!("Do you trust the files in {place}?"), screen::trust_facts(&rows))
         };
+        self.ask_to_pick(Picks::YesNo(asks), id, title, &beside)
+    }
+
+    /// `beside`: what only the question itself says, and not its row in the conversation.
+    pub fn ask_to_pick(
+        &self,
+        picks: Picks,
+        id: String,
+        title: String,
+        beside: &str,
+    ) -> oneshot::Sender<()> {
         let item = format!("ask:{id}");
         let (cx, detail) = (self.cx.clone(), String::new());
         let line = What::Asked { ask: id.clone(), title: title.clone(), detail, reply: None };
         cx.put(item.clone(), line);
-        let what = question(format!("{title}{beside}"), asks);
+        let what = question(format!("{title}{beside}"), &picks);
         let ask = Ask { id: id.clone(), name: None, folder: None, what, files: None, hook: None };
         let ticket = cx.ask(ask);
         let (settle, settled) = oneshot::channel();
         let asked = Asked { id, item, title };
-        spawn(wait(cx, self.screen.clone(), asks, ticket, settled, asked));
+        spawn(wait(cx, self.screen.clone(), picks, ticket, settled, asked));
         settle
+    }
+
+    /// It was answered at the terminal while nobody here saw it.
+    pub fn answered_away(&self, id: String, title: String) {
+        let (detail, reply) = (String::new(), Some("Answered in Terminal".to_owned()));
+        self.cx.put(format!("ask:{id}"), What::Asked { ask: id, title, detail, reply });
     }
 
     fn named(&self, folder: Option<&str>) -> String {
@@ -63,16 +81,52 @@ struct Asked {
     title: String,
 }
 
-fn question(text: String, asks: &YesNo) -> AskWhat {
-    let choice = |id: &str, name: &str| Choice {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        detail: String::new(),
-    };
+/// What there is to pick on the screen.
+pub enum Picks {
+    YesNo(&'static YesNo),
+    /// All rows of the menu at a limit, also those that a phone doesn't get.
+    Limit(Vec<String>, Follower),
+}
+
+impl Picks {
+    fn choices(&self) -> Vec<Choice> {
+        let choice = |id: &str, name: &str| Choice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            detail: String::new(),
+        };
+        match self {
+            Picks::YesNo(asks) => vec![choice("yes", asks.yes), choice("no", asks.no)],
+            Picks::Limit(rows, _) => limit::choices(rows),
+        }
+    }
+
+    /// The words of the choice that the answer is, as they stand on the screen.
+    fn wanted(&self, answer: &Answer) -> Option<String> {
+        let id = match answer {
+            Answer::Allow { .. } => return None,
+            Answer::Deny { .. } => match self {
+                Picks::YesNo(_) => "no",
+                Picks::Limit(rows, _) => return limit::stops(rows),
+            },
+            Answer::Replies { replies } => replies.first()?.choices.first()?,
+        };
+        self.choices().into_iter().find(|choice| choice.id == id).map(|choice| choice.name)
+    }
+
+    async fn choose(&self, screen: &Turn, words: &str) -> Chosen {
+        match self {
+            Picks::YesNo(asks) => choose(screen, asks, words == asks.yes).await,
+            Picks::Limit(rows, me) => limit::choose(screen, rows, words, me).await,
+        }
+    }
+}
+
+fn question(text: String, picks: &Picks) -> AskWhat {
     let question = Question {
         id: "yes-no".to_owned(),
         text,
-        choices: vec![choice("yes", asks.yes), choice("no", asks.no)],
+        choices: picks.choices(),
         many: false,
         free: false,
         secret: false,
@@ -80,23 +134,10 @@ fn question(text: String, asks: &YesNo) -> AskWhat {
     AskWhat::Question { questions: vec![question] }
 }
 
-/// Whether the answer is yes, if it is one of the two.
-fn wanted(answer: &Answer) -> Option<bool> {
-    match answer {
-        Answer::Allow { .. } => None,
-        Answer::Deny { .. } => Some(false),
-        Answer::Replies { replies } => match replies.first()?.choices.first()?.as_str() {
-            "yes" => Some(true),
-            "no" => Some(false),
-            _ => None,
-        },
-    }
-}
-
 async fn wait(
     cx: Cx,
     screen: Screen,
-    asks: &'static YesNo,
+    picks: Picks,
     mut ticket: AskTicket,
     // Kept to the end: once it is gone, the watcher knows that this question is over.
     mut settled: oneshot::Receiver<()>,
@@ -115,16 +156,16 @@ async fn wait(
         }
         Some(reply) => {
             let turn = screen.turn(reply.on()).await;
-            let yes = wanted(&reply.answer);
-            let words = if yes == Some(true) { asks.yes } else { asks.no };
-            let chosen = match (yes, turn) {
-                (Some(yes), Some(screen)) => choose(&screen, asks, yes).await,
+            let words = picks.wanted(&reply.answer);
+            let chosen = match (&words, turn) {
+                (Some(words), Some(screen)) => picks.choose(&screen, words).await,
                 _ => Chosen::Not,
             };
+            let words = words.unwrap_or_default();
             match chosen {
                 Chosen::Taken => {
                     reply.taken();
-                    words.to_owned()
+                    words
                 }
                 Chosen::Unsure => {
                     reply.unsure();
@@ -141,7 +182,7 @@ async fn wait(
 }
 
 /// What became of an answer at the dialog.
-enum Chosen {
+pub enum Chosen {
     Taken,
     /// Enter was given to Claude Code, and nobody knows whether it took it.
     Unsure,
@@ -181,7 +222,7 @@ async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> Chosen {
     Chosen::Not
 }
 
-async fn until(done: impl Fn() -> bool) -> bool {
+pub async fn until(done: impl Fn() -> bool) -> bool {
     let end = Instant::now() + FOLLOWS;
     while !done() {
         if Instant::now() > end {
