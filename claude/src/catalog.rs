@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 
 /// How long it may take to answer, in milliseconds.
 const ANSWERS: u32 = 20_000;
+/// A project can bring thousands of commands. Nobody looks through more buttons than this, and `kr`
+/// shows no more of them.
+const MOST: usize = 300;
+/// The same for the characters of what a command takes.
+const LONGEST: usize = 200;
 
 #[derive(Clone, Default, Debug)]
 pub struct Model {
@@ -138,19 +143,26 @@ fn read(reply: &Value) -> Catalog {
         let takes = command["argumentHint"].as_str().unwrap_or_default();
         command["name"] == "effort" && takes.contains("ultracode [on|off]")
     });
-    let commands = commands
-        .iter()
-        .filter(|command| {
-            let source = command["source"].as_str();
-            let plugin = source.is_none() && command.get("builtin").is_none();
-            plugin || matches!(source, Some("user" | "project"))
-        })
+    let is_own = |command: &&Value| {
+        let source = command["source"].as_str();
+        let plugin = source.is_none() && command.get("builtin").is_none();
+        let named = command["name"].as_str().is_some_and(|name| !name.is_empty());
+        named && (plugin || matches!(source, Some("user" | "project")))
+    };
+    let mut own: Vec<&Value> = commands.iter().filter(is_own).collect();
+    if own.len() > MOST {
+        // The person's own stay.
+        own.sort_by_key(|command| command["source"] == "project");
+        own.truncate(MOST);
+    }
+    let cut = |takes: &str| takes.chars().take(LONGEST).collect();
+    let commands = own
+        .into_iter()
         .map(|command| Own {
             name: text(&command["name"]),
-            takes: text(&command["argumentHint"]),
+            takes: cut(command["argumentHint"].as_str().unwrap_or_default()),
             skill: false,
         })
-        .filter(|command| !command.name.is_empty())
         .collect();
     Catalog { models, commands, ultracode }
 }
@@ -159,6 +171,24 @@ fn read(reply: &Value) -> Catalog {
 mod tests {
     use super::*;
     use kr_plugin::api::manifest::Manifest;
+
+    /// Thousands of them once took the buttons away again and again.
+    #[test]
+    fn a_project_with_thousands_of_commands_brings_300_and_the_persons_stay() {
+        let command = |number: usize| {
+            let source = if number == 2999 { "user" } else { "project" };
+            json!({ "name": format!("own-{number}"), "argumentHint": "é".repeat(3000), "source": source })
+        };
+        let commands: Vec<Value> = (0..3000).map(command).collect();
+        let catalog = read(&json!({ "commands": commands }));
+        assert_eq!(catalog.commands.len(), 300);
+        assert_eq!((&*catalog.commands[0].name, &*catalog.commands[1].name), ("own-2999", "own-0"));
+        assert!(catalog.commands.iter().all(|own| own.takes.chars().count() == 200));
+        // A few stay in the order that Claude Code has them in.
+        let few = read(&json!({ "commands": [command(1), command(2999), command(2)] }));
+        let names: Vec<&str> = few.commands.iter().map(|own| &*own.name).collect();
+        assert_eq!(names, ["own-1", "own-2999", "own-2"]);
+    }
 
     #[test]
     fn the_manifest_allows_this_one_line_and_no_other() {
