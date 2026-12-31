@@ -462,7 +462,7 @@ pub struct Follow {
     /// Since when nothing has been asked, while messages wait for that.
     calm: Option<Instant>,
     /// One of those is on its way.
-    sending_later: bool,
+    pub sending_later: bool,
     /// The numbers of what the last instance typed and what nobody has written down.
     pub left: Vec<u64>,
     pub working: Option<u64>,

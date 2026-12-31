@@ -523,6 +523,8 @@ impl Follow {
         }
         let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
         let stops = self.stops;
+        // It isn't one of those that go in by themselves.
+        self.sending_later = true;
         spawn(async move {
             let got = match screen.turn_with(&id, &wish).await {
                 Some(screen) => {
@@ -535,6 +537,7 @@ impl Follow {
                 cx.hold(&id);
             }
             wish.say(got.map_or_else(|why| why, say::did));
+            tell(&me, Msg::LaterSent);
         });
     }
 
