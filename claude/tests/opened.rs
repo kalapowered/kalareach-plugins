@@ -370,20 +370,29 @@ fn the_way_back_goes_past_the_tasks_in_a_narrow_terminal() {
 /// doesn't hear that it is done, and the next Stop ends that.
 #[test]
 fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
-    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
-    let (mut kr, desk) = at_the_desk(desk);
-    let path = "/home/me/.claude/sessions/4242.json".to_owned();
-    kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
-    kr.hook_of(4242, "UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
-    kr.pass(Duration::from_secs(1));
-    let stop = kr.stop();
-    kr.pass(Duration::from_secs(20));
-    let Some(Did::No { text, .. }) = kr.did(stop) else { panic!("{:?}", kr.did(stop)) };
-    assert_eq!(text, "It isn't clear whether Claude Code has stopped. Look in Terminal.");
-    assert!(desk.borrow().stopped.is_empty() && !desk.borrow().on_tasks);
-    kr.stop();
-    kr.pass(Duration::from_secs(20));
-    assert_eq!(desk.borrow().stopped, [0]);
+    // Also an instance that only knows that Claude worked before it.
+    for restarted in [None, Some(1), Some(20)] {
+        let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(desk);
+        let path = "/home/me/.claude/sessions/4242.json".to_owned();
+        kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
+        kr.hook_of(4242, "UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        kr.pass(Duration::from_secs(1));
+        if let Some(seconds) = restarted {
+            kr.restart();
+            kr.pass(Duration::from_secs(seconds));
+        }
+        let stop = kr.stop();
+        kr.pass(Duration::from_secs(20));
+        let Some(Did::No { text, .. }) = kr.did(stop) else {
+            panic!("{restarted:?} {:?}", kr.did(stop))
+        };
+        assert_eq!(text, "It isn't clear whether Claude Code has stopped. Look in Terminal.");
+        assert!(desk.borrow().stopped.is_empty() && !desk.borrow().on_tasks);
+        kr.stop();
+        kr.pass(Duration::from_secs(20));
+        assert_eq!(desk.borrow().stopped, [0]);
+    }
 }
 
 const REPORTS: &str = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\

@@ -1627,7 +1627,8 @@ impl Follow {
         let halted = self.halted;
         let limited = self.goes_on.is_some() && self.working.is_none();
         let busy = self.status() == Some(true);
-        let unsure = busy && self.working.is_some() && !works && say::is_silent(&rows);
+        let worked = self.working.is_some() || self.left_working;
+        let unsure = busy && worked && !works && say::is_silent(&rows);
         Waiting {
             queued,
             coming,
@@ -1670,7 +1671,6 @@ impl Follow {
         say::turns(&rows) || say::is_silent(&rows) && sure && self.status() == Some(true)
     }
 
-    /// Stop is done.
     /// The person stops Claude Code: nothing begins by itself then, unless that Stop comes to nothing.
     pub fn halts(&mut self) {
         self.halted_before.get_or_insert(self.halted);
@@ -1682,6 +1682,7 @@ impl Follow {
         (self.halted, self.halted_before) = (false, None);
     }
 
+    /// Stop is done.
     fn took(&mut self, back: Back, rests: bool) {
         let Some(taking) = self.taking.take() else { return };
         self.rested = rests.then(Instant::now);
