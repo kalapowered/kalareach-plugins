@@ -393,7 +393,8 @@ pub fn panel(rows: &[String]) -> Option<Range<usize>> {
     let end = rows[..top].iter().rposition(|row| !row.trim().is_empty())? + 1;
     // It ends by saying how to close it, maybe over two rows of a narrow terminal.
     let hint = packed(&rows[end.saturating_sub(2)..end]);
-    let closes = ["esctocancel", "esctoclose", "esctogoback", "esctoexit"];
+    // The last one: something is half typed, and the question of a subagent stands above it.
+    let closes = ["esctocancel", "esctoclose", "esctogoback", "esctoexit", "esctodecline"];
     if !closes.iter().any(|words| hint.contains(words)) {
         return None;
     }
@@ -1250,6 +1251,14 @@ mod tests {
              enter to continue · esc to cancel\n{rule}\n❯\n{rule}\n  manual mode on"
         );
         assert_eq!(panel(&rows(&open)).map(|rows| rows.len()), Some(4));
+        let asks = format!(
+            "● STARTED\n{rule}\n Bash command · from the general-purpose agent\n touch made.txt\n \
+             Do you want to proceed?\n   1. Yes\n   2. No\n\n  Send or clear your message to \
+             answer · ctrl+s to stash · esc to decline\n\n{rule}\n❯\u{a0}I was ab\n{rule}\n  ⏸ manual \
+             mode on"
+        );
+        assert_eq!(panel(&rows(&asks)).map(|rows| rows.len()), Some(8));
+        assert!(!input(&rows(&asks)));
         // Where a dialog began can be told, unless it is too tall for the screen.
         let tall = rows("  and a part of it\n ❯ 1. Yes\n   2. No\n enter to confirm");
         assert!(!top_in_view(&tall));
