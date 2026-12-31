@@ -9,14 +9,13 @@ use crate::shown::{Turn, Wished};
 use crate::{drive, say, screen};
 use kr_plugin::api::Did;
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand, What, Why};
+use kr_plugin::buttons::{START, new_conversation, summarise, tap_again};
 use kr_plugin::time::{Duration, now};
 use kr_plugin::{no, spawn};
 use std::rc::Rc;
 
 /// The person's own commands and skills come after ours.
 const OWN: u32 = 20;
-/// The choice that begins a new conversation where there is one already.
-const NEW: &str = "new";
 /// A tap this soon after Ultracode has changed was meant for the button as it was before: the second
 /// of two taps, or one while somebody changed it at the desk.
 const JUST: Duration = Duration::from_secs(2);
@@ -61,16 +60,18 @@ impl Follow {
         }
         commands.push(self.mode_picker(1));
         commands.extend(self.ultracode_button(3));
-        // It stands where people swipe, and Claude Code itself clears without a question.
-        let does = match self.empty {
-            true => Does::Run,
-            false => {
-                let new = pick(NEW, "Start a new conversation", &self.new_leaves());
-                Does::Pick { choices: vec![new], now: None }
-            }
+        // Claude Code itself does both without a question.
+        let [new, compact] = match self.empty {
+            true => [
+                button("new", "New conversation", "/clear", Does::Run, 4),
+                button("compact", "Summarise", "/compact", Does::Run, 5),
+            ],
+            false => [
+                PaletteCommand { order: 4, ..new_conversation("/clear", &self.new_leaves()) },
+                PaletteCommand { order: 5, ..summarise("Claude") },
+            ],
         };
-        commands.push(button("new", "New conversation", "/clear", does, 4));
-        commands.push(button("compact", "Summarise", "/compact", Does::Run, 5));
+        commands.extend([new, compact]);
         commands.push(button("review", "Review changes", "/review", Does::Run, 6));
         // What they show is read on the phone: one prints it, the other opens it as a card.
         commands.push(button("context", "Context", "/context", Does::Run, 7));
@@ -189,8 +190,9 @@ impl Follow {
         let own = ["cmd/", "skill/"].iter().find_map(|id| command.strip_prefix(id));
         let typed = match command {
             // A phone may still show the button that asks nothing.
-            "new" if !self.empty && value != NEW => {
-                return wish.say(no(Why::NotNow, "Tap New conversation again."));
+            "new" | "compact" if !self.empty && value != START => {
+                let name = if command == "new" { "New conversation" } else { "Summarise" };
+                return wish.say(tap_again(name));
             }
             "new" => "/clear".to_owned(),
             "compact" => "/compact".to_owned(),

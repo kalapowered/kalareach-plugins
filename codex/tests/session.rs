@@ -819,6 +819,12 @@ fn a_new_conversation_asks_first_where_something_was_said() {
     assert_eq!(text, "Tap New conversation again.");
     let restarts = |codex: &mut Codex| codex.told().iter().any(|down| down["kind"] == "restart");
     assert!(!restarts(&mut codex));
+    let old = codex.kr.run("compact", None);
+    let Some(Did::No { text, .. }) = codex.kr.did(old) else { panic!() };
+    assert_eq!(text, "Tap Summarise again.");
+    codex.kr.run("compact", Some(START));
+    let (compacts, _) = codex.call("thread/compact/start");
+    codex.reply(&compacts, json!({}));
     codex.kr.run("new", Some(START));
     assert!(restarts(&mut codex));
     // Words that somebody has typed say it well enough.

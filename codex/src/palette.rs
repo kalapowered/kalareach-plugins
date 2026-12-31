@@ -5,7 +5,7 @@
 use crate::sandbox::{self, Missing};
 use crate::shared::{Refused, Shared};
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand};
-use kr_plugin::buttons::{button, fill, new_conversation, numbered};
+use kr_plugin::buttons::{button, fill, new_conversation, numbered, summarise};
 use serde_json::{Value, json};
 
 /// What there is to pick from, as the server listed it.
@@ -153,7 +153,10 @@ pub fn commands(
     let mode = settings["collaborationMode"]["mode"].as_str().unwrap_or("default");
     commands.push(setting(button("plan", "Plan mode", "/plan", "plan"), modes, Some(mode)));
     if !working {
-        commands.push(button("compact", "Summarise", "/compact", "compact"));
+        commands.push(match empty {
+            true => button("compact", "Summarise", "/compact", "compact"),
+            false => summarise("Codex"),
+        });
         commands.push(button("review", "Review changes", "/review", "review"));
         commands.push(button("init", "Set up AGENTS.md", "/init", "file"));
     }

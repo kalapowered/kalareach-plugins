@@ -27,24 +27,35 @@ pub fn choice(value: &str) -> Choice {
     Choice { id: value.to_owned(), name: value.to_owned(), detail: String::new() }
 }
 
-/// The choice of [`new_conversation`].
+/// The choice of a button that [`asks_first`].
 pub const START: &str = "start";
 
-/// "New conversation" where something was said in this one. It stands right above the message field,
-/// so one tap that went astray must not take the conversation away. `left`: how the person gets back
-/// to it.
-pub fn new_conversation(hint: &str, left: &str) -> PaletteCommand {
-    let start = Choice {
-        id: START.to_owned(),
-        name: "Start a new conversation".to_owned(),
-        detail: left.to_owned(),
-    };
-    pick("new", "New conversation", hint, "new", vec![start])
+/// The button with one choice, and so with a second tap: the row of buttons stands right above the
+/// message field, where one tap that went astray must not cost the person anything. `name` and
+/// `detail`: the choice, and what it does to the conversation.
+pub fn asks_first(button: PaletteCommand, name: &str, detail: &str) -> PaletteCommand {
+    let start = Choice { id: START.to_owned(), name: name.to_owned(), detail: detail.to_owned() };
+    PaletteCommand { does: Does::Pick { choices: vec![start], now: None }, ..button }
 }
 
 /// The answer to a tap on it that made no choice: that phone still shows the button of before.
-pub fn asks_first() -> Did {
-    no(Why::NotNow, "Tap New conversation again.")
+/// `name`: the button's.
+pub fn tap_again(name: &str) -> Did {
+    no(Why::NotNow, format!("Tap {name} again."))
+}
+
+/// "New conversation" where something was said in this one. `left`: how the person gets back to it.
+pub fn new_conversation(hint: &str, left: &str) -> PaletteCommand {
+    let new = button("new", "New conversation", hint, "new");
+    asks_first(new, "Start a new conversation", left)
+}
+
+/// "Summarise" where something was said. `program`: whose conversation it is.
+pub fn summarise(program: &str) -> PaletteCommand {
+    let detail =
+        format!("{program} goes on with a summary only. You can still read everything here.");
+    let summarise = button("compact", "Summarise", "/compact", "compact");
+    asks_first(summarise, "Summarise the conversation", &detail)
 }
 
 /// The buttons in the order they are given.

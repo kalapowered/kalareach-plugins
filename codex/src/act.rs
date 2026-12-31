@@ -8,7 +8,7 @@ use crate::shared::{Refused, Shared, Switching};
 use crate::{palette, sandbox, words};
 use kr_plugin::api::talk::{FileRef, Said, Why};
 use kr_plugin::api::{Did, On, Wish};
-use kr_plugin::buttons::{START, asks_first};
+use kr_plugin::buttons::{START, tap_again};
 use kr_plugin::sync::{Mutex, mpsc};
 use kr_plugin::time::{Duration, Instant, timeout};
 use kr_plugin::{Done, no, spawn};
@@ -230,8 +230,8 @@ impl Act<'_> {
     async fn slash(&self, command: &str) -> Did {
         // What is picked from a list is picked with its button.
         let button = match command {
-            "new" => return self.run(command, Some(START)).await,
-            "compact" | "review" | "init" => return self.run(command, None).await,
+            "new" | "compact" => return self.run(command, Some(START)).await,
+            "review" | "init" => return self.run(command, None).await,
             "quit" | "exit" => return self.quit().await,
             "stop" => return self.run("stop-background", None).await,
             "model" => "Model",
@@ -279,7 +279,9 @@ impl Act<'_> {
                 let input = vec![json!({ "type": "text", "text": INIT })];
                 queue::say(self.shared, said, input, false).await
             }
-            "new" if value != Some(START) && !self.shared.state().empty => asks_first(),
+            "new" | "compact" if value != Some(START) && !self.shared.state().empty => {
+                tap_again(if button == "new" { "New conversation" } else { "Summarise" })
+            }
             "new" => self.restart(None).await,
             "resume" => match value {
                 Some(other) => self.restart(Some(other.to_owned())).await,

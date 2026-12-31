@@ -465,6 +465,13 @@ fn a_new_conversation_asks_first_where_something_was_said() {
     let old = kr.run("new", None);
     let Some(Did::No { text, .. }) = kr.did(old) else { panic!() };
     assert_eq!((text.as_str(), begun(&server)), ("Tap New conversation again.", 0));
+    let summarised = "POST /api/session/ses_1/compact";
+    let old = kr.run("compact", None);
+    let Some(Did::No { text, .. }) = kr.did(old) else { panic!() };
+    assert_eq!(text, "Tap Summarise again.");
+    assert!(server.borrow_mut().take(summarised).is_empty());
+    kr.run("compact", Some(START));
+    assert_eq!(server.borrow_mut().take(summarised).len(), 1);
     kr.run("new", Some(START));
     assert_eq!(begun(&server), 1);
     // Words that somebody has typed say it well enough.

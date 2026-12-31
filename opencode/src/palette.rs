@@ -3,7 +3,7 @@
 //! The buttons while OpenCode is in front.
 
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand};
-use kr_plugin::buttons::{button, fill, new_conversation, numbered, pick};
+use kr_plugin::buttons::{button, fill, new_conversation, numbered, pick, summarise};
 use kr_plugin::text::line;
 use serde_json::Value;
 
@@ -165,7 +165,10 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
         return all;
     }
     if now.session.is_some() {
-        all.push(button("compact", "Summarise", "/compact", "compact"));
+        all.push(match now.empty {
+            true => button("compact", "Summarise", "/compact", "compact"),
+            false => summarise("OpenCode"),
+        });
     }
     for command in &catalog.commands {
         let Some(name) = command["name"].as_str() else { continue };

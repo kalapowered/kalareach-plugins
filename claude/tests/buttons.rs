@@ -6,6 +6,7 @@ mod support;
 
 use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
 use kr_plugin::api::{Did, Run, Wish};
+use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -295,7 +296,7 @@ fn conversations_begin_come_back_and_are_summarised() {
     scene.kr.until("an answer", |kr| kr.did(wish).is_some());
     let Some(Did::No { text, .. }) = scene.kr.did(wish) else { panic!("it began") };
     assert_eq!(text, "Tap New conversation again.");
-    let wish = run(&mut scene, "new", Some("new"));
+    let wish = run(&mut scene, "new", Some(START));
     scene.to("says: Say pear.");
     worked(&scene, wish);
     assert_eq!(says_first(&scene), None);
@@ -335,7 +336,17 @@ fn conversations_begin_come_back_and_are_summarised() {
     assert!(scene.kr.card.is_some());
     scene.kr.press("esc");
     scene.to("/compact");
+    let Some(Does::Pick { choices, .. }) = button(&scene, "compact").map(|button| button.does)
+    else {
+        panic!("it asks nothing")
+    };
+    let says = "Claude goes on with a summary only. You can still read everything here.";
+    assert_eq!((choices.len(), choices[0].detail.as_str()), (1, says));
     let wish = run(&mut scene, "compact", None);
+    scene.kr.until("an answer", |kr| kr.did(wish).is_some());
+    let Some(Did::No { text, .. }) = scene.kr.did(wish) else { panic!("it began") };
+    assert_eq!(text, "Tap Summarise again.");
+    let wish = run(&mut scene, "compact", Some(START));
     scene.to("done");
     worked(&scene, wish);
     short.extend(["ran", "note: Older messages were summarised to make room."]);
