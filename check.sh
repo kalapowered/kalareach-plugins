@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # What a change of the plugins has to pass: the format, the lints, what a module can't have
-# (clippy.toml), and the tests.
+# (clippy.toml), and the tests. One of those runs a small server in Python 3.
 #
 #   ./check.sh
 set -eu
