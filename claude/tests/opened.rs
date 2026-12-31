@@ -450,6 +450,24 @@ fn a_stop_that_is_left_to_kr_counts_like_any_other() {
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
+/// The turn began before that, and nothing has told the new instance of it yet.
+#[test]
+fn a_stop_right_after_an_update_counts_like_any_other() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.pass(Duration::from_secs(1));
+    kr.restart();
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(5));
+    assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().stopped, [0]);
+    desk.borrow_mut().stopped.clear();
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
 /// The first one did stop Claude, and that one still counts.
 #[test]
 fn a_second_stop_that_came_to_nothing_takes_nothing_from_the_first() {

@@ -456,8 +456,9 @@ impl Follow {
         if counts {
             self.stops += 1;
             self.screen.halts.set(self.stops);
-            // Also while only subagents work: what they report begins no turn then.
-            let works = self.working.is_some() || self.helped.is_some();
+            // Also while only subagents work: what they report begins no turn then. And for a turn
+            // that only the last instance knew.
+            let works = self.working.is_some() || self.left_working || self.helped.is_some();
             if works || !self.asks.is_empty() {
                 self.halts();
             }
