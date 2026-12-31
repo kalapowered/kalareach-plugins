@@ -4,9 +4,11 @@
 
 use crate::follow::Follow;
 use crate::history::made_in;
+use crate::items::Row;
+use crate::output::OUTPUT;
 use crate::{items, queue};
 use kr_plugin::api::Made;
-use kr_plugin::api::talk::{Ran, SessionState, TodoEntry, TodoState, What};
+use kr_plugin::api::talk::{SessionState, TodoEntry, TodoState, What};
 use kr_plugin::spawn;
 use kr_plugin::time::{Duration, Instant, now, timeout};
 use serde_json::Value;
@@ -16,8 +18,6 @@ use std::collections::HashSet;
 const FLUSH: Duration = Duration::from_millis(150);
 /// The most web apps that one terminal is watched for.
 const LINKS: usize = 32;
-/// The most of a command's output that is kept.
-const OUTPUT: usize = 256 * 1024;
 /// How much of an output that grows is looked through for addresses each time.
 const NEWEST: usize = 32 * 1024;
 /// The clock of files may be that much behind ours, in milliseconds. So long after a turn, what was
@@ -189,19 +189,17 @@ impl Follow {
     }
 
     /// The same with its rows, which are much work for a long output.
-    pub fn puts(&mut self, item: &Value, rows: Vec<(String, What)>) {
+    pub fn puts(&mut self, item: &Value, rows: Vec<Row>) {
         self.reviews(item);
         // What the reviewer was told to do, which the person didn't say.
         if self.reviewing && item["type"] == "userMessage" || self.takes(item) {
             return;
         }
-        for (id, what) in rows {
+        for Row { id, what, whole } in rows {
             // A message of ours keeps the id that it had while it waited in the queue.
             let id = ours(item).map_or(id, str::to_owned);
-            if let What::Ran(Ran { more: true, .. }) = what
-                && let Some(output) = item["aggregatedOutput"].as_str()
-            {
-                self.shared.keep_output(&id, output.to_owned());
+            if let Some(output) = whole {
+                self.shared.keep_output(&id, output);
             }
             self.cx.put(id, what);
         }

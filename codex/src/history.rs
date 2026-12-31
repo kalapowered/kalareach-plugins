@@ -5,7 +5,7 @@
 
 use crate::files;
 use crate::follow::{Follow, News};
-use crate::items;
+use crate::items::{self, Row};
 use crate::queue;
 use crate::shared::{OUTPUTS, Refused, Shared};
 use kr_plugin::api::Made;
@@ -54,7 +54,7 @@ pub struct Listed {
     began: Option<u64>,
     pub item: Value,
     /// What the conversation shows of it, once it is drawn.
-    rows: Vec<(String, What)>,
+    rows: Vec<Row>,
 }
 
 impl Listed {
@@ -213,10 +213,10 @@ impl Follow {
     }
 
     /// Whether the conversation has this item of Codex's.
-    fn holds(&self, item: &Value, rows: &[(String, What)]) -> bool {
+    fn holds(&self, item: &Value, rows: &[Row]) -> bool {
         match item["clientId"].as_str().filter(|id| id.starts_with("kr-")) {
             Some(ours) => self.cx.has(ours),
-            None => rows.iter().any(|(id, _)| self.cx.has(id)),
+            None => rows.iter().any(|row| self.cx.has(&row.id)),
         }
     }
 }
@@ -231,10 +231,16 @@ fn draw<'a>(newest_first: impl Iterator<Item = &'a mut Listed>, folder: &str, ou
     for Listed { item, rows, .. } in newest_first {
         let done = done(item);
         *rows = items::shown(item, done, folder);
-        if done && item["aggregatedOutput"].is_string() {
+        for row in rows.iter_mut().rev().filter(|row| row.whole.is_some()) {
             match outputs.checked_sub(1) {
                 Some(left) => *outputs = left,
-                None => item["aggregatedOutput"] = Value::Null,
+                None => row.whole = None,
+            }
+        }
+        // The rows have what is shown of these.
+        for key in ["aggregatedOutput", "result"] {
+            if let Some(text) = item.get_mut(key).filter(|_| done) {
+                *text = Value::Null;
             }
         }
     }

@@ -478,6 +478,97 @@ fn a_long_history_of_many_files_comes_in_as_far_as_it_fits() {
     assert!(codex.said().iter().any(|text| text.starts_with("Older messages")));
 }
 
+/// Lines with their numbers, more than a row carries.
+fn long(what: &str) -> String {
+    (0..200).map(|number| format!("{what} {number}\n")).collect()
+}
+
+/// An item of each kind that has an output, each with a long one, and the row that shows it.
+fn with_long_outputs(end: &str) -> [(Value, String, String); 4] {
+    let (ran, gone) = (long("ran"), long("gone"));
+    let deletes = |number: usize| {
+        json!({ "path": format!("/w/{number}.txt"), "kind": { "type": "delete" },
+            "diff": if number == 1 { &gone } else { "short\n" } })
+    };
+    let (command, files) = (format!("c{end}"), format!("f{end}"));
+    let (tool, bad) = (format!("m{end}"), format!("n{end}"));
+    let given = [long("first"), long("second")];
+    let parts = given.each_ref().map(|text| json!({ "type": "text", "text": text }));
+    [
+        (
+            json!({ "type": "commandExecution", "id": command, "command": "make", "cwd": "/w",
+                "status": "completed", "exitCode": 0, "aggregatedOutput": ran }),
+            command,
+            ran,
+        ),
+        (
+            json!({ "type": "fileChange", "id": files, "status": "completed",
+                "changes": [deletes(0), deletes(1)] }),
+            format!("{files}/1"),
+            gone,
+        ),
+        (
+            json!({ "type": "mcpToolCall", "id": tool, "server": "docs", "tool": "search",
+                "status": "completed", "result": { "content": parts } }),
+            tool,
+            given.join("\n"),
+        ),
+        (
+            json!({ "type": "mcpToolCall", "id": bad, "server": "docs", "tool": "search",
+                "status": "failed", "error": { "message": long("wrong") } }),
+            bad,
+            long("wrong"),
+        ),
+    ]
+}
+
+/// What "Show all" of this row gives.
+fn all_of(kr: &mut Kr, row: &str) -> Option<String> {
+    let more = matches!(kr.item(row), Some(What::Ran(ran)) if ran.more);
+    assert!(more, "{row}: {:?}", kr.item(row));
+    let wish = kr.wish(Wish::Output { item: row.to_owned() });
+    kr.pass(Duration::from_millis(50));
+    match kr.did(wish) {
+        Some(Did::Text { text }) => Some(text.clone()),
+        Some(Did::No { .. }) => None,
+        other => panic!("{row}: {other:?}"),
+    }
+}
+
+#[test]
+fn every_row_that_shows_only_the_end_gives_all_of_it() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    for (item, row, whole) in with_long_outputs("") {
+        codex.item("item/completed", "t1", item);
+        assert_eq!(all_of(&mut codex.kr, &row).as_ref(), Some(&whole), "{row}");
+    }
+    // A file can have any size.
+    let huge = "0123456789abcdef\n".repeat(100_000);
+    let change = json!({ "path": "/w/huge", "kind": { "type": "delete" }, "diff": huge });
+    let item = json!({ "type": "fileChange", "id": "h", "status": "completed",
+        "changes": [change] });
+    codex.item("item/completed", "t1", item);
+    let all = all_of(&mut codex.kr, "h/0").expect("its end");
+    assert_eq!(all.len(), 256 * 1024);
+    assert!(huge.ends_with(&all));
+}
+
+#[test]
+fn a_conversation_read_back_gives_the_newest_outputs_whole() {
+    let mut codex = Codex::new();
+    codex.hello(json!([]));
+    let all: Vec<_> = (0..25).flat_map(|turn| with_long_outputs(&turn.to_string())).collect();
+    let more = with_long_outputs("-new");
+    let entry = |(item, ..): &(Value, String, String)| json!({ "turnId": "t1", "item": item });
+    codex.history(all.iter().chain(&more).map(entry).collect());
+    codex.kr.until("the history is in", |kr| kr.item("n-new").is_some());
+    for (at, (_, row, whole)) in all.iter().chain(&more).enumerate() {
+        let kept = (at >= more.len()).then_some(whole);
+        assert_eq!(all_of(&mut codex.kr, row).as_ref(), kept, "{row}: a hundred are kept");
+    }
+}
+
 #[test]
 fn a_history_that_never_comes_is_no_new_conversation() {
     let mut codex = Codex::opened();

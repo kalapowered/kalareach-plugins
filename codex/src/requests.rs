@@ -82,7 +82,7 @@ impl Follow {
     pub fn answered_in_passing(&mut self, item: &Value) {
         let Some(text) = item["content"][0]["text"].as_str() else { return };
         let words = items::shown(item, true, &self.folder).into_iter().next();
-        let Some((_, What::Said(Said { text: words, .. }))) = words else { return };
+        let Some(What::Said(Said { text: words, .. })) = words.map(|row| row.what) else { return };
         for question in asks::answered_ids(text) {
             if let Some(ask) = self.asks.remove(&format!("q:{question}")) {
                 let result = json!({ "answers": { "0": { "answers": [words] } } });

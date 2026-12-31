@@ -14,10 +14,20 @@ const TITLE: usize = 120;
 /// What a person's answer to a question of Codex's looks like in the conversation on the wire.
 const REPLY: &str = "<send_user_message_question_reply>";
 
+/// One of the items that show one of Codex's.
+#[derive(Debug)]
+pub struct Row {
+    pub id: String,
+    pub what: What,
+    /// All of its output, where the row carries only the end.
+    pub whole: Option<String>,
+}
+
 /// The items that show one of Codex's. Nothing for those that a person needn't see.
-pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
+pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<Row> {
     let Some(id) = item["id"].as_str() else { return Vec::new() };
     let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+    let row = |(what, whole)| vec![Row { id: id.to_owned(), what, whole }];
     let what = match item["type"].as_str().unwrap_or_default() {
         "userMessage" => said(item),
         "agentMessage" => {
@@ -29,7 +39,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
             (!text.trim().is_empty()).then_some(What::Thought { text })
         }
         "plan" => Some(What::Plan { text: text("text") }),
-        "commandExecution" => Some(command(item, folder)),
+        "commandExecution" => return row(command(item, folder)),
         "fileChange" => return changes(id, item, folder),
         "mcpToolCall" => {
             let title = format!("{}: {}", text("server"), text("tool"));
@@ -42,11 +52,11 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 },
                 str::to_owned,
             );
-            Some(tool("", title, detail, state(&item["status"]), &output, item))
+            return row(tool("", title, detail, state(&item["status"]), &output, item));
         }
         "dynamicToolCall" => {
             let (title, detail) = (text("tool"), brief(&item["arguments"]));
-            Some(tool("", title, detail, state(&item["status"]), "", item))
+            return row(tool("", title, detail, state(&item["status"]), "", item));
         }
         "webSearch" => {
             let query = item["query"].as_str().filter(|query| !query.is_empty());
@@ -55,7 +65,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 |query| format!("Search the web: {query}"),
             );
             let state = if done { RunState::Good } else { RunState::Running };
-            Some(tool("web", title, String::new(), state, "", item))
+            return row(tool("web", title, String::new(), state, "", item));
         }
         "imageView" => Some(What::File { file: file_ref(text("path")) }),
         "imageGeneration" => {
@@ -70,7 +80,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 _ => RunState::Good,
             };
             let title = format!("Helper {name}: {kind}");
-            Some(tool("", title, String::new(), state, "", item))
+            return row(tool("", title, String::new(), state, "", item));
         }
         "collabAgentToolCall" => {
             let title = match text("tool").as_str() {
@@ -81,7 +91,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
                 _ => "Work with a helper",
             };
             let detail = text("prompt");
-            Some(tool("", title.to_owned(), detail, state(&item["status"]), "", item))
+            return row(tool("", title.to_owned(), detail, state(&item["status"]), "", item));
         }
         "contextCompaction" => done.then(|| What::Note {
             text: "Codex summarised the conversation to make room.".into(),
@@ -92,7 +102,7 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<(String, What)> {
         }
         _ => None,
     };
-    what.map(|what| (id.to_owned(), what)).into_iter().collect()
+    what.map(|what| row((what, None))).unwrap_or_default()
 }
 
 fn strings(list: &Value) -> Vec<String> {
@@ -135,6 +145,7 @@ fn state(status: &Value) -> RunState {
     }
 }
 
+/// The row of a tool, and all of its output where the row carries only the end.
 fn tool(
     icon: &str,
     title: String,
@@ -142,19 +153,20 @@ fn tool(
     state: RunState,
     output: &str,
     item: &Value,
-) -> What {
-    let (output, more) = output::end(output);
-    What::Ran(Ran {
+) -> (What, Option<String>) {
+    let (output, whole) = output::end(output);
+    let ran = Ran {
         title,
         detail,
         state,
         output,
-        more,
+        more: whole.is_some(),
         exit: None,
         took: item["durationMs"].as_u64(),
         folder: None,
         icon: icon.to_owned(),
-    })
+    };
+    (What::Ran(ran), whole)
 }
 
 /// The arguments of a tool on one short line.
@@ -170,7 +182,7 @@ fn brief(arguments: &Value) -> String {
     }
 }
 
-fn command(item: &Value, folder: &str) -> What {
+fn command(item: &Value, folder: &str) -> (What, Option<String>) {
     let line = item["command"].as_str().unwrap_or_default();
     let line = unwrapped(line);
     let exit = item["exitCode"].as_i64().map(|exit| exit as i32);
@@ -178,23 +190,24 @@ fn command(item: &Value, folder: &str) -> What {
         (RunState::Good, Some(exit)) if exit != 0 => RunState::Failed,
         (state, _) => state,
     };
-    let (output, more) = output::end(item["aggregatedOutput"].as_str().unwrap_or_default());
+    let (output, whole) = output::end(item["aggregatedOutput"].as_str().unwrap_or_default());
     let (icon, (title, detail)) = match explored(&item["commandActions"]) {
         Some((icon, explored)) => (icon, (explored, line)),
         None => ("command", headline(&line)),
     };
     let cwd = item["cwd"].as_str().filter(|cwd| *cwd != folder);
-    What::Ran(Ran {
+    let ran = Ran {
         title,
         detail,
         state,
         output,
-        more,
+        more: whole.is_some(),
         exit,
         took: item["durationMs"].as_u64(),
         folder: cwd.map(str::to_owned),
         icon: icon.to_owned(),
-    })
+    };
+    (What::Ran(ran), whole)
 }
 
 /// The first line of a command, which titles its row, and what the opened row shows: the lines
@@ -283,7 +296,7 @@ pub fn in_shell(line: &str) -> Option<(String, String)> {
         .then(|| (name.to_owned(), script.clone()))
 }
 
-fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
+fn changes(id: &str, item: &Value, folder: &str) -> Vec<Row> {
     let status = state(&item["status"]);
     let changes = item["changes"].as_array().into_iter().flatten().enumerate();
     changes
@@ -291,10 +304,10 @@ fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
             let path = change["path"].as_str()?;
             let id = format!("{id}/{number}");
             let kind = change["kind"]["type"].as_str().unwrap_or_default();
-            let what = if status == RunState::Good && kind != "delete" {
+            let (what, whole) = if status == RunState::Good && kind != "delete" {
                 let (diff, added, removed) = unified(kind, change["diff"].as_str()?);
                 let created = kind == "add";
-                What::Edited { file: file_ref(path), created, added, removed, diff }
+                (What::Edited { file: file_ref(path), created, added, removed, diff }, None)
             } else {
                 let name =
                     path.strip_prefix(folder).map_or(path, |p| p.trim_start_matches(['/', '\\']));
@@ -304,7 +317,7 @@ fn changes(id: &str, item: &Value, folder: &str) -> Vec<(String, What)> {
                 let title = format!("{does} {name}");
                 tool("edit", title, String::new(), status, gone.unwrap_or_default(), item)
             };
-            Some((id, what))
+            Some(Row { id, what, whole })
         })
         .collect()
 }
@@ -437,9 +450,8 @@ PY"#;
             "aggregatedOutput": "x\n",
         });
         let shown = shown(&item, true, "/w");
-        let [(id, What::Ran(Ran { title, detail, state, folder, icon, .. }))] = &shown[..] else {
-            panic!("{shown:?}");
-        };
+        let [Row { id, what: What::Ran(ran), .. }] = &shown[..] else { panic!("{shown:?}") };
+        let Ran { title, detail, state, folder, icon, .. } = ran;
         assert_eq!(icon, "file");
         assert_eq!((id.as_str(), title.as_str(), detail.as_str()), ("c1", "Read a.rs", "cat a.rs"));
         assert_eq!((*state, folder), (RunState::Failed, &None));
@@ -451,7 +463,7 @@ PY"#;
             let change =
                 json!({ "path": "/w/five.txt", "kind": { "type": "delete" }, "diff": "5" });
             let item = json!({ "type": "fileChange", "status": status, "changes": [change] });
-            let What::Ran(ran) = changes("f", &item, "/w").remove(0).1 else { panic!() };
+            let What::Ran(ran) = changes("f", &item, "/w").remove(0).what else { panic!() };
             (ran.title, ran.output)
         };
         assert_eq!(shown("completed"), ("Delete five.txt".into(), "5".into()));
@@ -466,7 +478,7 @@ PY"#;
                 "cwd": "/w", "commandActions": [], "aggregatedOutput": "",
             });
             match &shown(&item, true, "/w")[..] {
-                [(_, What::Ran(Ran { state, .. }))] => *state,
+                [Row { what: What::Ran(Ran { state, .. }), .. }] => *state,
                 other => panic!("{other:?}"),
             }
         };
@@ -481,7 +493,7 @@ PY"#;
         );
         let item = json!({ "id": "u", "type": "userMessage", "content": [{ "type": "text", "text": text }] });
         assert_eq!(
-            shown(&item, true, "/")[0].1,
+            shown(&item, true, "/")[0].what,
             What::Said(Said { text: "Pear".into(), files: Vec::new() })
         );
     }

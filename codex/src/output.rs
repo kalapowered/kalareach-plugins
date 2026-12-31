@@ -5,7 +5,9 @@
 
 use kr_plugin::text::end_of;
 
-/// How much of an output a row carries. The rest is one tap away.
+/// The most of an output that is kept.
+pub const OUTPUT: usize = 256 * 1024;
+/// How much of it a row carries. The rest is one tap away.
 const LINES: usize = 40;
 const BYTES: usize = 6000;
 /// So much of the end is looked at, the second only where the first gives too little: a line can be
@@ -13,15 +15,15 @@ const BYTES: usize = 6000;
 /// more of it comes, and an old conversation has hundreds of them.
 const LOOKED_AT: [usize; 2] = [8 * 1024, 32 * 1024];
 
-/// The last lines of an output, and whether there is more before them.
-pub fn end(raw: &str) -> (String, bool) {
+/// The last lines of an output, and all of it that is kept if there is more before them.
+pub fn end(raw: &str) -> (String, Option<String>) {
     let [first, most] = LOOKED_AT;
-    let (output, more, full) = end_within(raw, first);
-    if full || raw.len() <= first {
-        return (output, more);
+    let (mut output, mut more, full) = end_within(raw, first);
+    if !full && raw.len() > first {
+        (output, more, _) = end_within(raw, most);
     }
-    let (output, more, _) = end_within(raw, most);
-    (output, more)
+    let kept = raw.ceil_char_boundary(raw.len().saturating_sub(OUTPUT));
+    (output, more.then(|| raw[kept..].to_owned()))
 }
 
 /// The same from so many bytes of it, and whether they gave as much as a row carries.
@@ -281,13 +283,13 @@ mod tests {
     #[test]
     fn keeps_the_end_of_a_long_output() {
         let output: String = (1..=100).map(|line| format!("{line}\n")).collect();
-        let (kept, more) = end(&output);
-        assert!(more);
+        let (kept, whole) = end(&output);
+        assert_eq!(whole, Some(output));
         assert_eq!(kept.lines().count(), LINES);
         assert!(kept.ends_with("100"));
-        assert_eq!(end("a\nb\n"), ("a\nb".into(), false));
+        assert_eq!(end("a\nb\n"), ("a\nb".into(), None));
         // A bar that was drawn anew ten thousand times is one line.
         let bar: String = (0..10_000).map(|step| format!("\r{step} of 10000")).collect();
-        assert_eq!(end(&bar), ("9999 of 10000".into(), true));
+        assert_eq!(end(&bar), ("9999 of 10000".into(), Some(bar)));
     }
 }
