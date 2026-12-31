@@ -13,6 +13,18 @@ offer = false
 quit = 'q'
 
 [[button]]
+id = 'page-down'
+name = 'Page down'
+hint = 'Space'
+keys = '<space>'
+
+[[button]]
+id = 'page-up'
+name = 'Page up'
+hint = 'b'
+keys = 'b'
+
+[[button]]
 id = 'search'
 name = 'Search'
 hint = '/'
@@ -31,18 +43,6 @@ id = 'previous'
 name = 'Previous match'
 hint = 'N'
 keys = 'N'
-
-[[button]]
-id = 'page-down'
-name = 'Page down'
-hint = 'Space'
-keys = '<space>'
-
-[[button]]
-id = 'page-up'
-name = 'Page up'
-hint = 'b'
-keys = 'b'
 
 [[button]]
 id = 'end'
