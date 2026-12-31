@@ -28,6 +28,8 @@ pub struct Entry {
     pub output_at: Option<u64>,
     /// The words and files of a message of a phone's, as the phone sent them.
     pub phone: Option<(String, Vec<String>)>,
+    /// Words that Claude has for the person now, wherever they are.
+    pub notifies: bool,
 }
 
 /// A message from a phone that was typed and that Claude Code hasn't written down yet.
@@ -743,6 +745,10 @@ impl Reading {
                 out.push(entry(id, at, What::Plan { text }));
             }
             _ if tools::hidden(name) || self.writes_a_plan(input) => {}
+            tools::NOTIFIES => {
+                let what = What::Wrote { text: tools::notifies(input), writing: false };
+                out.push(Entry { notifies: true, ..entry(id, at, what) });
+            }
             _ => {
                 let (title, detail) = self.title(name, input);
                 let icon = tools::icon(name);
@@ -796,7 +802,7 @@ impl Reading {
                     out.push(entry(id, at, What::Plan { text: text.to_owned() }));
                 }
             }
-            "TodoWrite" | "TaskUpdate" => {}
+            "TodoWrite" | "TaskUpdate" | tools::NOTIFIES => {}
             name if tools::hidden(name) || self.writes_a_plan(&call.input) => {}
             name => {
                 if !failed && let Some(edited) = tools::edited(name, tool) {
@@ -1121,7 +1127,8 @@ impl Reading {
 }
 
 fn entry(id: &str, at: u64, what: What) -> Entry {
-    Entry { id: id.to_owned(), at, what, waits: false, output_at: None, phone: None }
+    let id = id.to_owned();
+    Entry { id, at, what, waits: false, output_at: None, phone: None, notifies: false }
 }
 
 fn said(id: &str, at: u64, text: String, waits: bool) -> Entry {

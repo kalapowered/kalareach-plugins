@@ -12,6 +12,14 @@ use serde_json::Value;
 /// The most of a diff that goes with an item or an ask.
 const DIFF: usize = 16 * 1024;
 
+/// The tool with which Claude says something to a person who isn't there.
+pub const NOTIFIES: &str = "PushNotification";
+
+/// What Claude says with it.
+pub fn notifies(input: &Value) -> String {
+    input["message"].as_str().unwrap_or_default().trim().to_owned()
+}
+
 /// Tools that are Claude Code's own business and no news to anybody.
 pub fn hidden(name: &str) -> bool {
     matches!(
@@ -70,7 +78,7 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
             (format!("Listen to {}", line(address)), String::new())
         }
         "TaskStop" => ("Stop what runs in the background".to_owned(), String::new()),
-        "PushNotification" => (format!("Notification: {}", line(field("message"))), String::new()),
+        NOTIFIES => (format!("Notification: {}", line(field("message"))), String::new()),
         "Workflow" => (format!("Workflow: {}", line(workflow(input))), String::new()),
         _ => match mcp(name) {
             Some((server, tool)) => (format!("{server}: {tool}"), String::new()),

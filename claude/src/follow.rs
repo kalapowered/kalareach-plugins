@@ -1030,6 +1030,11 @@ impl Follow {
             }
             "PreToolUse" => {
                 // A subagent may go on in the background after Claude Code has finished.
+                if agent.is_some() && tool == tools::NOTIFIES {
+                    // What a subagent does isn't in the transcript that we read.
+                    let call = event["tool_use_id"].as_str().unwrap_or_default();
+                    self.cx.notify(call, tools::notifies(&event["tool_input"]), Some(now()));
+                }
                 if agent.is_none() {
                     self.work();
                     if !tools::hidden(&tool) {
@@ -2216,7 +2221,10 @@ impl Follow {
             said.text = words.to_owned();
         }
         let at = if entry.at == 0 { now() } else { entry.at };
-        self.cx.put_at(entry.id, what, at);
+        match what {
+            What::Wrote { text, .. } if entry.notifies => self.cx.notify(entry.id, text, Some(at)),
+            what => self.cx.put_at(entry.id, what, at),
+        }
     }
 
     /// Keeps what the next instance needs, if anything of it changed.

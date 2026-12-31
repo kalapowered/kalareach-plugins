@@ -183,3 +183,39 @@ fn the_line_below_the_name_is_what_claude_does_and_not_its_subagents() {
     hook(&mut kr, FRONT, "PreToolUse", step);
     assert_eq!(kr.shows.line.as_deref(), Some("Make the shop"));
 }
+
+/// The same whoever says it. What Claude says is in its transcript, a subagent's words aren't.
+#[test]
+fn what_claude_has_to_say_to_the_person_rings_and_stands_in_the_conversation() {
+    let mut kr = kr(|_| {});
+    kr.files.insert(transcript(FRONT), Vec::new());
+    writes_down(&mut kr, FRONT, &json!({ "name": "Tests", "status": "busy" }));
+    hook(&mut kr, FRONT, "SessionStart", json!({ "source": "startup" }));
+    hook(&mut kr, FRONT, "UserPromptSubmit", json!({ "prompt": "Make it" }));
+    let call = |id: &str, words: &str| {
+        json!({ "tool_name": "PushNotification", "tool_use_id": id,
+            "tool_input": { "message": words, "status": "proactive" } })
+    };
+    hook(&mut kr, FRONT, "PreToolUse", call("t1", "The build is done."));
+    let input = json!({ "message": "The build is done.", "status": "proactive" });
+    let uses =
+        json!({ "type": "tool_use", "id": "t1", "name": "PushNotification", "input": input });
+    let gives = json!({ "type": "tool_result", "tool_use_id": "t1", "content": "Sent." });
+    let lines = [
+        json!({ "type": "assistant", "uuid": "a", "message": { "content": [uses] } }),
+        json!({ "type": "user", "uuid": "b", "message": { "content": [gives] } }),
+    ];
+    kr.append(&transcript(FRONT), lines.map(|line| format!("{line}\n")).concat());
+    kr.pass(Duration::from_secs(2));
+    let mut other = call("t2", "The till is empty.");
+    other["agent_id"] = "a1".into();
+    hook(&mut kr, FRONT, "PreToolUse", other);
+    let words = ["The build is done.", "The till is empty."];
+    assert_eq!(kr.notified, words);
+    let wrote = kr.items.iter().filter_map(|(_, what)| match what {
+        What::Wrote { text, .. } => Some(text.as_str()),
+        What::Ran(ran) => panic!("{ran:?}"),
+        _ => None,
+    });
+    assert_eq!(wrote.collect::<Vec<_>>(), words);
+}
