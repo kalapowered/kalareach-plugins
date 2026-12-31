@@ -137,9 +137,16 @@ fn helper_asks(rows: &[String]) -> Option<String> {
 /// and whether the message can be put aside: one can be at a time.
 fn over_draft(mut rows: Vec<String>) -> Option<(Vec<String>, bool)> {
     let at = rows.iter().rposition(|row| row.trim_start().starts_with("Send or clear your"))?;
-    let words = rows.split_off(at).join(" ");
-    let words: Vec<_> = words.split_whitespace().collect();
-    let can_go = words.join(" ").contains("ctrl+s to stash");
+    let words = rows[at..].join(" ");
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A command can say some of this too, but there the choices follow.
+    if !words.starts_with("Send or clear your message to answer")
+        || !words.ends_with("esc to decline")
+    {
+        return None;
+    }
+    let can_go = words.contains("ctrl+s to stash");
+    rows.truncate(at);
     let says = match can_go {
         true => " A half-typed message is in the way. Enter puts it aside, Esc says no.",
         false => " A half-typed message is in the way. Answer at the computer. Esc says no.",
