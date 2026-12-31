@@ -62,7 +62,7 @@ impl Follow {
         spawn(async move {
             let did = match screen.turn_for(&wish).await {
                 Some(screen) => say::code(&screen, &code).await,
-                None => no(Why::NotNow, "Claude Code is busy. Try again."),
+                None => screen.no_turn(),
             };
             wish.say(did);
         });

@@ -27,6 +27,11 @@ struct Desk {
     held: String,
     row: usize,
     aside: String,
+    /// It doesn't follow the keys that lead back.
+    stays: bool,
+    /// It follows Enter late, and until then the list is gone from the screen.
+    half: bool,
+    entered: bool,
     /// What each of them was told, and which was stopped.
     told: Vec<(usize, String)>,
     stopped: Vec<usize>,
@@ -34,12 +39,16 @@ struct Desk {
 
 impl Desk {
     fn key(&mut self, bytes: &[u8]) {
+        if self.stays {
+            return assert!(matches!(bytes, b"\x1b[A" | b"\x1b[B" | b"\r"), "{bytes:?} went in");
+        }
         let rows = self.held.lines().count().max(1);
         match (bytes, self.cursor) {
             (b"\x1b[B", None) if self.row + 1 < rows => self.row += 1,
             (b"\x1b[B", None) => self.cursor = Some(0),
             (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(LIST.len() - 1)),
             (b"\x1b[A", Some(at)) => self.cursor = at.checked_sub(1),
+            (b"\r", Some(_)) if self.half => self.entered = true,
             (b"\r", Some(at)) => self.opened = at,
             (b"\r", None) => {
                 self.told.push((self.opened, std::mem::take(&mut self.held)));
@@ -75,7 +84,8 @@ impl Desk {
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
         let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}\n");
-        for (at, name) in LIST.iter().enumerate() {
+        let list = if self.half && self.entered { &[][..] } else { &LIST[..] };
+        for (at, name) in list.iter().enumerate() {
             let cursor = if self.cursor == Some(at) { '❯' } else { ' ' };
             let sign = if self.opened == at { '●' } else { '◯' };
             text += &format!("\n{cursor} {sign} {name}");
@@ -139,4 +149,36 @@ fn a_stop_ends_what_claude_does_and_no_subagent() {
         assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
         assert_eq!(desk.borrow().stopped, [0], "{opened} {cursor:?}");
     }
+}
+
+/// Then nothing at all goes in, and the phone says so and keeps the words.
+#[test]
+fn where_the_subagent_stays_on_the_screen_nothing_is_typed() {
+    for cursor in [None, Some(0), Some(1)] {
+        let stuck = Desk { opened: 1, cursor, stays: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(stuck);
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        let said = kr.say("Say hello.");
+        kr.pass(Duration::from_secs(30));
+        let stop = kr.stop();
+        kr.pass(Duration::from_secs(30));
+        for wish in [said, stop] {
+            let Some(Did::No { text, .. }) = kr.did(wish) else { panic!("{:?}", kr.did(wish)) };
+            assert!(text.ends_with("a subagent is open in Terminal. Choose \"main\" there first."));
+        }
+        assert!(desk.borrow().told.is_empty() && desk.borrow().stopped.is_empty());
+    }
+}
+
+#[test]
+fn a_picture_that_is_half_drawn_is_no_way_back() {
+    let (mut kr, desk) = at_the_desk(Desk { opened: 1, half: true, ..Desk::default() });
+    kr.say("Say hello.");
+    kr.pass(Duration::from_secs(1));
+    assert!(desk.borrow().entered && desk.borrow().held.is_empty());
+    // Now it has followed.
+    (desk.borrow_mut().half, desk.borrow_mut().opened) = (false, 0);
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(3));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
 }

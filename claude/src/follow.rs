@@ -1777,7 +1777,7 @@ impl Follow {
                     }
                     None => no(Why::Gone, "Claude Code isn't there any more."),
                 },
-                None => no(Why::NotNow, "Claude Code is busy. Try again."),
+                None => screen.no_turn(),
             };
             wish.say(did);
         });

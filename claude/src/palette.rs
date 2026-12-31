@@ -237,7 +237,7 @@ impl Follow {
                     }
                     None => no(Why::Gone, "Claude Code isn't there any more."),
                 },
-                None => no(Why::NotNow, "Claude Code is busy. Try again."),
+                None => screen.no_turn(),
             };
             if let Some(me) = me.upgrade() {
                 let changed = match did {
@@ -324,7 +324,7 @@ impl Follow {
         let (me, screen) = (self.me.clone(), self.screen.clone());
         spawn(async move {
             let Some(turn) = screen.turn_for(&wish).await.map(Rc::new) else {
-                return wish.say(no(Why::NotNow, "Claude Code is busy. Try again."));
+                return wish.say(screen.no_turn());
             };
             wish.say(match work(turn, how).await {
                 Some(changed) => {

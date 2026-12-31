@@ -3,9 +3,11 @@
 //! The screen of Claude Code as it is now, and its keyboard.
 
 use crate::limit::Menu;
-use crate::{pane, say, screen};
+use crate::screen::{self, Agents};
+use crate::{pane, say};
 use kr_plugin::api::Did;
 pub use kr_plugin::api::On;
+use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Desk, Not, Only, Os, Type, Typed};
 use kr_plugin::sync::{Mutex, OwnedMutexGuard, watch};
 use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
@@ -30,7 +32,7 @@ const STOPS: Duration = Duration::from_millis(500);
 const DRAWS: u64 = 250;
 /// The same where a key costs money if the screen shows less than what was typed.
 const QUIET: Duration = Duration::from_secs(2);
-/// How many keys may lead back from one of the agents: there can be many, and a long draft.
+/// How many keys may lead back from one of the agents: there can be many.
 const STEPS: usize = 60;
 /// How long Down may take to leave the prompt, if it stands in the last row of what is there.
 const ROW: Duration = Duration::from_millis(400);
@@ -171,7 +173,23 @@ impl Screen {
         self.typing.try_lock().is_err()
     }
 
-    /// Waits until nothing else types. None if that takes too long.
+    /// Somebody at the desk looks into an agent of Claude Code's. What is typed there goes to that
+    /// one, and Esc stops it.
+    pub fn is_in_agent(&self) -> bool {
+        in_agent(&self.rows())
+    }
+
+    /// Why a person's wish got no turn, and so nothing of it was typed.
+    pub fn no_turn(&self) -> Did {
+        let why = match self.is_in_agent() {
+            true => "Not sent: a subagent is open in Terminal. Choose \"main\" there first.",
+            false => "Claude Code is busy. Try again.",
+        };
+        Did::No { why: Why::NotNow, text: why.to_owned() }
+    }
+
+    /// Waits until nothing else types. None if that takes too long, or if an agent stays open on the
+    /// screen.
     pub async fn turn(&self, on: On) -> Option<Turn> {
         self.turn_by(on, None).await
     }
@@ -234,17 +252,43 @@ impl Turn {
     async fn leaves_agents(&self) -> bool {
         // In front of a dialog these keys mean something else.
         let at = |rows: &[String]| screen::agents(rows).filter(|_| screen::input(rows));
+        // Its name stands in the rule above the prompt. A picture that is only half drawn can lack
+        // the list for a moment, but then that name is still there.
+        let mut name = None;
+        let mut downs = 0;
         for _ in 0..STEPS {
-            let Some(seen) = at(&self.rows()) else { return true };
+            let rows = self.rows();
+            let seen = at(&rows).unwrap_or(Agents { opened: false, cursor: None });
+            if seen.opened {
+                name = screen::above(&rows).map(str::to_owned);
+            }
             let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
-                (false, None) => return true,
+                (false, None) => {
+                    let left = |rows: &[String]| {
+                        name.is_none() || !in_agent(rows) && screen::above(rows) != name.as_deref()
+                    };
+                    return self.until(say::DRAW, left).await;
+                }
                 // Down leads out of the prompt, from the last row of what stands in it.
-                (true, None) => (b"\x1b[B", ROW),
+                (true, None) => {
+                    let held = screen::box_of(&rows).map_or(1, |(top, bottom)| bottom - top - 1);
+                    downs += 1;
+                    if downs > held + 1 {
+                        return false;
+                    }
+                    (b"\x1b[B", ROW)
+                }
                 (true, Some(0)) => (b"\r", say::DRAW),
                 (_, Some(_)) => (b"\x1b[A", say::DRAW),
             };
             let same = |rows: &[String]| at(rows) == Some(seen);
-            if self.press_on(key, same).await.is_err() {
+            // The phone hears of it in time, and nothing goes in after that.
+            if self.by.is_some_and(|by| Instant::now() + SPARE > by) {
+                return false;
+            }
+            // The only keys that may go in there.
+            let typed = self.type_anywhere(key, &Type::default(), same).await;
+            if typed != Typed::Read {
                 return false;
             }
             let follows = self.until(most, |rows| !same(rows)).await;
@@ -382,7 +426,18 @@ impl Turn {
     /// Types it in a moment in which the screen shows all that somebody has typed at the desk: what
     /// was looked at would be something else otherwise. And only for the very picture that was looked
     /// at: a dialog can open above a prompt that stays as it is.
+    ///
+    /// Never into an agent that somebody has just opened.
     async fn type_as(&self, bytes: &[u8], how: &Type, so: impl Fn(&[String]) -> bool) -> Typed {
+        self.type_anywhere(bytes, how, |rows| !in_agent(rows) && so(rows)).await
+    }
+
+    async fn type_anywhere(
+        &self,
+        bytes: &[u8],
+        how: &Type,
+        so: impl Fn(&[String]) -> bool,
+    ) -> Typed {
         let mut screens = self.cx.screens();
         let end = Instant::now() + if self.stops { STOPS } else { STILL };
         let mut before = None;
@@ -427,6 +482,11 @@ impl Turn {
         let at = screen::takes_keys(rows).into_iter().filter_map(|at| u16::try_from(at).ok());
         self.cx.screen().only(at)
     }
+}
+
+/// While a dialog is in front, that takes the keys.
+fn in_agent(rows: &[String]) -> bool {
+    screen::agents(rows).is_some_and(|agents| agents.opened) && screen::input(rows)
 }
 
 /// Whether the screen shows the last key of the desk by now.

@@ -450,6 +450,9 @@ impl Follow {
             };
             let turn = turn.map(Turn::at_once);
             let stopped = match turn {
+                None if screen.is_in_agent() => Stopped::Elsewhere(
+                    "Claude wasn't stopped: a subagent is open in Terminal. Choose \"main\" there first.",
+                ),
                 None => Stopped::Gone,
                 // The person sees what it closes, maybe before we do.
                 Some(screen) if closes => match screen.press_on(ESC, |_| true).await {
@@ -513,7 +516,7 @@ impl Follow {
                     let row = Row { id: id.clone(), later: false };
                     claimed(&cx, &screen, &me, row, stops).await
                 }
-                None => Err(no(Why::NotNow, "Claude Code is busy. Try again.")),
+                None => Err(screen.no_turn()),
             };
             if got.is_err() && cx.waiting(&id).is_some() {
                 cx.hold(&id);
@@ -527,12 +530,16 @@ impl Follow {
         let (cx, screen, me) = (self.cx.clone(), self.screen.clone(), self.me.clone());
         let stops = self.stops;
         spawn(async move {
-            if let Some(screen) = screen.turn(On::Message { item: id.clone() }).await {
-                let row = Row { id: id.clone(), later: true };
-                // Nobody waits to hear of it: one that can't be sent has a held message's buttons.
-                if claimed(&cx, &screen, &me, row, stops).await.is_err() {
-                    cx.hold(&id);
+            let sent = match screen.turn(On::Message { item: id.clone() }).await {
+                Some(screen) => {
+                    let row = Row { id: id.clone(), later: true };
+                    claimed(&cx, &screen, &me, row, stops).await.is_ok()
                 }
+                None => false,
+            };
+            // Nobody waits to hear of it: one that can't be sent has a held message's buttons.
+            if !sent {
+                cx.hold(&id);
             }
             tell(&me, Msg::LaterSent);
         });
