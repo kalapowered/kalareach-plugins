@@ -52,9 +52,9 @@ pub fn card(screen: &[String]) -> Vec<usize> {
         let top = rows.iter().position(|row| greeting(row)).map_or(0, |at| at + 1);
         let wordless = rows[top..].iter().take_while(|row| !row.contains(char::is_alphanumeric));
         let end = top + wordless.count();
-        let block = |c| ('\u{2580}'..='\u{259f}').contains(&c);
         // A card without a row doesn't come up, so a screen that is all picture keeps it.
-        let picture = end < rows.len() && rows[top..end].iter().any(|row| row.contains(block));
+        let picture =
+            end < rows.len() && rows[top..end].iter().any(|row| row.contains(screen::is_block));
         let kept = |at: &usize| {
             let row = &rows[*at];
             !(picture && (top..end).contains(at)) && !row.trim().is_empty() && !greeting(row)

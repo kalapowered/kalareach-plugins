@@ -340,7 +340,31 @@ pub fn asked_about(rows: &[String]) -> Range<usize> {
     let drawn = |rows: &[String]| rows.iter().any(|row| !row.trim().is_empty());
     let rule = rows[part.clone()].iter().position(|row| rule_across(row));
     let below = rule.map(|at| part.start + at + 1).filter(|at| drawn(&rows[*at..part.end]));
-    below.unwrap_or(part.start)..part.end
+    below.unwrap_or_else(|| part.start + greeted(&rows[part.clone()]))..part.end
+}
+
+/// How many rows stand above a question at the start: Claude Code's picture with its version, and
+/// maybe a conversation that was opened again. They would push the choices out of a phone's sight.
+fn greeted(rows: &[String]) -> usize {
+    let title = |row: &String| packed_each(&[row]).starts_with("autocompactnowdefaultsto");
+    if let Some(title) = rows.iter().rposition(title) {
+        return title;
+    }
+    // The first start has a greeting of its own.
+    let picture =
+        |row: &String| row.trim_start().starts_with(is_block) && row.contains("Claude Code v");
+    let Some(picture) = rows.iter().rposition(picture) else { return 0 };
+    let gap = rows[picture..].iter().position(|row| row.trim().is_empty());
+    let below = gap.map(|gap| picture + gap);
+    let asks = below.and_then(|at| {
+        rows[at..].iter().position(|row| !row.trim().is_empty()).map(|asks| at + asks)
+    });
+    asks.unwrap_or(0)
+}
+
+/// A piece of a picture that is drawn with letters.
+pub fn is_block(c: char) -> bool {
+    ('\u{2580}'..='\u{259f}').contains(&c)
 }
 
 fn rule_across(row: &str) -> bool {
@@ -994,6 +1018,17 @@ mod tests {
         // A rule inside a dialog cuts none of it off.
         let ruled = rows(&format!("● hi\n{rule}\n Delete these?\n{rule}\n ❯ 1. Yes\n   2. No"));
         assert_eq!(asked_about(&ruled), 2..6);
+        // At the start they stand under Claude Code's picture.
+        let logo = " ▐▛███▜▌   Claude Code v2.1.358\n▝▜█████▛▘  Opus 5.6 (1M context)\n  ▘▘ ▝▝    ~/work\n\n";
+        let title =
+            " Autocompact now defaults to 400k tokens\n\n Auto will now compact near it.\n\n";
+        let choices = " ❯ 1. Apply (all models)\n   2. Keep current settings\n\n Enter to confirm";
+        assert_eq!(asked_about(&rows(&format!("{logo}{title}{choices}"))), 4..12);
+        let talked = " ❯ Hello\n\n ● Hello!\n\n";
+        assert_eq!(asked_about(&rows(&format!("{logo}{talked}{title}{choices}"))), 8..16);
+        let other = " This session is old.\n\n ❯ 1. Resume from summary\n   2. Resume full session";
+        assert_eq!(asked_about(&rows(&format!("{logo}{other}"))), 4..8);
+        assert_eq!(asked_about(&rows(other)), 0..4);
         assert!(!input(&rows(&open)));
         // Words of the conversation, and a box of the side that takes no keys.
         let said = format!("● Press esc to cancel it.\n{rule}\n❯\n{rule}\n  manual mode on");
