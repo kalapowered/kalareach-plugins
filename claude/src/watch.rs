@@ -201,6 +201,7 @@ impl Follow {
         // After its answer only hooks run.
         let begins = !asks
             && self.working.is_none()
+            && !self.missed
             && !self.reading.answered
             && !self.is_away()
             && self.runs();

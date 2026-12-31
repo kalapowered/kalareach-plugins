@@ -959,3 +959,17 @@ fn what_ended_while_no_module_was_there_rings_once() {
         shop.is_quiet();
     }
 }
+
+/// The transcript has its end. What stands below the prompt can be older than that.
+#[test]
+fn an_end_that_no_module_saw_counts_more_than_what_the_screen_says() {
+    let mut shop = Shop::open();
+    shop.says("Make it.");
+    shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
+    shop.stops("It is made.");
+    shop.works("");
+    shop.writes_unseen(json!({ "type": "system", "subtype": "stop_hook_summary" }));
+    shop.starts_again(Kr::restart);
+    shop.kr.pass(Duration::from_secs(4));
+    assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
+}
