@@ -295,6 +295,24 @@ fn nothing_is_confirmed_unless_the_cursor_is_seen_to_move() {
     assert_eq!(question(&kr.asks[0]).1, [STOP, WAIT]);
 }
 
+#[test]
+fn a_menu_that_closes_late_has_taken_the_answer() {
+    let (mut kr, _) = menu_opens(&[STOP, WAIT, FUNDS], true);
+    kr.pass(Duration::from_secs(4));
+    let ask = kr.asks[0].clone();
+    kr.answer(&ask.id, picks(&ask, STOP));
+    kr.pass(Duration::from_secs(5));
+    assert!(kr.answered.is_empty(), "{:?}", kr.answered);
+    kr.draw(PROMPT);
+    kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.answered.last(), Some((_, Taken::Taken))), "{:?}", kr.answered);
+    let replies = kr.items.iter().filter_map(|(_, what)| match what {
+        What::Asked { reply, .. } => reply.as_deref(),
+        _ => None,
+    });
+    assert_eq!(replies.collect::<Vec<_>>(), [STOP]);
+}
+
 /// Claude Code may read a second Enter in whatever comes after the menu.
 #[test]
 fn an_enter_that_does_not_show_is_the_only_one() {

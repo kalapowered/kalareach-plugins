@@ -17,8 +17,11 @@ use kr_plugin::{AskTicket, Cx, path, select, spawn};
 
 /// This much of an answer tells it from the other one.
 const START: usize = 10;
-/// How long the screen may take to follow a key.
-const FOLLOWS: Duration = Duration::from_secs(3);
+/// How long the screen may take to follow an arrow key.
+pub const FOLLOWS: Duration = Duration::from_secs(3);
+/// How long a dialog may take to close after Enter. A busy computer needs its time, and the phone
+/// hears nothing better meanwhile: it gives up after 14 s.
+pub const CLOSES: Duration = Duration::from_secs(8);
 
 impl Follow {
     /// Puts the question on the phone and in the conversation. Sending on the returned end says that
@@ -214,7 +217,9 @@ async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> Chosen {
             return match screen.press_told(b"\r", same).await {
                 Typed::No { .. } => Chosen::Not,
                 // "No" ends Claude Code, and its screen then stays as it was.
-                Typed::Read if until(|| !on(&screen.rows()) || screen.ended.get()).await => {
+                Typed::Read
+                    if until(CLOSES, || !on(&screen.rows()) || screen.ended.get()).await =>
+                {
                     Chosen::Taken
                 }
                 Typed::Read | Typed::Part { .. } | Typed::Unknown => Chosen::Unsure,
@@ -223,13 +228,13 @@ async fn choose(screen: &Turn, asks: &'static YesNo, yes: bool) -> Chosen {
         if screen.press_on(arrow, same).await.is_err() {
             return Chosen::Not;
         }
-        until(|| cursor(&screen.rows()).is_some_and(|now| now != at)).await;
+        until(FOLLOWS, || cursor(&screen.rows()).is_some_and(|now| now != at)).await;
     }
     Chosen::Not
 }
 
-pub async fn until(done: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + FOLLOWS;
+pub async fn until(most: Duration, done: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + most;
     while !done() {
         if Instant::now() > end {
             return false;

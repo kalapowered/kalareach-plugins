@@ -7,7 +7,7 @@
 use crate::follow::Follow;
 use crate::held::Follower;
 use crate::shown::Turn;
-use crate::yes_no::{Chosen, Picks, until};
+use crate::yes_no::{CLOSES, Chosen, FOLLOWS, Picks, until};
 use crate::{held, say, screen};
 use kr_plugin::api::Typed;
 use kr_plugin::api::talk::{Choice, SessionState};
@@ -385,7 +385,8 @@ pub async fn choose(
         held::keep(me).await;
         let typed = screen.press_surely(key, desk, same).await;
         let took = || menu(&screen.rows()).map(|now| now.at) == next;
-        let took = typed == Typed::Read && until(took).await;
+        let most = if next.is_none() { CLOSES } else { FOLLOWS };
+        let took = typed == Typed::Read && until(most, took).await;
         if took || matches!(typed, Typed::No { .. }) {
             *screen.lost.borrow_mut() = None;
         }
