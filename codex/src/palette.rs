@@ -152,17 +152,18 @@ pub fn commands(
         commands.push(button("compact", "Summarise", "/compact", "compact"));
         commands.push(button("review", "Review changes", "/review", "review"));
         commands.push(button("init", "Set up AGENTS.md", "/init", "file"));
-        for skill in &catalog.skills {
-            if let Some(name) = skill["name"].as_str() {
-                let id = format!("skill/{name}");
-                let hint = format!("${name}");
-                commands.push(fill(&id, name, &hint, "run", "What should it do?"));
-            }
-        }
     }
-    // Last in the row, also while Codex works, as `/quit` is at the desk.
+    // Also while Codex works, as `/quit` is at the desk.
     if quits {
         commands.push(button("quit", "Quit", "/quit", "exit"));
+    }
+    // Behind all of Codex' own: a project can have thousands, and `kr` shows only so many buttons.
+    for skill in catalog.skills.iter().filter(|_| !working) {
+        if let Some(name) = skill["name"].as_str() {
+            let id = format!("skill/{name}");
+            let hint = format!("${name}");
+            commands.push(fill(&id, name, &hint, "run", "What should it do?"));
+        }
     }
     numbered(commands)
 }
@@ -296,8 +297,8 @@ mod tests {
             "compact",
             "review",
             "init",
-            "skill/release",
             "quit",
+            "skill/release",
         ];
         assert_eq!(ids(false), waiting);
         let names = |settings: &Value| -> Vec<String> {
