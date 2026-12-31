@@ -74,10 +74,19 @@ const LAST: Duration = Duration::from_millis(300);
 const LONGEST: u32 = 16 * 1024 * 1024;
 /// How much of the end of a long transcript is read when it is opened.
 pub const TAIL: u64 = 4 * 1024 * 1024;
-/// How far back a conversation that is opened anew is read, at most.
-const FURTHEST: u64 = 16 * TAIL;
+/// How far back a conversation that is opened anew is read, at most. While that goes on, this hears
+/// nothing else, and Claude Code may ask something at once.
+const FURTHEST: u64 = 4 * TAIL;
+/// The same for what was written while no instance was there: only that says which messages Claude
+/// Code has taken.
+const AWAY: u64 = 16 * TAIL;
 /// How many items of an earlier conversation are shown.
 const HISTORY: usize = 1000;
+/// So many lines have them, as a rule: a tool call has two lines, and some lines show nothing.
+const LINES: u32 = 3 * HISTORY as u32;
+/// As [`CUT`], for an earlier conversation. Its pictures aren't shown, and the whole output of a run
+/// is read again from the file.
+const CUT_EARLIER: u32 = 128 * 1024;
 /// The most of one run's output that a phone gets.
 const OUTPUT: usize = 512 * 1024;
 /// How long a message waits for Claude Code to connect before it fails.
@@ -1493,22 +1502,22 @@ impl Follow {
         // What is written from here on is new, also if it is read below.
         let opened = now();
         let length = fs::look(&path).await.ok().flatten().map_or(0, |file| file.size);
-        // A conversation that is opened anew is read back until there is enough to scroll
-        // through: pictures and large results make a few entries of many bytes.
-        let mut back = TAIL;
-        if shown > 0 {
-            // All that was written while no instance was there, also if that is much: it says which
-            // messages Claude Code has taken.
-            back = back.max(length.saturating_sub(shown)).min(FURTHEST);
-        }
-        let (mut entries, end, whole) = loop {
-            let start = start_of(&path, length.saturating_sub(back)).await;
-            let (entries, end) = self.read_from(&path, start, shown).await;
-            if shown > 0 || start == 0 || back >= FURTHEST || entries.len() >= HISTORY {
-                break (entries, end, start == 0);
-            }
-            back *= 4;
+        let (start, cut) = if shown > 0 {
+            let back = length.saturating_sub(shown).clamp(TAIL, AWAY);
+            (start_of(&path, length.saturating_sub(back)).await, CUT)
+        } else {
+            // Enough to scroll through, all in one go: a second look from further back would read
+            // the first part again.
+            let furthest = start_of(&path, length.saturating_sub(FURTHEST)).await;
+            let enough = fs::line_before(&path, length, LINES).await.unwrap_or(0);
+            (enough.max(furthest), CUT_EARLIER)
         };
+        let (mut entries, end) = self.read_from(&path, start, shown, cut).await;
+        if cut != CUT {
+            // What is new comes whole, to be compared with what a hook says of it.
+            self.lines = lines_of(&path, end, CUT).await;
+        }
+        let whole = start == 0;
         let left_out = shown == 0 && (!whole || entries.len() > HISTORY);
         let mut entries = entries.split_off(entries.len().saturating_sub(HISTORY));
         self.path = Some(path);
@@ -1585,7 +1594,13 @@ impl Follow {
     }
 
     /// What the lines from `start` on make, and where they end.
-    async fn read_from(&mut self, path: &str, start: u64, shown: u64) -> (Vec<Entry>, u64) {
+    async fn read_from(
+        &mut self,
+        path: &str,
+        start: u64,
+        shown: u64,
+        cut: u32,
+    ) -> (Vec<Entry>, u64) {
         let before = std::mem::take(&mut self.reading);
         self.reading.carry(before);
         // Where Claude Code keeps its plans, beside its conversations.
@@ -1599,8 +1614,7 @@ impl Follow {
         let mut entries: Vec<Entry> = Vec::new();
         let mut places: BTreeMap<String, usize> = BTreeMap::new();
         let mut place = start;
-        let follow = fs::Follow::new(path).from(start).every(LOOK).cut(CUT);
-        self.lines = follow.open().await.ok();
+        self.lines = lines_of(path, start, cut).await;
         while let Some(batch) = more(&mut self.lines).await {
             for (at, line) in batch.lines() {
                 let read = self.reading.line(at, &String::from_utf8_lossy(line));
@@ -1733,8 +1747,7 @@ impl Follow {
             if let Some(path) = path {
                 let length = fs::look(path).await.ok().flatten().map_or(0, |file| file.size);
                 let from = start_of(path, length.saturating_sub(TAIL)).await;
-                let follow = fs::Follow::new(path).from(from).every(LOOK).cut(CUT);
-                self.lines = follow.open().await.ok();
+                self.lines = lines_of(path, from, CUT).await;
             }
         }
         self.follow().await;
@@ -2055,6 +2068,11 @@ fn end_of_batch(batch: &Batch) -> u64 {
 /// Where the first whole line begins at or after this place.
 async fn start_of(path: &str, place: u64) -> u64 {
     if place == 0 { 0 } else { fs::line_before(path, place, 1).await.unwrap_or(0) }
+}
+
+/// The lines from there on, those that are still to come too.
+async fn lines_of(path: &str, from: u64, cut: u32) -> Option<Lines> {
+    fs::Follow::new(path).from(from).every(LOOK).cut(cut).open().await.ok()
 }
 
 /// The whole line that begins at this place.

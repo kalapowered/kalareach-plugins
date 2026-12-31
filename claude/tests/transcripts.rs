@@ -5,8 +5,8 @@
 
 mod support;
 
-use kr_plugin::api::Did;
 use kr_plugin::api::talk::{RunState, SessionState, What};
+use kr_plugin::api::{Did, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::{Duration, now};
 use serde_json::{Value, json};
@@ -372,4 +372,60 @@ fn a_command_begins_with_its_hook_and_not_when_that_comes_here() {
     kr.pass(Duration::from_secs(1));
     let ran: Vec<_> = kr.made.iter().flat_map(|made| &made.ran).map(|ran| ran.at).collect();
     assert_eq!(ran, [began]);
+}
+
+/// Nothing else is heard while an old conversation is read. One of 90 MB once kept a question from
+/// the phone for a minute.
+#[test]
+fn a_long_conversation_is_read_back_only_so_far() {
+    let line = |kind: &str, id: String, content: Value| {
+        let message = json!({ "role": kind, "content": content });
+        let at = "2025-12-31T10:00:00.000Z";
+        json!({ "type": kind, "uuid": id, "timestamp": at, "message": message }).to_string() + "\n"
+    };
+    let source =
+        json!({ "type": "base64", "media_type": "image/png", "data": "A".repeat(390_000) });
+    let output = format!("begins\n{}ends", "a line of output\n".repeat(20_000));
+    let mut file = String::new();
+    for n in 0..230 {
+        let text = json!({ "type": "text", "text": format!("Look at picture {n}") });
+        let picture = json!({ "type": "image", "source": source });
+        file += &line("user", format!("u{n}"), json!([text, picture]));
+    }
+    let run =
+        json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } });
+    file += &line("assistant", "c".to_owned(), json!([run]));
+    let ran = json!({ "type": "tool_result", "tool_use_id": "t1", "content": output });
+    file += &line("user", "r".to_owned(), json!([ran]));
+    assert!(file.len() > 89_000_000);
+
+    let path = "/home/me/.claude/projects/work/s.jsonl";
+    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+        .on_run(|_, _| (b"{}".to_vec(), 0))
+        .file(path, file)
+        .start();
+    let event = json!({ "session_id": "s", "transcript_path": path, "cwd": "/work", "source": "resume",
+                        "tool_name": "Bash", "tool_input": { "command": "touch new" } });
+    kr.hook_tells("SessionStart", &event);
+    kr.hook("PermissionRequest", &event);
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.asks.len(), 1);
+
+    let said = |what: &What| match what {
+        What::Said(said) => said.text.strip_prefix("Look at picture ")?.parse::<u32>().ok(),
+        _ => None,
+    };
+    let pictures: Vec<u32> = kr.items.iter().filter_map(|(_, what)| said(what)).collect();
+    assert_eq!(pictures.last(), Some(&229));
+    // 16 MB of them.
+    assert!((185..195).contains(&pictures[0]), "from picture {}", pictures[0]);
+    let older = |what: &What| matches!(what, What::Note { text, .. } if text.starts_with("Older"));
+    assert!(kr.items.iter().any(|(_, what)| older(what)));
+
+    // The output came cut, but the phone can still have all of it.
+    let is_run = |what: &What| matches!(what, What::Ran(ran) if ran.output.ends_with("ends"));
+    let (item, _) = kr.items.iter().find(|(_, what)| is_run(what)).expect("the command");
+    let wish = kr.wish(Wish::Output { item: item.clone() });
+    kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.did(wish), Some(Did::Text { text }) if *text == output));
 }
