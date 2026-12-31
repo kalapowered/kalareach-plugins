@@ -348,6 +348,8 @@ pub struct Kept {
     stopping: bool,
     background: Vec<Task>,
     helped: Option<u64>,
+    had_agents: bool,
+    owes: bool,
     /// It ran in a terminal of its own, see `behind.rs`.
     behind: Option<String>,
     /// The messages that wait behind a question. A version from before plugins knows only by these
@@ -476,9 +478,18 @@ pub struct Follow {
     pub background: Vec<Task>,
     /// The person has said nothing in this conversation yet, so nothing is lost with it.
     pub empty: bool,
-    /// Since when it works, once a turn has ended and left subagents at work. Claude Code begins
-    /// another one for each that ends, and only the last of those is the end for a person.
+    /// Since when it works, once a turn has ended and left subagents at work, or something in Claude
+    /// Code's queue. It begins another turn for each, and only the last of those is the end for a
+    /// person.
     pub helped: Option<u64>,
+    /// Such a turn has left subagents at work.
+    had_agents: bool,
+    /// The person has said something, and no phone has heard of its end yet.
+    owes: bool,
+    /// `kr` has heard from this instance that Claude Code works.
+    said_it_works: bool,
+    /// What the turn had read whose end phones have heard of last.
+    rang: Option<(usize, usize)>,
     /// What the turn has written and run so far, for the files that it made.
     made: Option<Made>,
     /// Done when the cards for the files of the last turn are there. What comes after that turn in the
@@ -608,6 +619,10 @@ impl Follow {
             background: Vec::new(),
             empty: false,
             helped: None,
+            had_agents: false,
+            owes: false,
+            said_it_works: false,
+            rang: None,
             made: None,
             cards: None,
             ends: None,
@@ -756,7 +771,7 @@ impl Follow {
     fn untold(&self) -> impl PartialEq + use<> {
         let asked = (self.yes_no_id.clone(), self.limit_id.clone());
         let limit = (self.limited_at, self.limit_desk);
-        let turn = (self.working, self.helped, self.stopping, self.halted);
+        let turn = (self.working, self.helped, self.stopping, self.halted, self.owes);
         (asked, limit, turn, self.screen.lost.borrow().clone())
     }
 
@@ -997,6 +1012,8 @@ impl Follow {
                 // What somebody has half typed at the desk stays there meanwhile.
                 if !is_news(&event) {
                     self.submitted = now();
+                    self.owes = true;
+                    self.counts_from_here();
                 }
                 self.screen.submits(event["prompt"].as_str().unwrap_or_default());
                 self.said.clear();
@@ -1210,10 +1227,29 @@ impl Follow {
             let since = now();
             self.working = Some(since);
             self.cx.state(SessionState::Working { since: self.helped.unwrap_or(since) });
+            self.said_it_works = true;
             self.cx.line("");
             self.cx.can_queue(true);
             self.palette();
         }
+    }
+
+    /// Phones don't ring for a short turn of somebody who sits at the desk. So the time that only
+    /// subagents have worked before is none of it.
+    fn counts_from_here(&mut self) {
+        if self.helped.take().is_some() {
+            self.says_first(SessionState::Idle);
+            self.said_it_works = self.working.is_some();
+            self.working.iter().for_each(|&since| self.cx.state(SessionState::Working { since }));
+        }
+    }
+
+    /// Another state follows at once. Two in one go reach `kr` as the second alone, unless a request
+    /// goes out between them.
+    fn says_first(&mut self, state: SessionState) {
+        self.cx.state(state);
+        self.kept.clear();
+        self.keep();
     }
 
     /// The turn has come to its end, and nobody stopped it. Phones ring for what the person asked, for
@@ -1221,11 +1257,16 @@ impl Follow {
     /// heard from one of several subagents, or from a command that runs on.
     pub fn finished(&mut self) {
         let at = now();
+        // Without a word about itself nothing would tell that nothing follows.
+        let follows = self.reading.has_queued() && self.status().is_some();
+        let works = self.has_agents() && self.status() == Some(true);
         // Of a turn that began too far back for this instance nobody knows, so it counts as theirs.
-        let for_them = !self.reading.news || self.reading.asked || ends_on_question(&self.said);
-        // Without a word about itself nothing would tell that the last one is done.
-        let works = self.background.iter().any(|task| task.agent) && self.status() == Some(true);
-        let state = if works && !for_them {
+        let for_them = !self.reading.news
+            || self.reading.asked
+            || self.owes && !follows
+            || ends_on_question(&self.said);
+        let state = if (works || follows) && !for_them {
+            self.had_agents |= works;
             let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
             SessionState::Working { since }
         } else if !for_them && self.heard_only_from_what_runs() {
@@ -1236,12 +1277,23 @@ impl Follow {
         self.turn_over(state);
     }
 
+    pub fn has_agents(&self) -> bool {
+        self.background.iter().any(|task| task.agent)
+    }
+
+    /// Claude Code has rested for a while, so nothing follows any more.
+    pub fn finished_long_ago(&mut self) {
+        self.reading.forget_news();
+        self.finished();
+    }
+
     /// The newest turn was begun by a word of something in the background, such as a line of a log,
     /// and nothing that it heard from is over.
     fn heard_only_from_what_runs(&self) -> bool {
         let runs = |number: &String| self.background.iter().any(|task| task.id == *number);
         // Unless the last subagent has ended meanwhile, which nothing else would tell.
-        let hides = |heard: &[String]| self.helped.is_some() && !heard.is_empty();
+        let hides =
+            |heard: &[String]| self.had_agents && !self.reading.one_waits && !heard.is_empty();
         let heard = self.reading.heard.as_deref();
         heard.is_some_and(|heard| heard.iter().all(runs) && !hides(heard))
     }
@@ -1335,9 +1387,20 @@ impl Follow {
         self.limit_due = None;
         self.left_working = false;
         self.stopping = false;
-        if !matches!(state, SessionState::Working { .. }) {
-            self.helped = None;
+        let works = matches!(state, SessionState::Working { .. });
+        if !works {
+            (self.helped, self.had_agents, self.owes) = (None, false, false);
         }
+        if let SessionState::Finished { at, .. } = state {
+            // Phones ring only for what `kr` has seen at work. The turn may have begun where neither
+            // a hook nor an instance told of it.
+            let read = Some((self.reading.said, self.reading.unasked));
+            if !self.said_it_works && self.rang != read {
+                self.says_first(SessionState::Working { since: at });
+            }
+            self.rang = read;
+        }
+        self.said_it_works = works;
         // Before the state: phones ring for that, and show this line.
         self.cx.line(match state {
             SessionState::Finished { .. } => closing_line(&self.said),
@@ -1936,11 +1999,14 @@ impl Follow {
             self.look_for_said();
             // At once: what the next line begins is another turn. An error of the service ends
             // one too, and `StopFailure` says that.
+            let theirs = self.working.is_some() && self.reading.asked && !self.stopped;
             match self.reading.round {
                 Some(Round::Over) if self.stopping => match self.stopped {
                     true => self.turn_over(SessionState::Idle),
                     false => self.finished(),
                 },
+                // Its Stop hook is late or lost, and the next turn may begin before that comes.
+                Some(Round::Over) => self.owes |= theirs,
                 Some(Round::SentOn) => self.stopping = false,
                 Some(Round::Refused) if self.working.is_some() => {
                     self.turn_over(SessionState::Idle);
@@ -2167,6 +2233,8 @@ impl Follow {
             stopping: self.stopping,
             background: self.background.clone(),
             helped: self.helped,
+            had_agents: self.had_agents,
+            owes: self.owes,
             later: self.later_before(),
         };
         let kept = serde_json::to_vec(&kept).expect("it is all JSON");
@@ -2212,7 +2280,7 @@ impl Follow {
         self.mode = kept.mode;
         self.bypass = kept.bypass;
         self.left_working = kept.working.is_some();
-        self.helped = kept.helped;
+        (self.helped, self.had_agents, self.owes) = (kept.helped, kept.had_agents, kept.owes);
         self.reading.began = kept.began;
         self.reading.typed = kept.typed;
         for typed in &mut self.reading.typed {

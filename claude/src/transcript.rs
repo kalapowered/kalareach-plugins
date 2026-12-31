@@ -163,7 +163,7 @@ const GOES_ON: &str = " Continue the task you were working on when the limit was
                        work that is already complete.";
 
 /// What it says of a subagent that has only ended a turn of its own: what that began still runs.
-const WAITS: &str = "waiting on its own";
+const WAITS: &str = "waiting on its own background work";
 
 /// How Claude Code's word begins for a message that a hook refused.
 const REFUSED: &str = "UserPromptSubmit operation blocked by hook";
@@ -191,6 +191,8 @@ pub struct Reading {
     /// When this Claude Code started, if it did while we listened: what the transcript says was
     /// queued before went with the one before it.
     pub began: u64,
+    /// Claude Code's own words in the same queue, about work in the background.
+    news_queued: Vec<String>,
     /// Those that have left the queue. Their own records follow, and are the same items.
     dequeued: Vec<(String, String, u64)>,
     /// Those that went back to the box, one record each: after a stop, or by Up at the desk.
@@ -211,11 +213,15 @@ pub struct Reading {
     pub news: bool,
     /// The person's own words are in the newest turn, from its beginning or since.
     pub asked: bool,
-    /// If a word of work in the background began the newest turn: what it heard from. Without a
-    /// subagent that waits for what it began itself, because that isn't over.
+    /// If a word of work in the background began the newest turn, and nothing that it heard from is
+    /// over: what that is. Without a subagent that waits for what it began itself.
     pub heard: Option<Vec<String>>,
+    /// It heard from such a subagent.
+    pub one_waits: bool,
     /// The line that is read now says only what Claude has had already: no turn begins with it.
     had_already: bool,
+    /// The same line says that a person wrote it, whatever its words look like.
+    by_person: bool,
     /// How many turns nobody asked for.
     pub unasked: usize,
     /// The person has said something in this conversation.
@@ -254,6 +260,8 @@ impl Reading {
         let at = record["timestamp"].as_str().and_then(millis).unwrap_or(0);
         let id = record["uuid"].as_str().unwrap_or_default();
         self.had_already = record["queueTranscriptOnly"] == true;
+        let origins = [&record["origin"], &record["attachment"]["origin"]];
+        self.by_person = origins.iter().any(|origin| origin["kind"] == "human");
         match record["type"].as_str() {
             Some("user") if record["isMeta"] == true => {
                 // "Another Claude session sent a message:", which begins a turn here.
@@ -261,6 +269,7 @@ impl Reading {
                     if !self.turn {
                         self.begins_unasked();
                     }
+                    self.heard = None;
                     let content = &record["message"]["content"];
                     let text = content.as_str().or_else(|| content[0]["text"].as_str());
                     out.extend(self.told(text.unwrap_or_default(), id, at));
@@ -402,10 +411,14 @@ impl Reading {
     fn said(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
         self.said += 1;
         let text = text.trim();
-        if text.starts_with("<task-notification>") {
-            self.begins_unasked();
+        if self.is_news(text) {
             if !self.had_already {
-                self.heard = Some(heard_from(text));
+                // Several can come at once, with a message of the person's among them.
+                let heard = if self.turn { self.heard.take() } else { Some(Vec::new()) };
+                let one_waits = self.turn && self.one_waits;
+                self.begins_unasked();
+                (self.heard, self.one_waits) = (heard, one_waits);
+                self.hears(text);
             }
             return self.background_ended(text, id, at, out);
         }
@@ -415,17 +428,20 @@ impl Reading {
         if text.starts_with("<bash-stdout>") {
             return self.shell_printed(text, out);
         }
-        if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
+        if self.is_from_agents(text) {
             self.begins_unasked();
             return out.extend(self.told(text, id, at));
         }
         if text.starts_with("Your claude.ai usage ") && text.ends_with(GOES_ON) {
-            // Its own words to Claude, not the person's.
+            // Its own words to Claude, not the person's. Whoever asked for the turn that the limit
+            // ended waits for this one.
+            let asked = self.asked;
             self.begins_unasked();
+            self.asked = asked;
             let text = "The limit is over, so Claude Code goes on.".to_owned();
             return out.push(entry(id, at, What::Note { text, bad: false }));
         }
-        if text.is_empty() || is_its_own(text) {
+        if text.is_empty() || !self.by_person && is_its_own(text) {
             return;
         }
         // A command is the same message as its words, which may have waited or been held.
@@ -475,10 +491,19 @@ impl Reading {
         out.push(said(&id, at, text, false));
     }
 
+    /// Claude Code's word about work in the background.
+    fn is_news(&self, text: &str) -> bool {
+        !self.by_person && text.starts_with("<task-notification>")
+    }
+
+    fn is_from_agents(&self, text: &str) -> bool {
+        !self.by_person && FROM_AGENTS.iter().any(|from| text.starts_with(from))
+    }
+
     fn begins(&mut self) {
         self.turn = true;
         self.answered = false;
-        self.heard = None;
+        (self.heard, self.one_waits) = (None, false);
         (self.news, self.asked) = (false, true);
     }
 
@@ -486,9 +511,35 @@ impl Reading {
         if self.had_already {
             return;
         }
+        let asked = self.turn && self.asked;
         self.begins();
-        (self.news, self.asked) = (true, false);
+        (self.news, self.asked) = (true, asked);
         self.unasked += 1;
+    }
+
+    /// A word of work in the background is in the newest turn.
+    fn hears(&mut self, text: &str) {
+        let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
+        if summary.starts_with("Agent \"") && summary.ends_with(WAITS) {
+            self.one_waits = true;
+            return;
+        }
+        // Only a line of what runs on says nothing of how that has ended.
+        let runs = numbers(text);
+        match runs.is_empty() || text.contains("<status>") {
+            true => self.heard = None,
+            false => self.heard.iter_mut().for_each(|heard| heard.extend(runs.iter().cloned())),
+        }
+    }
+
+    /// Whether something waits in Claude Code's queue, which begins the next turn by itself.
+    pub fn has_queued(&self) -> bool {
+        !self.queued.is_empty() || !self.news_queued.is_empty()
+    }
+
+    /// Nothing has begun for them, so they aren't there any more.
+    pub fn forget_news(&mut self) {
+        self.news_queued.clear();
     }
 
     /// Whether work goes on in the background.
@@ -986,8 +1037,18 @@ impl Reading {
     fn queue(&mut self, record: &Value, at: u64, out: &mut Vec<Entry>) {
         let text = record["content"].as_str().unwrap_or_default().trim();
         // Claude Code queues what it tells itself too.
-        let own = text.starts_with("<task-notification>") || is_its_own(text);
+        let news = text.starts_with("<task-notification>")
+            || FROM_AGENTS.iter().any(|from| text.starts_with(from));
+        let own = news || is_its_own(text);
         match record["operation"].as_str() {
+            Some("enqueue") if news && at >= self.began => self.news_queued.push(text.to_owned()),
+            // Without words it is the person's, as long as one of those waits.
+            Some("dequeue" | "remove") if news || text.is_empty() && self.queued.is_empty() => {
+                let is = |waiting: &String| text.is_empty() || waiting == text;
+                if let Some(which) = self.news_queued.iter().position(is) {
+                    self.news_queued.remove(which);
+                }
+            }
             Some("enqueue") if !text.is_empty() && !own && at >= self.began => {
                 let pictured = text.contains("[Image #");
                 let text = as_written(text);
@@ -1032,13 +1093,12 @@ impl Reading {
     }
 
     fn delivered(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
-        if text.starts_with("<task-notification>") {
-            if let Some(heard) = &mut self.heard {
-                heard.append(&mut heard_from(text));
-            }
+        if self.is_news(text) {
+            self.hears(text);
             return self.background_ended(text, id, at, out);
         }
-        if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
+        if self.is_from_agents(text) {
+            self.heard = None;
             return out.extend(self.told(text, id, at));
         }
         let which = self.queued.iter().position(|(_, waiting, _)| waiting == text);
@@ -1047,7 +1107,7 @@ impl Reading {
             out.push(said(&id, at, text, false));
         }
         // In the middle of a turn it has left the queue already.
-        self.asked |= !is_its_own(text);
+        self.asked |= self.by_person || !is_its_own(text);
     }
 }
 
@@ -1064,15 +1124,6 @@ fn todo_state(status: &Value) -> TodoState {
         Some("in_progress") => TodoState::Doing,
         Some("completed") => TodoState::Done,
         _ => TodoState::Open,
-    }
-}
-
-/// Whose word this is, for [`Reading::heard`].
-fn heard_from(text: &str) -> Vec<String> {
-    let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
-    match summary.starts_with("Agent \"") && summary.contains(WAITS) {
-        true => Vec::new(),
-        false => numbers(text),
     }
 }
 

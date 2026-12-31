@@ -138,10 +138,10 @@ impl Follow {
                 self.cx.line("Summarising the conversation");
             }
         } else if std::mem::take(&mut self.summarising) {
-            // Subagents work on beside it.
-            let helped = self.helped.filter(|_| self.background.iter().any(|task| task.agent));
+            // Subagents work on beside it, or the last of them has ended meanwhile, which nobody has
+            // heard of.
             self.turn_over(
-                helped.map_or(SessionState::Idle, |since| SessionState::Working { since }),
+                self.helped.map_or(SessionState::Idle, |since| SessionState::Working { since }),
             );
         }
     }
@@ -226,7 +226,7 @@ impl Follow {
             self.work();
         } else {
             match (rests || self.reading.answered) && !self.stopped {
-                true => self.finished(),
+                true => self.finished_long_ago(),
                 false => self.turn_over(SessionState::Idle),
             }
         }

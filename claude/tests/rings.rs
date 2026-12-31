@@ -3,10 +3,12 @@
 //! When the phones ring while subagents or commands work in the background: for a reply to the
 //! person, for a question to them, and once when all is done.
 
+use kr_plugin::api::Want;
 use kr_plugin::api::talk::SessionState;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 const PID: u32 = 4242;
 const TRANSCRIPT: &str = "/home/me/.claude/projects/shop/4242.jsonl";
@@ -22,14 +24,29 @@ struct Shop {
     commands: Vec<&'static str>,
     /// It writes nothing down about itself.
     quiet: bool,
+    /// Where somebody sat down at the desk to type, and where they left, in what the module has
+    /// asked for.
+    desk: Vec<usize>,
+    /// Where `kr` started again, in what the module has asked for.
+    starts: Vec<usize>,
+    /// How many rings the test knows of.
+    heard: Cell<usize>,
 }
 
 impl Shop {
     fn open() -> Shop {
         let kr = Kr::new(kr_claude::plugin(), program("claude"));
         let kr = kr.on_run(|_, _| (b"{}".to_vec(), 0)).start();
-        let mut shop =
-            Shop { kr, count: 0, agents: Vec::new(), commands: Vec::new(), quiet: false };
+        let mut shop = Shop {
+            kr,
+            count: 0,
+            agents: Vec::new(),
+            commands: Vec::new(),
+            quiet: false,
+            desk: Vec::new(),
+            starts: Vec::new(),
+            heard: Cell::new(0),
+        };
         shop.kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
         shop.kr.draw(PROMPT);
         shop.is("idle");
@@ -95,9 +112,48 @@ impl Shop {
         shop
     }
 
+    /// The lines that phones rang with, as `kr` makes that of the states: an end counts only after it
+    /// has seen the work, and not after a short turn while somebody types at the desk. After a start
+    /// it has seen nothing.
+    fn rang(&self) -> Vec<String> {
+        let (mut rang, mut since, mut line) = (Vec::new(), None, String::new());
+        for (at, want) in self.kr.wants.iter().enumerate() {
+            if self.starts.contains(&at) {
+                since = None;
+            }
+            let at_the_desk = self.desk.iter().filter(|from| **from <= at).count() % 2 == 1;
+            let Want::Show(show) = want else { continue };
+            line = show.line.clone().unwrap_or(line);
+            match show.state {
+                Some(SessionState::Working { since: begun }) => since = since.or(Some(begun)),
+                Some(SessionState::Finished { at, .. }) => {
+                    let long = |since: u64| at.saturating_sub(since) > 30_000;
+                    if since.take().is_some_and(|since| long(since) || !at_the_desk) {
+                        rang.push(line.clone());
+                    }
+                }
+                Some(SessionState::Idle) => since = None,
+                _ => {}
+            }
+        }
+        rang
+    }
+
+    /// No phone has rung since the last look.
+    #[track_caller]
+    fn is_quiet(&self) {
+        assert_eq!(self.rang().get(self.heard.get()..), Some(&[][..]));
+    }
+
+    fn restarts(&mut self) {
+        self.starts.push(self.kr.wants.len());
+        self.kr.restart();
+    }
+
     /// The session works, as before this turn, so no phone rings.
     #[track_caller]
     fn works(&self, line: &str) {
+        self.is_quiet();
         assert!(matches!(self.state(), SessionState::Working { .. }), "{:?}", self.state());
         assert_eq!(self.kr.shows.line.as_deref(), Some(line));
     }
@@ -105,12 +161,16 @@ impl Shop {
     /// The turn is over, and no phone rings.
     #[track_caller]
     fn rests(&self) {
+        self.is_quiet();
         assert_eq!(self.state(), SessionState::Idle);
     }
 
-    /// Phones ring for that.
+    /// Phones ring for that, once.
     #[track_caller]
     fn rings(&self, line: &str) {
+        let rang = self.rang();
+        assert_eq!(rang.get(self.heard.get()..), Some(&[line.to_owned()][..]));
+        self.heard.set(rang.len());
         let state = self.state();
         assert!(matches!(state, SessionState::Finished { failed: false, .. }), "{state:?}");
         assert_eq!(self.kr.shows.line.as_deref(), Some(line));
@@ -129,6 +189,22 @@ impl Shop {
         let content = format!("Another Claude session sent a message:\n{told}");
         self.writes(json!({ "type": "user", "isMeta": true, "origin": origin,
                             "message": { "role": "user", "content": content } }));
+    }
+
+    /// Something waits in Claude Code's queue, or leaves it. What begins a turn leaves it without its
+    /// words.
+    fn queue(&mut self, operation: &str, words: &str) {
+        let mut record = json!({ "type": "queue-operation", "operation": operation });
+        if !words.is_empty() {
+            record["content"] = words.into();
+        }
+        self.writes(record);
+    }
+
+    /// The same in the middle of a turn.
+    fn gets(&mut self, words: &str) {
+        let gets = json!({ "type": "queued_command", "prompt": words });
+        self.writes(json!({ "type": "attachment", "attachment": gets }));
     }
 
     /// A command in the background has said something, or is over. That begins a turn.
@@ -269,7 +345,7 @@ fn that_all_is_done_is_said_once_also_over_an_update() {
     for updates in [false, true] {
         let mut shop = Shop::with_one_left();
         if updates {
-            shop.kr.restart();
+            shop.restarts();
             shop.kr.pass(Duration::from_secs(5));
             shop.works("An agent still works: Look at the door");
         }
@@ -278,7 +354,7 @@ fn that_all_is_done_is_said_once_also_over_an_update() {
         shop.kr.pass(Duration::from_secs(60));
         shop.rings("The till is right.");
         let done = shop.state();
-        shop.kr.restart();
+        shop.restarts();
         shop.kr.pass(Duration::from_secs(60));
         assert_eq!(shop.state(), done);
     }
@@ -368,10 +444,11 @@ fn a_new_module_goes_on_in_the_middle_of_a_turn_that_an_agent_began() {
             if ends_meanwhile {
                 shop.writes_unseen(reply(words));
                 shop.writes_unseen(json!({ "type": "system", "subtype": "turn_duration" }));
+                shop.starts.push(shop.kr.wants.len());
                 shop.kr.restart_without_hooks();
             } else {
                 shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
-                shop.kr.restart();
+                shop.restarts();
                 shop.kr.pass(Duration::from_secs(5));
                 shop.works("");
                 shop.kr.draw(PROMPT);
@@ -396,7 +473,7 @@ fn a_turn_that_began_too_far_back_for_a_new_module_rings() {
     let long =
         json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "x".repeat(5 << 20) }]);
     shop.writes(json!({ "type": "user", "message": { "role": "user", "content": long } }));
-    shop.kr.restart();
+    shop.restarts();
     shop.kr.pass(Duration::from_secs(5));
     shop.replies("They are full.");
     shop.rings("They are full.");
@@ -460,4 +537,229 @@ fn a_draft_at_the_desk_is_still_one_after_a_subagent_has_reported() {
     // Ctrl+S puts it aside, and Claude Code brings it back.
     let typed: Vec<u8> = shop.kr.typed[before..].iter().flat_map(|one| one.bytes.clone()).collect();
     assert_eq!(typed, b"\x13");
+}
+
+/// It is taken once the turn is over, and then no hook tells of it.
+#[test]
+fn a_message_that_waits_for_the_end_of_such_a_turn_has_its_ring() {
+    let mut shop = Shop::open();
+    shop.says("Watch the log.");
+    shop.commands = vec!["m1"];
+    shop.replies("I watch it.");
+    shop.rings("I watch it.");
+    shop.hears_of("m1", "");
+    let words = "And the window?";
+    shop.hook("UserPromptSubmit", json!({ "prompt": words }));
+    shop.queue("enqueue", words);
+    shop.replies("Nothing new.");
+    shop.works("");
+    shop.queue("dequeue", "");
+    shop.writes(json!({ "type": "user", "message": { "role": "user", "content": words } }));
+    shop.replies("It is shut.");
+    shop.rings("It is shut.");
+    shop.hears_of("m1", "");
+    shop.replies("Nothing new.");
+    shop.rests();
+}
+
+/// The report of the second waits in the queue when Claude has answered to the first.
+#[test]
+fn two_subagents_that_end_close_to_each_other_ring_once() {
+    for (watches, begins) in [(false, true), (true, true), (false, false)] {
+        let mut shop = if watches { Shop::with_one_left() } else { Shop::with_two_at_work() };
+        if watches {
+            shop.commands = vec!["m1"];
+            shop.hears_of("m1", "");
+        } else {
+            shop.ends("a1");
+            shop.hears("a1", "The till is right.", true);
+        }
+        shop.ends("a2");
+        let report = "<agent-message from=\"a2\">\nThe door is shut.\n</agent-message>";
+        shop.queue("enqueue", report);
+        shop.replies("The till is right.");
+        shop.works("");
+        if begins {
+            shop.queue("dequeue", "");
+            shop.hears("a2", "The door is shut.", true);
+            shop.replies("All is right.");
+            shop.rings("All is right.");
+        }
+        // Nothing comes of it where somebody has emptied the queue.
+        shop.is("idle");
+        shop.kr.pass(Duration::from_secs(60));
+        match begins {
+            true => shop.is_quiet(),
+            false => shop.rings("The till is right."),
+        }
+    }
+}
+
+/// Each new line of the log finds the next one in the queue.
+#[test]
+fn a_command_that_says_much_rings_for_none_of_it() {
+    let mut shop = Shop::open();
+    shop.says("Watch the log.");
+    shop.commands = vec!["m1"];
+    shop.replies("I watch it.");
+    shop.rings("I watch it.");
+    for _ in 0..3 {
+        shop.hears_of("m1", "");
+        shop.queue("enqueue", &note_of("m1", ""));
+        shop.replies("Nothing new.");
+        shop.works("");
+        shop.queue("dequeue", "");
+    }
+    shop.hears_of("m1", "");
+    shop.replies("Nothing new.");
+    shop.rests();
+}
+
+/// They have the answer in front of them, however long the subagents have worked before.
+#[test]
+fn a_short_turn_at_the_desk_rings_nowhere() {
+    for in_a_turn in [false, true] {
+        let mut shop = Shop::with_one_left();
+        shop.kr.pass(Duration::from_secs(600));
+        shop.desk.push(shop.kr.wants.len());
+        if in_a_turn {
+            shop.hears("a2", "The door is hard to move.", false);
+            shop.hook("UserPromptSubmit", json!({ "prompt": "What is 2 + 2?" }));
+            shop.gets("What is 2 + 2?");
+        } else {
+            shop.says("What is 2 + 2?");
+        }
+        shop.replies("Four.");
+        shop.is_quiet();
+        assert!(matches!(shop.state(), SessionState::Finished { .. }));
+        // The last one still rings.
+        shop.desk.push(shop.kr.wants.len());
+        shop.ends("a2");
+        shop.hears("a2", "The door is shut.", true);
+        shop.replies("All is right.");
+        shop.rings("All is right.");
+    }
+}
+
+/// Whoever asked for something hears of its end.
+#[test]
+fn where_it_is_not_clear_who_asked_it_rings() {
+    let watches = || {
+        let mut shop = Shop::open();
+        shop.says("Watch the log.");
+        shop.commands = vec!["m1"];
+        shop.replies("I watch it.");
+        shop.rings("I watch it.");
+        shop.hears_of("m1", "");
+        shop
+    };
+    // Claude Code's word doesn't say what it is about.
+    let mut shop = watches();
+    shop.replies("Nothing new.");
+    shop.rests();
+    shop.begins("<task-notification>\n<status>completed</status>\n</task-notification>");
+    shop.replies("Something is over.");
+    shop.rings("Something is over.");
+
+    // A person's words look like Claude Code's own.
+    let mut shop = watches();
+    shop.replies("Nothing new.");
+    shop.rests();
+    let words = "<task-notification> What does this tag mean?";
+    shop.hook("UserPromptSubmit", json!({ "prompt": words }));
+    shop.writes(json!({ "type": "user", "origin": { "kind": "human" },
+                        "message": { "role": "user", "content": words } }));
+    shop.replies("That something has ended.");
+    shop.rings("That something has ended.");
+
+    // The transcript doesn't have their words yet when the turn ends.
+    let mut shop = watches();
+    shop.replies("Nothing new.");
+    shop.rests();
+    shop.hook("UserPromptSubmit", json!({ "prompt": "What is 2 + 2?" }));
+    shop.stops("Four.");
+    shop.kr.pass(Duration::from_secs(1));
+    shop.rings("Four.");
+
+    // The word that a command is over comes together with a line of what runs on.
+    let mut shop = watches();
+    shop.writes(json!({ "type": "user", "message": { "role": "user", "content": note_of("b1", "failed") } }));
+    shop.writes(
+        json!({ "type": "user", "message": { "role": "user", "content": note_of("m1", "") } }),
+    );
+    shop.replies("The build has failed.");
+    shop.rings("The build has failed.");
+}
+
+/// On a busy computer it comes after the next turn has begun.
+#[test]
+fn an_answer_whose_stop_hook_is_late_still_rings() {
+    let mut shop = Shop::with_one_left();
+    shop.says("What is 2 + 2?");
+    shop.writes_unseen(reply("Four."));
+    shop.writes_unseen(json!({ "type": "system", "subtype": "turn_duration" }));
+    shop.hears("a2", "The door is hard to move.", false);
+    shop.stops("Four.");
+    shop.replies("Noted.");
+    shop.rings("Noted.");
+}
+
+/// Claude Code goes on by itself with what the person has asked for.
+#[test]
+fn the_rest_of_a_turn_after_a_limit_rings() {
+    let mut shop = Shop::with_one_left();
+    shop.says("Count the shelves.");
+    shop.over();
+    shop.is_quiet();
+    shop.kr.pass(Duration::from_secs(1));
+    shop.begins(
+        "Your claude.ai usage limit has reset. Continue the task you were working on when the limit was \
+         reached; do not repeat work that is already complete.",
+    );
+    shop.replies("There are nine.");
+    shop.rings("There are nine.");
+}
+
+/// Its report comes in the middle of a turn that a line of the log began, and no turn follows.
+#[test]
+fn the_last_subagent_rings_also_in_the_turn_of_a_command_that_runs_on() {
+    let mut shop = Shop::open();
+    shop.says("Look at the door, and watch the log.");
+    (shop.agents, shop.commands) = (vec![("a1", "Look at the door")], vec!["m1"]);
+    shop.replies("Both run.");
+    shop.rings("Both run.");
+    shop.hears_of("m1", "");
+    shop.ends("a1");
+    shop.gets("<agent-message from=\"a1\">\nThe door is shut.\n</agent-message>");
+    shop.replies("The door is shut.");
+    shop.rings("The door is shut.");
+}
+
+/// Both run on: the command, and the subagent that waits for one of its own.
+#[test]
+fn a_subagent_that_waits_does_not_ring_in_the_turn_of_a_command_that_runs_on() {
+    let mut shop = Shop::with_one_left();
+    shop.commands = vec!["m1", "b1"];
+    shop.hears_of("m1", "");
+    shop.ends("a2");
+    shop.gets(
+        "<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>\n\
+         <summary>Agent \"Look at the door\" is waiting on its own background work</summary>\n\
+         </task-notification>",
+    );
+    shop.replies("Both go on.");
+    shop.rests();
+}
+
+/// Nothing else would tell of its end.
+#[test]
+fn the_last_subagent_rings_also_when_it_ends_during_a_summary() {
+    let mut shop = Shop::with_one_left();
+    shop.kr.draw(&format!("✻ Compacting conversation… (3s)\n{PROMPT}"));
+    shop.kr.pass(Duration::from_secs(2));
+    shop.ends("a2");
+    shop.is("idle");
+    shop.kr.draw(PROMPT);
+    shop.kr.pass(Duration::from_secs(10));
+    shop.rings("The till is right.");
 }
