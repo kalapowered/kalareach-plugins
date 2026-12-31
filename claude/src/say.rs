@@ -567,10 +567,14 @@ pub fn is_silent(rows: &[String]) -> bool {
 }
 
 /// A narrow terminal has cut the footer before the place where it says that a turn runs. That
-/// stands before "← for agents", "↓ to manage" and "? for shortcuts".
+/// stands before "← for agents", "↓ to manage" and "? for shortcuts", and after "3 shells", which
+/// is the last at 40 columns, without any "…".
 pub fn is_cut(rows: &[String]) -> bool {
-    let cut = screen::last_hint(rows).strip_suffix('…');
-    cut.is_some_and(|cut| !cut.starts_with(['←', '↓', '?']) && !cut.starts_with("es"))
+    let last = screen::last_hint(rows);
+    match last.strip_suffix('…') {
+        Some(cut) => !cut.starts_with(['←', '↓', '?']) && !cut.starts_with("es"),
+        None => last.starts_with(|c: char| c.is_ascii_digit()),
+    }
 }
 
 /// The text as keys that only write it.
@@ -650,6 +654,9 @@ mod tests {
             "  ⏵⏵ bypass permissions on · 5 background ta…",
             "  ⏵⏵ bypass permissions on · 5 background tasks · …",
             "  ⏸ manual mode on · 5 background tasks · /tasks to s…",
+            "  ⏵⏵ bypass permissions on · 3 shells · …",
+            "  ⏵⏵ bypass permissions on · 3 shells",
+            "  ⏵⏵ bypass permissions on · 3",
         ] {
             assert!(cut(footer), "{footer}");
         }
@@ -658,6 +665,8 @@ mod tests {
             "  ⏸ manual mode on · 3 shells · esc to interrup…",
             "  ⏸ manual mode on · ? for short…",
             "  ⏸ manual mode on · ← for ag…",
+            "  ⏵⏵ bypass permissions on · esc …",
+            "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
             "  ⏸ manual mode on · ↓ to manage",
         ] {
             assert!(!cut(footer), "{footer}");
