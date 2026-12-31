@@ -311,7 +311,14 @@ pub fn box_of(rows: &[String]) -> Option<(usize, usize)> {
         rows[at].trim_end().ends_with(" ─") && rows[at + 1].starts_with(['❯', '!', '#'])
     };
     let top = (0..bottom).rev().find(|&at| rule(&rows[at]) || name(at))?;
-    Some((top, bottom))
+    // What the person writes stands further right than its sign in each row. A Claude Code that has
+    // ended can leave the lower rule of its prompt and "❯ /exit" from its list of commands behind,
+    // and the next one draws a rule below that and what the shell printed.
+    let indent = |row: &String| row.len() - row.trim_start().len();
+    let mut held = rows[top + 1..bottom].iter().filter(|row| !row.trim().is_empty());
+    let signed = held.next().filter(|row| row.trim_start().starts_with(['❯', '!', '#']));
+    let left_over = signed.is_some_and(|first| held.any(|row| indent(row) <= indent(first)));
+    (!left_over).then_some((top, bottom))
 }
 
 /// The rows that say what takes a key now: the prompt between its rules, or else the row with the
@@ -760,6 +767,23 @@ mod tests {
         assert!(dialog(&refused).is_some_and(|d| d.text.starts_with("Claude Code didn't take")));
         // What a later version asks under the same greeting is not cut short either.
         assert!(top_in_view(&rows(&format!("{greeting} Something new?\n\u{276f} 1. Yes"))));
+    }
+
+    /// Claude Code 2.1.358 after `/exit`, and then `claude --resume` in the same terminal.
+    #[test]
+    fn what_an_ended_one_left_on_the_screen_is_no_prompt() {
+        let line = "─".repeat(100);
+        let left = format!(
+            "{line}\n  ❯ /exit                          Exit the CLI\n    /context\n\nResume this session \
+             with:\nclaude --resume 40f2a499\n$ claude --resume\n{line}\n"
+        );
+        let list = "  Resume session\n  ⌕ type to search\n\n    shop\n  ❯ Hello greeting reply\n    2 \
+                    seconds ago\n\n  space to preview · enter to resume · esc to close";
+        assert!(!input(&rows(&format!("{left}{list}"))));
+        assert!(!input(&rows(&format!("{line}\n❯ /exit\n{left}{list}"))));
+        // A draft of several rows is one, with an empty row in it too.
+        assert!(input(&rows(&format!("{line}\n❯ Fix this:\n\n  one\n  two\n{line}\n"))));
+        assert!(input(&rows(&format!("{left}\n Hi\n\n{line}\n❯ \n{line}\n"))));
     }
 
     #[test]
