@@ -1315,6 +1315,8 @@ impl Follow {
                 }
                 self.owes = false;
                 if !works {
+                    // It has rung for whatever was over by then.
+                    self.had_agents = false;
                     // The next turn has a time of its own.
                     self.says_first(SessionState::Idle);
                     self.helped = Some(at);

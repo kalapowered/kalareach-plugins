@@ -708,6 +708,28 @@ fn the_answer_to_the_first_of_two_messages_isnt_the_end() {
     assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
 }
 
+/// It has rung with the last subagent's report in it, so nothing is left to ring for.
+#[test]
+fn what_waits_behind_an_answer_that_rang_is_quiet() {
+    for log in [false, true] {
+        let mut shop = Shop::with_one_left();
+        shop.commands = vec!["m1"];
+        shop.says("And the window?");
+        shop.ends("a2");
+        shop.gets("<agent-message from=\"a2\">\nThe door is shut.\n</agent-message>");
+        shop.queue("enqueue", "<agent-message from=\"shop-2\">\nWe open.\n</agent-message>");
+        shop.replies_and_goes_on("All is shut.");
+        shop.rings("All is shut.");
+        shop.works("");
+        match log {
+            true => shop.hears_of("m1", ""),
+            false => shop.hears("shop-2", "We open.", false),
+        }
+        shop.replies("Noted.");
+        shop.rests();
+    }
+}
+
 /// Somebody takes it back at the desk, or it is lost: the answer before it was the last then, and
 /// has rung.
 #[test]
