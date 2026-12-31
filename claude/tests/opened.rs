@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Somebody at the desk looks into one of Claude Code's subagents, walks away and goes on from the
+//! phone. What the phone sends is for Claude, and its Stop ends no subagent.
+
+use kr_plugin::api::{Did, Row, Screen};
+use kr_plugin::testing::{Kr, program};
+use kr_plugin::time::Duration;
+use serde_json::json;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// The conversation itself and two subagents, as 2.1.358 lists them.
+const LIST: [&str; 3] = [
+    "main",
+    "general-purpose  Sleeping 280 seconds via Bash        1m 1s · ↓ 10.0k tokens",
+    "general-purpose  Sleeping for 280 seconds via Bash    1m 1s · ↓ 10.0k tokens",
+];
+
+#[derive(Default)]
+struct Desk {
+    /// Which of them is on the screen.
+    opened: usize,
+    /// Where the cursor is, if it is in the list.
+    cursor: Option<usize>,
+    /// What stands in the prompt, and in which row of that the cursor is.
+    held: String,
+    row: usize,
+    aside: String,
+    /// What each of them was told, and which was stopped.
+    told: Vec<(usize, String)>,
+    stopped: Vec<usize>,
+}
+
+impl Desk {
+    fn key(&mut self, bytes: &[u8]) {
+        let rows = self.held.lines().count().max(1);
+        match (bytes, self.cursor) {
+            (b"\x1b[B", None) if self.row + 1 < rows => self.row += 1,
+            (b"\x1b[B", None) => self.cursor = Some(0),
+            (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(LIST.len() - 1)),
+            (b"\x1b[A", Some(at)) => self.cursor = at.checked_sub(1),
+            (b"\r", Some(at)) => self.opened = at,
+            (b"\r", None) => {
+                self.told.push((self.opened, std::mem::take(&mut self.held)));
+                self.held = std::mem::take(&mut self.aside);
+            }
+            (b"\x1b", Some(_)) => self.cursor = None,
+            (b"\x1b", None) => self.stopped.push(self.opened),
+            (b"\x13", _) => self.aside = std::mem::take(&mut self.held),
+            (words, _) if words[0] >= b' ' => {
+                self.cursor = None;
+                self.held.push_str(&String::from_utf8_lossy(words));
+            }
+            (other, cursor) => panic!("{other:?} was typed at {cursor:?}"),
+        }
+    }
+
+    fn draw(&self, screen: &mut Screen) {
+        let rule = "─".repeat(60);
+        let above = match self.opened {
+            0 => rule.clone(),
+            _ => format!("{rule} Look at the till ─"),
+        };
+        let held = match (self.held.as_str(), self.opened) {
+            ("", 0) => String::new(),
+            ("", _) => "Message @general-purpose…".to_owned(),
+            (held, _) => held.replace('\n', "\n  "),
+        };
+        let works = if self.stopped.contains(&self.opened) { "" } else { " · esc to interrupt" };
+        let below = match (self.cursor, self.opened) {
+            (None, 0) => format!("  ⏸ manual mode on{works} · ↓ to manage"),
+            (None, _) => "  ⏸ manual mode on · esc to stop · ↓ to manage".to_owned(),
+            (Some(0), _) => "  ↑/↓ to select · enter to view".to_owned(),
+            _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
+        };
+        let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}\n");
+        for (at, name) in LIST.iter().enumerate() {
+            let cursor = if self.cursor == Some(at) { '❯' } else { ' ' };
+            let sign = if self.opened == at { '●' } else { '◯' };
+            text += &format!("\n{cursor} {sign} {name}");
+        }
+        let row = |(at, text): (u16, &str)| (at, Row { text: text.to_owned(), ..Row::default() });
+        screen.rows = (0..).zip(text.lines()).map(row).collect();
+        screen.paste = true;
+    }
+}
+
+fn at_the_desk(desk: Desk) -> (Kr, Rc<RefCell<Desk>>) {
+    let desk = Rc::new(RefCell::new(desk));
+    let typed = desk.clone();
+    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+        .on_run(|_, _| (b"{}".to_vec(), 0))
+        .on_type(move |screen, bytes| {
+            typed.borrow_mut().key(bytes);
+            typed.borrow().draw(screen);
+        })
+        .start();
+    let first = desk.clone();
+    kr.change(|screen| first.borrow().draw(screen));
+    let path = "/home/me/.claude/projects/-work/s.jsonl";
+    let begins = json!({ "cwd": "/work", "source": "startup", "transcript_path": path });
+    kr.hook_tells("SessionStart", &begins);
+    kr.pass(Duration::from_secs(1));
+    (kr, desk)
+}
+
+#[test]
+fn a_message_goes_to_claude_and_not_to_the_subagent_on_the_screen() {
+    for cursor in [None, Some(0), Some(2)] {
+        let (mut kr, desk) = at_the_desk(Desk { opened: 2, cursor, ..Desk::default() });
+        kr.say("Say hello.");
+        kr.pass(Duration::from_secs(3));
+        assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{cursor:?}");
+        assert!(desk.borrow().stopped.is_empty());
+    }
+}
+
+/// Of two rows, so Down goes through them first.
+#[test]
+fn a_draft_at_the_desk_stays_when_the_phone_leads_back() {
+    let held = "A half line\nand one more".to_owned();
+    let (mut kr, desk) = at_the_desk(Desk { opened: 1, held: held.clone(), ..Desk::default() });
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(1));
+    kr.say("Say hello.");
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+    assert_eq!(desk.borrow().held, held);
+}
+
+#[test]
+fn a_stop_ends_what_claude_does_and_no_subagent() {
+    for (opened, cursor) in [(1, None), (0, Some(1))] {
+        let (mut kr, desk) = at_the_desk(Desk { opened, cursor, ..Desk::default() });
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        let stop = kr.stop();
+        kr.pass(Duration::from_secs(3));
+        assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+        assert_eq!(desk.borrow().stopped, [0], "{opened} {cursor:?}");
+    }
+}

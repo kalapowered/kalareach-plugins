@@ -30,6 +30,10 @@ const STOPS: Duration = Duration::from_millis(500);
 const DRAWS: u64 = 250;
 /// The same where a key costs money if the screen shows less than what was typed.
 const QUIET: Duration = Duration::from_secs(2);
+/// How many keys may lead back from one of the agents: there can be many, and a long draft.
+const STEPS: usize = 60;
+/// How long Down may take to leave the prompt, if it stands in the last row of what is there.
+const ROW: Duration = Duration::from_millis(400);
 /// Words up to this length go in at one go, so that a key at the desk comes before or after them.
 const AT_ONCE: usize = 64;
 
@@ -188,7 +192,8 @@ impl Screen {
         let left = by.map_or(TURN, |by| by.saturating_duration_since(Instant::now()).min(TURN));
         let keyboard = self.cx.keyboard(left).await?;
         let (screen, keyboard) = (self.clone(), RefCell::new(Some((keyboard, ours))));
-        Some(Turn { screen, on, by, halts, stops: false, keyboard })
+        let turn = Turn { screen, on, by, halts, stops: false, keyboard };
+        turn.leaves_agents().await.then_some(turn)
     }
 }
 
@@ -221,6 +226,33 @@ impl Turn {
     /// A person has pressed Stop since, and that one waits for the keyboard.
     pub fn is_stopped(&self) -> bool {
         !self.stops && self.halts != self.screen.halts.get()
+    }
+
+    /// Leads from an agent that somebody at the desk looks into back to the conversation itself, and
+    /// from the list of the agents to the prompt. What stands in the prompt stays there. False where
+    /// that takes too long.
+    async fn leaves_agents(&self) -> bool {
+        // In front of a dialog these keys mean something else.
+        let at = |rows: &[String]| screen::agents(rows).filter(|_| screen::input(rows));
+        for _ in 0..STEPS {
+            let Some(seen) = at(&self.rows()) else { return true };
+            let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
+                (false, None) => return true,
+                // Down leads out of the prompt, from the last row of what stands in it.
+                (true, None) => (b"\x1b[B", ROW),
+                (true, Some(0)) => (b"\r", say::DRAW),
+                (_, Some(_)) => (b"\x1b[A", say::DRAW),
+            };
+            let same = |rows: &[String]| at(rows) == Some(seen);
+            if self.press_on(key, same).await.is_err() {
+                return false;
+            }
+            let follows = self.until(most, |rows| !same(rows)).await;
+            if !follows && seen.cursor.is_some() {
+                return false;
+            }
+        }
+        false
     }
 
     /// Lets a Stop have the keyboard, where nothing more is typed for this one.

@@ -338,7 +338,9 @@ pub fn box_of(rows: &[String]) -> Option<(usize, usize)> {
 /// cursor of what is in front of it and the last ones that are drawn. None of them counts seconds.
 pub fn takes_keys(rows: &[String]) -> Vec<usize> {
     if let Some((top, bottom)) = box_of(rows).filter(|_| input(rows)) {
-        return (top..=bottom).collect();
+        // Or the row of the conversation itself in the list of its agents.
+        let main = agents_from(rows).filter(|&at| rows[at].trim_start().starts_with('❯'));
+        return (top..=bottom).chain(main).collect();
     }
     let drawn = |at: &usize| !rows[*at].trim().is_empty();
     let mut at: Vec<usize> = (0..rows.len()).rev().filter(drawn).take(2).collect();
@@ -720,6 +722,28 @@ pub const MODES: [(&str, &str, &str, &str); 5] = [
 /// anything.
 pub fn footer(rows: &[String]) -> &[String] {
     let Some(rule) = rows.iter().rposition(|row| is_rule(row)) else { return rows };
+    &rows[rule + 1..agents_from(rows).unwrap_or(rows.len())]
+}
+
+/// How things are in that list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Agents {
+    /// Somebody looks into one of them. What is typed goes to that one, and Esc stops it.
+    pub opened: bool,
+    /// How far below the conversation itself the cursor is, while it is in the list.
+    pub cursor: Option<usize>,
+}
+
+pub fn agents(rows: &[String]) -> Option<Agents> {
+    let list = rows[agents_from(rows)?..].iter().map(|row| row.trim_start());
+    let mut list = list.take_while(|row| !row.is_empty()).peekable();
+    let opened = list.peek()?.trim_start_matches(['❯', ' ']).starts_with(['◯', '○']);
+    Some(Agents { opened, cursor: list.position(|row| row.starts_with('❯')) })
+}
+
+/// Where the list of the agents begins.
+fn agents_from(rows: &[String]) -> Option<usize> {
+    let rule = rows.iter().rposition(|row| is_rule(row))?;
     let below = &rows[rule + 1..];
     // "● main", "❯ ◯ main", "● main      ↑ 1 more": the conversation itself is always the first.
     let first = |row: &String| {
@@ -728,10 +752,10 @@ pub fn footer(rows: &[String]) -> &[String] {
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('↑'))
     };
     let from = |&at: &usize| below[at - 1].trim().is_empty() && first(&below[at]);
-    let Some(from) = (1..below.len()).rev().find(from) else { return below };
+    let from = (1..below.len()).rev().find(from)?;
     // A status line can have such a row too, but the mode stands below it.
     let is_status = below[from..].iter().any(|row| row.trim_start().starts_with(['⏸', '⏵']));
-    if is_status { below } else { &below[..from] }
+    (!is_status).then_some(rule + 1 + from)
 }
 
 /// The mode that the footer shows, if it shows one. The footer is at the end of what is drawn,
