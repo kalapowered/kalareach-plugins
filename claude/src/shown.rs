@@ -394,7 +394,8 @@ impl Turn {
                 return false;
             }
             let cursor = self.cx.screen().cursor();
-            let quiet = if last { QUIET_DESK } else { DRAWS };
+            // Esc would stop an agent that is being opened.
+            let quiet = if last || self.on == On::Stop { QUIET_DESK } else { DRAWS };
             // The only keys that may go in there.
             let typed = self.type_anywhere(key, &Type::default(), quiet, same).await;
             match typed {
@@ -575,7 +576,7 @@ impl Turn {
         // The keys that lead back wait also for a Stop: one too many would send a draft.
         let stops = self.stops && quiet == DRAWS;
         let mut screens = self.cx.screens();
-        let end = Instant::now() + if stops { STOPS } else { STILL };
+        let begun = Instant::now();
         let mut before = None;
         loop {
             if self.is_stopped() {
@@ -588,13 +589,15 @@ impl Turn {
                 return Typed::No { why: Not::Screen };
             }
             let mut only = self.stands(&rows);
-            let drawn = !typed_within(desk, quiet);
+            // Somebody may be opening an agent, and Esc would stop that one. Nothing goes in then.
+            let opens = stops && screen::agents(&rows).is_some();
+            let stops = stops && !opens;
+            let drawn = !typed_within(desk, if opens { QUIET_DESK } else { quiet });
+            let end = begun + if stops { STOPS } else { STILL };
             let last = Instant::now() >= end;
-            // Somebody may be opening an agent, and Esc would stop that one.
-            let stops = stops && (last || screen::agents(&rows).is_none());
             // A mouse that moves counts as typed too. It has changed nothing here in all this time.
             let still = *before.get_or_insert_with(|| only.rows.clone()) == only.rows;
-            let calm = last && still;
+            let calm = last && still && !opens;
             if !stops && !drawn && !calm {
                 if last {
                     return Typed::No { why: Not::Desk };

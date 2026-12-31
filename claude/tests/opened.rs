@@ -726,15 +726,50 @@ fn esc_on_the_full_screen_stays_a_key_in_the_list_and_in_a_subagent() {
 /// The Enter at the desk that opens it is on its way when the phone's Stop comes.
 #[test]
 fn a_stop_waits_a_moment_for_somebody_who_opens_a_subagent() {
+    // The computer can be so busy that Claude Code draws it late.
+    for drawn in [150, 700, 900] {
+        let (mut kr, desk) = at_the_desk(Desk::default());
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        desk.borrow_mut().opened = 1;
+        kr.typed_at_the_desk();
+        kr.stop();
+        kr.pass(Duration::from_millis(drawn));
+        assert!(desk.borrow().stopped.is_empty(), "{drawn}");
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_secs(4));
+        assert_eq!(desk.borrow().stopped, [0], "{drawn}");
+    }
+}
+
+/// A mouse that moves counts as typed too. The phone hears that Claude goes on, and the next tap
+/// ends that.
+#[test]
+fn a_stop_beside_the_list_goes_in_only_once_the_desk_rests() {
     let (mut kr, desk) = at_the_desk(Desk::default());
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
-    desk.borrow_mut().opened = 1;
+    kr.typed_at_the_desk();
+    let stop = kr.stop();
+    for _ in 0..30 {
+        kr.typed_at_the_desk();
+        kr.pass(Duration::from_millis(100));
+    }
+    let Some(Did::No { text, .. }) = kr.did(stop) else { panic!("{:?}", kr.did(stop)) };
+    assert_eq!(text, "Claude Code still works. Tap Stop again.");
+    assert!(desk.borrow().stopped.is_empty());
+    let stop = kr.stop();
+    kr.pass(Duration::from_millis(1500));
+    assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// Without subagents there is nothing that such a mouse could keep it from.
+#[test]
+fn a_stop_waits_for_no_mouse_where_no_list_is() {
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
     kr.typed_at_the_desk();
     kr.stop();
-    kr.pass(Duration::from_millis(150));
-    assert!(desk.borrow().stopped.is_empty());
-    kr.change(|screen| desk.borrow().draw(screen));
-    kr.pass(Duration::from_secs(4));
+    kr.pass(Duration::from_millis(100));
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
