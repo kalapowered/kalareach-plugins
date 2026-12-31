@@ -54,7 +54,9 @@ fn shown(line: &str) -> String {
         let Some((text, after)) = numbers.split_once('\'').and_then(|(numbers, after)| {
             let byte = |number| u8::from_str_radix(number, 16).ok();
             let bytes = numbers.split("\\x").map(byte).collect::<Option<Vec<u8>>>()?;
-            Some((String::from_utf8(bytes).ok()?, after))
+            // A line end would break the row in two, and a quote would end the word.
+            let plain = |text: &String| !text.contains(|c: char| c.is_control() || c == '\'');
+            Some((String::from_utf8(bytes).ok().filter(plain)?, after))
         }) else {
             shown.push_str("$'\\x");
             rest = numbers;
