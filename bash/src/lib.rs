@@ -23,6 +23,7 @@ fn call(call: Call) -> Answer {
             Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(&shell, os, here))
         }
         Call::Launch { os: Os::Windows, login, .. } => Answer::Launch(git_bash(login)),
+        Call::Shown { line, .. } => Answer::Text { text: shown(&line) },
         other => posix::answer(other, quote),
     }
 }
@@ -42,6 +43,36 @@ fn git_bash(login: bool) -> Launch {
 /// their numbers.
 fn quote(text: &str) -> String {
     posix::quote_as_numbers(text, |c| matches!(c, ' '..='~'))
+}
+
+/// `'J'$'\xc3\xb6''rg'` from above as `'Jörg'`. What isn't text stays as it is.
+fn shown(line: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = line;
+    while let Some((before, numbers)) = rest.split_once("$'\\x") {
+        shown.push_str(before);
+        let Some((text, after)) = numbers.split_once('\'').and_then(|(numbers, after)| {
+            let byte = |number| u8::from_str_radix(number, 16).ok();
+            let bytes = numbers.split("\\x").map(byte).collect::<Option<Vec<u8>>>()?;
+            Some((String::from_utf8(bytes).ok()?, after))
+        }) else {
+            shown.push_str("$'\\x");
+            rest = numbers;
+            continue;
+        };
+        // One pair of quotes around it all.
+        if shown.ends_with('\'') {
+            shown.pop();
+        } else {
+            shown.push('\'');
+        }
+        shown.push_str(&text);
+        rest = after.strip_prefix('\'').unwrap_or_else(|| {
+            shown.push('\'');
+            after
+        });
+    }
+    shown + rest
 }
 
 /// `alias gs='git status'`, and `'it'\''s'` for a quote.

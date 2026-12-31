@@ -57,6 +57,9 @@ pub enum Call {
     /// The line that reads a start file again: `source ~/.zshrc`. `file` is a word already, as somebody
     /// types it.
     ReadAgain { shell: String, file: String },
+    /// This line as a person would write it, where [`Call::Quote`] writes a name in a way that only the
+    /// shell reads well. It is for the row of a command and never typed. [`Answer::Text`].
+    Shown { shell: String, line: String },
 
     // ---- To the plugin of an agent or a program
     /// These words behind its command open it with its screen: `codex` does, `codex exec` doesn't.
@@ -82,7 +85,8 @@ impl Call {
             Call::Quote { .. }
             | Call::ToRun { .. }
             | Call::GoTo { .. }
-            | Call::ReadAgain { .. } => {
+            | Call::ReadAgain { .. }
+            | Call::Shown { .. } => {
                 matches!(answer, Answer::Text { .. })
             }
             Call::Launch { .. } => matches!(answer, Answer::Launch(_)),
