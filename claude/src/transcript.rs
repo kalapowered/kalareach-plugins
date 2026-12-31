@@ -6,7 +6,7 @@ use crate::text::file_name;
 use crate::{limit, tools};
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
-use kr_plugin::text::{end_of, millis, plain, short};
+use kr_plugin::text::{end_of, first_words, millis, plain, short, start_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -85,6 +85,25 @@ fn with_output(title: String, text: String) -> What {
     what
 }
 
+/// A row that opens to these words, which are read from the top.
+fn words(title: String, words: &str) -> What {
+    let mut what = tools::ran("", title, String::new(), RunState::Good);
+    if let What::Ran(ran) = &mut what {
+        start_of(words, OUTPUT).clone_into(&mut ran.output);
+    }
+    what
+}
+
+/// Without what Claude Code tells Claude about the words of an agent, which stands above them.
+fn without_notice(body: &str) -> &str {
+    let rest = body.strip_prefix("<artifact-content-authored-by-others/>").map(str::trim_start);
+    let rest = rest.map(|rest| match rest.starts_with("This agent read ") {
+        true => rest.split_once('\n').map_or("", |(_, rest)| rest),
+        false => rest,
+    });
+    rest.unwrap_or(body).trim()
+}
+
 struct Call {
     name: String,
     input: Value,
@@ -138,6 +157,8 @@ pub struct Reading {
     open: BTreeMap<String, Call>,
     /// Calls whose work goes on after their result: a subagent, or a command in the background.
     background: BTreeMap<String, Call>,
+    /// What agents and commands in the background are for, by their number.
+    tasks: BTreeMap<String, String>,
     /// The ask that stands for a question or a plan, by tool call.
     asks: BTreeMap<String, String>,
     todo: Vec<(String, TodoEntry)>,
@@ -207,8 +228,13 @@ impl Reading {
         match record["type"].as_str() {
             Some("user") if record["isMeta"] == true => {
                 // "Another Claude session sent a message:", which begins a turn here.
-                if record["origin"]["kind"] == "peer" && !self.turn {
-                    self.begins_unasked();
+                if record["origin"]["kind"] == "peer" {
+                    if !self.turn {
+                        self.begins_unasked();
+                    }
+                    let content = &record["message"]["content"];
+                    let text = content.as_str().or_else(|| content[0]["text"].as_str());
+                    out.extend(self.told(text.unwrap_or_default(), id, at));
                 }
                 self.attached(&record, at, &mut out);
             }
@@ -268,8 +294,13 @@ impl Reading {
             Some("queue-operation") => self.queue(&record, at, &mut out),
             Some("attachment") if record["attachment"]["type"] == "queued_command" => {
                 if let Some(text) = record["attachment"]["prompt"].as_str() {
-                    self.delivered(text.trim(), at, &mut out);
+                    self.delivered(text.trim(), id, at, &mut out);
                 }
+            }
+            // Again and again, so also where the beginning of the conversation isn't read.
+            Some("attachment") if record["attachment"]["type"] == "task_status" => {
+                let of = &record["attachment"];
+                self.is_for(&of["taskId"], &of["description"]);
             }
             Some("call-started") => {
                 if let Some(call) = record["toolUseId"].as_str() {
@@ -344,7 +375,7 @@ impl Reading {
         let text = text.trim();
         if text.starts_with("<task-notification>") {
             self.begins_unasked();
-            return self.background_ended(text, at, out);
+            return self.background_ended(text, id, at, out);
         }
         if text.starts_with("<local-command-stdout>") {
             return self.printed(text, id, at, out);
@@ -354,6 +385,7 @@ impl Reading {
         }
         if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
             self.begins_unasked();
+            return out.extend(self.told(text, id, at));
         }
         if text.starts_with("Your claude.ai usage ") && text.ends_with(GOES_ON) {
             // Its own words to Claude, not the person's.
@@ -392,7 +424,7 @@ impl Reading {
         // Of two with the same words, the one that has left the queue.
         let waited = self.dequeued.iter().position(|(_, waiting, _)| *waiting == text);
         if waited.is_none() && self.queued.iter().any(|(_, waiting, _)| *waiting == text) {
-            return self.delivered(&text, at, out);
+            return self.delivered(&text, id, at, out);
         }
         let waited = waited.map(|at| self.dequeued.remove(at).0);
         let again = self.phone(&text, at).and_then(|typed| typed.id);
@@ -612,7 +644,7 @@ impl Reading {
             }
             _ if tools::hidden(name) || self.writes_a_plan(input) => {}
             _ => {
-                let (title, detail) = tools::title(name, input);
+                let (title, detail) = self.title(name, input);
                 let icon = tools::icon(name);
                 out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
             }
@@ -674,6 +706,7 @@ impl Reading {
                 if !failed
                     && (tool["status"] == "async_launched" || tool["backgroundTaskId"].is_string())
                 {
+                    self.is_for(&tool["agentId"], &call.input["description"]);
                     let (title, detail) = tools::title(name, &call.input);
                     let detail = match detail.as_str() {
                         "" => "Runs in the background".to_owned(),
@@ -689,11 +722,13 @@ impl Reading {
                     (false, true) => RunState::Failed,
                     (false, false) => RunState::Good,
                 };
-                let (title, detail) = tools::title(name, &call.input);
-                let (output, more) = match (stopped, boilerplate) {
-                    (true, true) => (String::new(), false),
-                    _ => {
-                        let printed = text.strip_prefix("Error: ").unwrap_or(&text);
+                let (title, detail) = self.title(name, &call.input);
+                let printed = text.strip_prefix("Error: ").unwrap_or(&text);
+                let (output, more) = match tools::behind(name, &call.input, printed) {
+                    _ if stopped && boilerplate => (String::new(), false),
+                    // Read from the top. All that there is more of is Claude Code's own record.
+                    Some(words) => (start_of(&words, OUTPUT).to_owned(), false),
+                    None => {
                         let (end, more) = end_of(printed, OUTPUT, usize::MAX);
                         (end.to_owned(), more)
                     }
@@ -728,6 +763,7 @@ impl Reading {
     /// What goes on in the background, and what phones have sent, outlast their conversation.
     pub fn carry(&mut self, before: Reading) {
         self.background = before.background;
+        self.tasks = before.tasks;
         self.typed = before.typed;
         self.ours = before.ours;
         self.rows = before.rows;
@@ -746,20 +782,83 @@ impl Reading {
             .collect()
     }
 
-    /// Claude Code's word that work in the background ended: its row says so.
-    fn background_ended(&mut self, text: &str, at: u64, out: &mut Vec<Entry>) {
-        let state = match between(text, "<status>", "</status>") {
-            Some("completed") => RunState::Good,
-            Some("failed") => RunState::Failed,
-            Some("killed" | "stopped") => RunState::Stopped,
+    /// What a tool does, with what an agent or a command is for in place of its number.
+    fn title(&self, name: &str, input: &Value) -> (String, String) {
+        let key = match name {
+            "SendMessage" => "to",
+            "TaskStop" => "task_id",
+            _ => return tools::title(name, input),
+        };
+        let Some(task) = input[key].as_str().and_then(|number| self.tasks.get(number)) else {
+            return tools::title(name, input);
+        };
+        let (title, detail) = tools::title(name, input);
+        match name {
+            "TaskStop" => (format!("Stop: {task}"), detail),
+            _ => (title.replacen("an agent", task, 1), detail),
+        }
+    }
+
+    fn is_for(&mut self, number: &Value, task: &Value) {
+        if let (Some(number), Some(task)) = (number.as_str(), task.as_str())
+            && !task.is_empty()
+        {
+            self.tasks.insert(number.to_owned(), short(task, 80));
+        }
+    }
+
+    /// The row of a message that an agent wrote to Claude, or another Claude Code on this computer.
+    fn told(&self, text: &str, id: &str, at: u64) -> Option<Entry> {
+        let (tag, from) = FROM_AGENTS.iter().find_map(|tag| Some((*tag, text.find(tag)?)))?;
+        let (head, body) = text[from..].split_once('>')?;
+        let end = body.rfind(&tag.trim_end().replacen('<', "</", 1)).unwrap_or(body.len());
+        let named = |name: &str| between(head, &format!(" {name}=\""), "\"");
+        let who = match named("from").and_then(|number| self.tasks.get(number)) {
+            Some(task) => task.clone(),
+            None if tag == FROM_AGENTS[0] => "an agent".to_owned(),
+            None => match named("from-name") {
+                Some(name) => format!("another Claude Code ({name})"),
+                None => "another Claude Code".to_owned(),
+            },
+        };
+        let body = without_notice(body[..end].trim());
+        Some(entry(id, at, words(format!("Message from {who}: {}", first_words(body)), body)))
+    }
+
+    /// Claude Code's word that work in the background ended: its row says so. An agent gives a report
+    /// then, and may do so again each time that it was told to go on: that is a row where it comes.
+    fn background_ended(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
+        let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
+        let number = between(text, "<task-id>", "</task-id>").unwrap_or_default();
+        let agent = summary.strip_prefix("Agent \"").and_then(|rest| rest.rsplit_once('"'));
+        if let Some((task, _)) = agent {
+            self.is_for(&number.into(), &task.into());
+        }
+        // It has only ended a turn of its own, and what it began still runs.
+        if agent.is_some_and(|(_, how)| how.contains("waiting on its own")) {
+            return;
+        }
+        let (state, how) = match between(text, "<status>", "</status>") {
+            Some("completed") => (RunState::Good, "finished"),
+            Some("failed") => (RunState::Failed, "failed"),
+            Some("killed" | "stopped") => (RunState::Stopped, "stopped"),
             _ => return,
         };
+        if let Some((task, _)) = agent {
+            let result = text.split_once("<result>").and_then(|(_, rest)| {
+                rest.rsplit_once("</result>").map(|(result, _)| without_notice(result.trim()))
+            });
+            let mut what = words(format!("Subagent {how}: {task}"), result.unwrap_or_default());
+            if let What::Ran(ran) = &mut what {
+                ran.state = state;
+            }
+            out.push(entry(id, at, what));
+        }
         let Some(id) = between(text, "<tool-use-id>", "</tool-use-id>") else { return };
         let Some(call) = self.background.remove(id) else { return };
         let (title, detail) = tools::title(&call.name, &call.input);
         let mut what = tools::ran(tools::icon(&call.name), title, detail, state);
         if let What::Ran(ran) = &mut what {
-            let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
             let code =
                 summary.rsplit_once("(exit code ").and_then(|(_, rest)| rest.split_once(')'));
             ran.exit = code.and_then(|(code, _)| code.parse().ok());
@@ -841,9 +940,12 @@ impl Reading {
         self.queued.iter().position(|(_, waiting, _)| *waiting == named)
     }
 
-    fn delivered(&mut self, text: &str, at: u64, out: &mut Vec<Entry>) {
+    fn delivered(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
         if text.starts_with("<task-notification>") {
-            return self.background_ended(text, at, out);
+            return self.background_ended(text, id, at, out);
+        }
+        if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
+            return out.extend(self.told(text, id, at));
         }
         let which = self.queued.iter().position(|(_, waiting, _)| waiting == text);
         if let Some(which) = which {
@@ -1015,16 +1117,89 @@ mod tests {
         let begins = json!({"type": "user", "uuid": "u", "isMeta": true, "origin": {"kind": "peer"},
             "message": {"content": format!("Another Claude session sent a message:\n{message}\n\nThis \
                                             came from another Claude session")}});
-        assert!(reading.line(0, &begins.to_string()).is_empty());
+        let row = |entries: Vec<Entry>| match &entries[..] {
+            [Entry { what: What::Ran(ran), .. }] => (ran.title.clone(), ran.output.clone()),
+            other => panic!("{} rows", other.len()),
+        };
+        let title = "Message from another Claude Code (shop): The tests pass.";
+        let shown = (title.to_owned(), "The tests pass.".to_owned());
+        assert_eq!(row(reading.line(0, &begins.to_string())), shown);
         assert!(reading.turn && reading.news && reading.unasked == 1);
         // One that comes while Claude works begins nothing.
         let given = json!({"type": "attachment", "attachment": {"type": "queued_command",
             "prompt": message, "commandMode": "prompt", "origin": {"kind": "peer"}}});
         let removed = queue("remove", Some(message));
-        for record in [queue("enqueue", Some(message)), removed, given] {
+        for record in [queue("enqueue", Some(message)), removed] {
             assert!(reading.line(0, &record.to_string()).is_empty());
         }
+        assert_eq!(row(reading.line(0, &given.to_string())), shown);
         assert_eq!((reading.unasked, reading.waiting().len()), (1, 0));
+    }
+
+    /// As 2.1.358 writes what its agents say and do.
+    #[test]
+    fn agents_are_called_by_what_they_are_for() {
+        let (number, mut reading) = ("a1b2c3d4e5f60718a", Reading::default());
+        let mut shown = |record: Value| {
+            let entries = reading.line(0, &record.to_string());
+            let rows = entries.into_iter().map(|entry| match entry.what {
+                What::Ran(ran) => (ran.title, ran.state, ran.output),
+                other => panic!("{other:?}"),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let given = |prompt: String| {
+            json!({ "type": "attachment", "uuid": "g",
+                "attachment": { "type": "queued_command", "prompt": prompt } })
+        };
+        let writes = |words: &str| {
+            given(format!("<agent-message from=\"{number}\">\n{words}\n</agent-message>"))
+        };
+        let row = |title: &str, state: RunState, output: &str| {
+            vec![(title.to_owned(), state, output.to_owned())]
+        };
+        use RunState::{Good, Running, Stopped};
+        assert_eq!(shown(writes("Hi.")), row("Message from an agent: Hi.", Good, "Hi."));
+        let known = json!({ "type": "attachment", "attachment": { "type": "task_status",
+            "taskId": number, "taskType": "local_agent", "description": "Review the shop" } });
+        assert!(shown(known).is_empty());
+        let words = "**Two** faults, see `a.py`.\n\n- One.</p>\n- Two.";
+        let notice = "<artifact-content-authored-by-others/>\nThis agent read Artifact content.\n";
+        let title = "Message from Review the shop: Two faults, see a.py.";
+        assert_eq!(shown(writes(words)), row(title, Good, words));
+        assert_eq!(shown(writes(&format!("{notice}{words}"))), row(title, Good, words));
+        let call = |id: &str, name: &str, input: Value| {
+            json!({ "type": "assistant", "uuid": "c", "message": { "content": [
+                { "type": "tool_use", "id": id, "name": name, "input": input }] } })
+        };
+        let result = |id: &str, printed: &str| {
+            json!({ "type": "user", "uuid": "r", "message": { "content": [
+                { "type": "tool_result", "tool_use_id": id, "content": printed }] } })
+        };
+        let title = "Message to Review the shop: Go on";
+        let input = json!({ "to": number, "summary": "Go on", "message": "Go on.\nThen stop." });
+        assert_eq!(shown(call("s", "SendMessage", input)), row(title, Running, ""));
+        let printed = "{\"success\":true,\"message\":\"Message queued\"}";
+        assert_eq!(shown(result("s", printed)), row(title, Good, "Go on.\nThen stop."));
+        let stops = call("t", "TaskStop", json!({ "task_id": number }));
+        assert_eq!(shown(stops), row("Stop: Review the shop", Running, ""));
+        // Its reports. Each may come with the number of the call that began it, or without.
+        let told = |status: &str, how: &str| {
+            given(format!(
+                "<task-notification>\n<task-id>{number}</task-id>\n<status>{status}</status>\n\
+                 <summary>Agent \"Review the shop\" {how}</summary>\n<result>Two \
+                 faults.\nBoth repaired.</result>\n</task-notification>"
+            ))
+        };
+        let report = "Two faults.\nBoth repaired.";
+        let title = "Subagent finished: Review the shop";
+        assert_eq!(shown(told("completed", "finished")), row(title, Good, report));
+        let title = "Subagent stopped: Review the shop";
+        assert_eq!(shown(told("killed", "was stopped by Claude")), row(title, Stopped, report));
+        assert!(shown(told("completed", "is waiting on its own background work")).is_empty());
+        let again = "<task-notification>\n<summary>Agent \"Review the shop\" is working again: \
+                     another agent sent it a message</summary>\n</task-notification>";
+        assert!(shown(given(again.to_owned())).is_empty());
     }
 
     #[test]
