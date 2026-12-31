@@ -87,6 +87,7 @@ Some more lines are for programs that run other programs, like `sudo`, `npx`, `s
 | `edits` | `true`: a tap on another line moves the cursor there | `false` |
 | `quit` | The keys that leave the program | `<ctrl+d>` |
 | `stop` | The key that stops what it does, by its name alone, such as `esc`. `''`: your phone shows no Stop | `ctrl+c` |
+| `stop_while` | A list of words. Your phone shows Stop only while the row with the cursor has one of them | Stop is always there |
 
 Each `[[button]]` needs an `id`, a `name` and `keys`. It can have a `hint` (what the button is in the terminal, such as `^O`), an `icon`, and `ask` or `pick` as above. Your phone remembers a pinned button by its id, so never change one that is in use.
 

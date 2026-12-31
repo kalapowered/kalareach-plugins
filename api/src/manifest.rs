@@ -453,6 +453,9 @@ pub struct ScreenRules {
     pub quit: Option<String>,
     /// The key that is its own Stop, `esc`, if that isn't Ctrl+C. Empty: no key at all.
     pub stop: Option<String>,
+    /// A phone shows Stop only while the row with the cursor holds one of these, for a program that
+    /// does nothing with that key at other times. Empty: always.
+    pub stop_while: Vec<String>,
     /// Words on a screen that a key there would buy something. They come on top of the host's own.
     pub buys: Vec<String>,
 }
@@ -469,6 +472,7 @@ impl Default for ScreenRules {
             no_tap: Vec::new(),
             quit: None,
             stop: None,
+            stop_while: Vec::new(),
             buys: Vec::new(),
         }
     }
