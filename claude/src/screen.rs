@@ -769,7 +769,7 @@ pub const BELOW: usize = usize::MAX;
 /// that somebody looks into one of them, or has the cursor there.
 pub fn agents(rows: &[String]) -> Option<Agents> {
     let Some(from) = agents_from(rows) else {
-        let told = prompt(rows).is_some_and(|held| held.starts_with(TELLS));
+        let told = prompt(rows).is_some_and(|held| tells(&held));
         let stops = || hint(rows).split('·').any(|part| part.trim().starts_with("esc to s"));
         let is_out = marked(rows, true).is_some();
         let opened = told || stops() || is_out && named(rows).is_some();
@@ -811,11 +811,14 @@ pub fn is_bare(rows: &[String]) -> bool {
 /// Somebody looks into an agent, as the empty prompt says, and the window has no room for the row
 /// below it.
 fn opens_unseen(rows: &[String]) -> bool {
-    hint_at(rows).is_none() && prompt(rows).is_some_and(|held| held.starts_with(TELLS))
+    hint_at(rows).is_none() && prompt(rows).is_some_and(|held| tells(&held))
 }
 
-/// What an empty prompt says while an agent is on the screen: "Message @general-purpose…".
-const TELLS: &str = "❯message@";
+/// What an empty prompt says while an agent is on the screen: "Message @general-purpose…". A message
+/// can begin like that too.
+fn tells(held: &str) -> bool {
+    held.starts_with("❯message@") && held.ends_with('…')
+}
 const SELECT: &str = "↑/↓ to select";
 const VIEW: &str = "enter to view";
 

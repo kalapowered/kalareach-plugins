@@ -292,6 +292,24 @@ fn the_way_back_is_found_in_a_low_window() {
     }
 }
 
+/// Nor is one that somebody has begun at the desk.
+#[test]
+fn a_message_that_begins_like_an_opened_subagent_is_none() {
+    let words = "Message @anna that the release is out";
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
+    let wish = kr.say(words);
+    kr.pass(Duration::from_secs(3));
+    assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
+    assert_eq!(desk.borrow().told, [(0, words.to_owned())]);
+    let held = words.to_owned();
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, held, ..Desk::default() });
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(3));
+    assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
 /// Without that row nobody knows where a key goes.
 #[test]
 fn nothing_is_typed_where_a_low_window_hides_whose_prompt_it_is() {
