@@ -379,6 +379,10 @@ A `Ran` has a `title` like "Read notes.txt" and says how it went. Set `icon` to 
 
 Then your phone can display a command as a command and a plan as a text, and `kr` can write "Edit a.rs and 1 more" where only a single line fits.
 
+A program may bring up a dialog box that only its screen tells you about, such as a menu. If you wish to pass this on to the phone you can use `cx.card`. Here `rows` is the set of screen rows it applies to, `text` is a single-line prompt, and `keys` are the valid keys for a response. On the phone, the rows will be shown with buttons for each key, and `kr` can only press a key if the relevant rows are unchanged. When the dialog box is dismissed, you should call `cx.card(None)`.
+
+Certain information, such as agent usage, is displayed for the user to view. To send this information to the phone, use the card's `page` to specify the name of the information; the phone will display it from the top, and include a button to dismiss it. Displaying a page does not ring the phone, or alter the session state. The functions in `kr_plugin::page` can be used to produce such a card based on the current screen rows.
+
 ### Test it
 
 ```sh
