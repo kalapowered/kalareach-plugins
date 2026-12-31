@@ -126,6 +126,7 @@ pub async fn message(
         if let Err(why) = erase(screen, there.clone(), None, here).await {
             return untyped(why);
         }
+        screen.unheard.borrow_mut().clear();
     } else if there.as_deref() != Some("❯") {
         // Whatever stands there is somebody's, or an example that Claude Code shows in an empty
         // prompt, where this key does nothing. Ctrl+S puts it aside, and Claude Code brings it

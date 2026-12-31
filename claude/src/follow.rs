@@ -56,7 +56,7 @@ const SETTLING: Duration = Duration::from_secs(20);
 /// A mode that stayed this long was chosen. Shift+Tab goes through others on its way round.
 const CHOSEN: Duration = Duration::from_secs(2);
 /// How long the transcript may take to have a message that Claude Code has.
-const SAID: Duration = Duration::from_secs(1);
+const SAID: Duration = Duration::from_secs(3);
 /// Two Esc within this time at rest open a list or empty the prompt.
 const AGAIN: Duration = Duration::from_secs(2);
 /// How long the next rows wait for the cards of the turn before.
@@ -2160,6 +2160,8 @@ impl Follow {
             What::Said(said) => unheard.push((entry.id.clone(), said.text.clone())),
             // Such as that somebody pressed Stop.
             What::Note { .. } => {}
+            // What Claude says to the news of a subagent is no answer to them.
+            _ if self.reading.news => {}
             _ => unheard.clear(),
         }
         drop(unheard);

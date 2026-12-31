@@ -147,6 +147,31 @@ fn a_paste_or_a_picture_in_the_box_is_never_taken_for_what_a_stop_gave_back() {
 }
 
 #[test]
+fn a_subagent_s_report_after_such_a_stop_is_no_answer_to_what_stands_in_the_box() {
+    let mut scene = given_back();
+    let record = |kind: &str, id: &str, message: Value| {
+        json!({ "type": kind, "uuid": id, "timestamp": "2026-01-01T00:01:00.500Z",
+                "message": message })
+    };
+    let report = "<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n\
+                  <summary>Agent \"Look at the till\" finished</summary>\n\
+                  <result>The till is right.</result>\n</task-notification>";
+    let news = record("user", "n1", json!({ "role": "user", "content": report }));
+    let says = json!({ "id": "m1", "role": "assistant", "stop_reason": "end_turn",
+                       "content": [{ "type": "text", "text": "The till is right." }] });
+    let says = record("assistant", "n2", says);
+    let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
+    transcript.extend(format!("{news}\n{says}\n").as_bytes());
+    scene.kr.pass(Duration::from_secs(3));
+    let wrote =
+        |what: &What| matches!(what, What::Wrote { text, .. } if text == "The till is right.");
+    assert!(scene.kr.items.iter().any(|(_, what)| wrote(what)), "{:?}", scene.kr.items);
+    scene.kr.say("Say hello.");
+    let typed = scene.typed_now(Duration::from_secs(1));
+    assert!(typed.starts_with('\u{15}'), "{typed:?}");
+}
+
+#[test]
 fn half_a_line_of_somebody_at_the_desk_is_put_aside_and_comes_back() {
     let mut scene = Scene::open("draft");
     scene.to("says: Say hello.");
