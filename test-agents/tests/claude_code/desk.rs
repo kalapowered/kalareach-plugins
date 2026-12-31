@@ -116,9 +116,11 @@ impl Desk {
         file.map(|file| std::fs::read_to_string(file).unwrap()).unwrap_or_default()
     }
 
+    /// Without the last line while it is still being written.
     pub fn records(&self) -> Vec<Value> {
         let written = self.written();
-        written.lines().map(|line| serde_json::from_str(line).expect("a whole record")).collect()
+        let whole = written.split_inclusive('\n').filter(|line| line.ends_with('\n'));
+        whole.map(|line| serde_json::from_str(line).expect("a whole record")).collect()
     }
 
     /// What its process file says.
