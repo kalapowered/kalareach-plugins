@@ -2,8 +2,10 @@
 
 //! Codex followed in the main process. The test is `kr codex` with the server behind it.
 
-use kr_plugin::api::talk::{Answer, AskWhat, DetailIs, FileRef, RunState, SessionState, What};
-use kr_plugin::api::{Did, Phones, Shown, Stands, Taken, Wish};
+use kr_plugin::api::talk::{
+    Answer, AskWhat, DetailIs, FileRef, QuestionReply, RunState, SessionState, What,
+};
+use kr_plugin::api::{Did, Over, Phones, Shown, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -654,6 +656,47 @@ fn a_permission_is_answered_from_either_side() {
     assert!(codex.kr.asks.is_empty());
     let rows: Vec<_> = codex.said();
     assert_eq!(rows, ["No answer needed"], "each run has one row");
+}
+
+#[test]
+fn several_questions_show_each_with_its_answer() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let question = |id: &str, text: &str| json!({ "id": id, "question": text, "options": [{ "label": "Yes" }, { "label": "No" }] });
+    // Their ids sort another way than they were asked.
+    let asked = [question("z", "Tea?"), question("m", "Milk?"), question("a", "Sugar?")];
+    let params = json!({ "threadId": T, "turnId": "t1", "itemId": "q", "questions": asked });
+    let method = "item/tool/requestUserInput";
+    let rows = |codex: &Codex| {
+        let rows = codex.kr.items.iter().filter_map(|(_, what)| match what {
+            What::Asked { title, reply, .. } => Some((title.clone(), reply.clone())),
+            _ => None,
+        });
+        rows.collect::<Vec<_>>()
+    };
+    let row = |title: &str, reply: &str| (title.to_owned(), Some(reply.to_owned()));
+    codex.request(7, method, params.clone());
+    assert_eq!(rows(&codex), [("Tea?".to_owned(), None)]);
+    codex.told();
+    let reply = |question: &str, choice: &str| QuestionReply {
+        question: question.to_owned(),
+        choices: vec![choice.to_owned()],
+        text: None,
+    };
+    let replies = vec![reply("a", "No"), reply("z", "Yes")];
+    codex.kr.answer("codex-i1-7", Answer::Replies { replies });
+    let result = codex.told().remove(0)["result"].take();
+    codex.up(json!({ "kind": "answered", "id": 7, "here": false, "result": result }));
+    let first = [row("Tea?", "Yes"), row("Milk?", "Not answered"), row("Sugar?", "No")];
+    assert_eq!(rows(&codex), first);
+    // The same at the desk.
+    codex.request(8, method, params);
+    let result = json!({ "answers": { "a": { "answers": ["Yes"] }, "m": { "answers": ["No"] },
+        "z": { "answers": ["user_note: Green"] } } });
+    codex.up(json!({ "kind": "answered", "id": 8, "here": true, "result": result }));
+    let second = [row("Tea?", "Green"), row("Milk?", "No"), row("Sugar?", "Yes")];
+    assert_eq!(rows(&codex)[3..], second);
+    assert!(matches!(&codex.kr.unasked[0], (_, Over::Here { reply }) if reply == "Green; No; Yes"));
 }
 
 #[test]

@@ -28,6 +28,8 @@ const KEPT: usize = 2000;
 enum Outcome {
     /// Codex has it. This is what was said.
     Taken(String),
+    /// The server has this reply.
+    Given(Value),
     /// The desk was sooner, and this is what it said.
     Desk(Value),
     /// `kr codex` hasn't taken it yet, so it may still arrive. With it, what the person wants
@@ -134,9 +136,8 @@ impl Waiting {
             Ok(Some(reply)) => reply,
             Ok(None) => return,
             Err(Some(answered)) if answered.here => {
-                let words = self.words(&answered.result);
-                self.show(Some(words.clone()));
-                return ticket.answered_here(words);
+                self.show_reply(&answered.result);
+                return ticket.answered_here(self.words(&answered.result));
             }
             Err(_) => return self.show(Some("No answer needed".into())),
         };
@@ -145,10 +146,14 @@ impl Waiting {
                 reply.taken();
                 self.show(Some(words));
             }
+            Outcome::Given(result) => {
+                reply.taken();
+                self.show_reply(&result);
+            }
             Outcome::Desk(result) => {
                 let words = self.words(&result);
                 reply.refused(format!("It was answered at the computer: {words}"));
-                self.show(Some(words));
+                self.show_reply(&result);
             }
             Outcome::Late(say) => {
                 // The phones hear now that nobody knows yet. The conversation says what happens to
@@ -159,8 +164,10 @@ impl Waiting {
                     // Nobody waits for these words any more, and Codex may do something else by now.
                     self.unsaid(say, Some(Refused::Stopped));
                 }
-                let words = got.map(|got| self.words(&got.result));
-                self.show(Some(words.unwrap_or_else(|| "No answer needed".into())));
+                match got {
+                    Some(got) => self.show_reply(&got.result),
+                    None => self.show(Some("No answer needed".into())),
+                }
             }
             Outcome::Lost(why) => {
                 reply.refused(why);
@@ -173,11 +180,27 @@ impl Waiting {
         }
     }
 
-    /// A reply to the request, in words for the conversation.
-    fn words(&self, result: &Value) -> String {
+    /// Each question of the request with what a reply says to it. Nothing if it isn't questions.
+    fn said(&self, result: &Value) -> Vec<(String, String)> {
         match &self.wanted {
-            For::Request { kind: Kind::Questions { secret }, .. } => asks::words(result, secret),
-            _ => asks::words(result, &[]),
+            For::Request { kind: Kind::Questions(asked), .. } => asks::answered(result, asked),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A reply to the request, in words.
+    fn words(&self, result: &Value) -> String {
+        match self.said(result) {
+            said if said.is_empty() => asks::words(result),
+            said => said.into_iter().map(|(_, words)| words).collect::<Vec<_>>().join("; "),
+        }
+    }
+
+    /// Shows what a reply says in the conversation.
+    fn show_reply(&self, result: &Value) {
+        match self.said(result) {
+            said if said.is_empty() => self.show(Some(asks::words(result))),
+            said => self.shared.cx.put_answers(&self.item, &self.ask, said),
         }
     }
 
@@ -199,7 +222,7 @@ impl Waiting {
                         if let Some(say) = say {
                             self.tell(on, &say).await;
                         }
-                        Outcome::Taken(self.words(&result))
+                        Outcome::Given(result)
                     }
                     // The request is over, and nobody said how.
                     Ok(None) => Outcome::Unsure,

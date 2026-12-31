@@ -11,15 +11,22 @@ use serde_json::{Map, Value, json};
 pub enum Kind {
     /// A command or network access, with what "don't ask again" would send, and the files and
     /// folders that the card names.
-    Command { always: Vec<(String, Value)>, files: Files },
+    Command {
+        always: Vec<(String, Value)>,
+        files: Files,
+    },
     /// Changes to these files.
     Files(Files),
     /// More access, as asked for, and the files and folders that the card names.
-    Access { permissions: Value, files: Files },
-    /// Questions, and the ids of those whose answers aren't to be shown.
-    Questions { secret: Vec<String> },
+    Access {
+        permissions: Value,
+        files: Files,
+    },
+    Questions(Vec<Question>),
     /// A tool of some MCP server, with the ways to remember a yes.
-    Tool { remember: Vec<String> },
+    Tool {
+        remember: Vec<String>,
+    },
     /// Only the terminal can answer it.
     Terminal,
 }
@@ -65,9 +72,7 @@ pub fn ask(
                 return Some((in_terminal(text), Kind::Terminal));
             }
             let questions: Vec<Question> = asked.iter().filter_map(question).collect();
-            let secret = questions.iter().filter(|question| question.secret);
-            let secret = secret.map(|question| question.id.clone()).collect();
-            (AskWhat::Question { questions }, Kind::Questions { secret })
+            (AskWhat::Question { questions: questions.clone() }, Kind::Questions(questions))
         }
         "mcpServer/elicitation/request" => elicitation(params),
         _ => return None,
@@ -410,7 +415,7 @@ pub fn reply(kind: &Kind, answer: &Answer) -> Option<(Value, Option<String>)> {
         Answer::Allow { always } => (true, always.as_deref(), None),
         Answer::Deny { say } => (false, None, say.clone().filter(|say| !say.trim().is_empty())),
         Answer::Replies { replies } => {
-            return matches!(kind, Kind::Questions { .. }).then(|| (answers(replies), None));
+            return matches!(kind, Kind::Questions(_)).then(|| (answers(replies), None));
         }
     };
     let result = match kind {
@@ -438,8 +443,8 @@ pub fn reply(kind: &Kind, answer: &Answer) -> Option<(Value, Option<String>)> {
             result
         }
         // Saying no to a question leaves it unanswered.
-        Kind::Questions { .. } if !allow => json!({ "answers": {} }),
-        Kind::Questions { .. } | Kind::Terminal => return None,
+        Kind::Questions(_) if !allow => json!({ "answers": {} }),
+        Kind::Questions(_) | Kind::Terminal => return None,
     };
     Some((result, say))
 }
@@ -483,20 +488,30 @@ pub fn answered_ids(message: &str) -> Vec<String> {
     replies.iter().filter_map(|reply| reply["questionItemId"].as_str().map(str::to_owned)).collect()
 }
 
-/// What a reply says, in words. `secret` are the questions whose answers aren't to be shown.
-pub fn words(result: &Value, secret: &[String]) -> String {
+/// Each question with what a reply says to it, in words and in the order asked.
+pub fn answered(result: &Value, asked: &[Question]) -> Vec<(String, String)> {
+    let said = asked.iter().map(|question| {
+        let words = match answer(&result["answers"][&question.id]) {
+            words if words.is_empty() => "Not answered".to_owned(),
+            _ if question.secret => "(hidden)".to_owned(),
+            words => words,
+        };
+        (question.text.clone(), words)
+    });
+    said.collect()
+}
+
+/// The answer to one question, as a reply has it.
+fn answer(answer: &Value) -> String {
+    let words = answer["answers"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let words = words.map(|word| word.strip_prefix("user_note: ").unwrap_or(word));
+    words.collect::<Vec<_>>().join(", ")
+}
+
+/// What a reply says, in words.
+pub fn words(result: &Value) -> String {
     if let Some(answers) = result["answers"].as_object() {
-        let mut all = Vec::new();
-        for (question, answer) in answers {
-            if secret.contains(question) {
-                all.push("(hidden)");
-                continue;
-            }
-            let words =
-                answer["answers"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            all.extend(words.map(|word| word.strip_prefix("user_note: ").unwrap_or(word)));
-        }
-        return all.join(", ");
+        return answers.values().map(answer).collect::<Vec<_>>().join("; ");
     }
     if let Some(permissions) = result["permissions"].as_object() {
         return if permissions.is_empty() { "Denied" } else { "Allowed" }.into();
@@ -683,7 +698,18 @@ mod tests {
         let result = answers(&replies);
         let expected = json!({ "q": { "answers": ["None of the above", "user_note: Kiwi"] } });
         assert_eq!(result["answers"], expected);
-        assert_eq!(words(&result, &[]), "None of the above, Kiwi");
-        assert_eq!(words(&result, &["q".to_owned()]), "(hidden)");
+        assert_eq!(words(&result), "None of the above, Kiwi");
+        let asked = |id: &str, secret: bool| {
+            let asked = json!({ "id": id, "question": format!("{id}?"), "isSecret": secret });
+            question(&asked).unwrap()
+        };
+        let row = |title: &str, reply: &str| (title.to_owned(), reply.to_owned());
+        // As they were asked, whatever their ids are.
+        let result = json!({ "answers": { "a": { "answers": ["1"] }, "z": { "answers": ["2"] },
+            "k": { "answers": ["key"] }, "b": { "answers": [] } } });
+        let all = [asked("z", false), asked("k", true), asked("a", false), asked("b", true)];
+        let rows =
+            [row("z?", "2"), row("k?", "(hidden)"), row("a?", "1"), row("b?", "Not answered")];
+        assert_eq!(answered(&result, &all), rows);
     }
 }

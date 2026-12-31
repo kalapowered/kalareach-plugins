@@ -18,6 +18,8 @@ pub enum Wanted {
 /// One question of a form, as its answer names it.
 pub struct Field {
     key: String,
+    /// What it asks.
+    text: String,
     kind: String,
     choices: Vec<Choice>,
 }
@@ -285,15 +287,16 @@ pub fn form(form: &Value) -> (AskWhat, Wanted) {
         }
         let text = ["description", "title"].iter().find_map(|name| field[name].as_str());
         let free = field["custom"] == true || choices.is_empty();
+        let text = text.unwrap_or(key).to_owned();
         questions.push(Question {
             id: key.to_owned(),
-            text: text.unwrap_or(key).to_owned(),
+            text: text.clone(),
             choices: choices.clone(),
             many: kind == "multiselect",
             free,
             secret: false,
         });
-        fields.push(Field { key: key.to_owned(), kind: kind.to_owned(), choices });
+        fields.push(Field { key: key.to_owned(), text, kind: kind.to_owned(), choices });
     }
     if questions.is_empty() {
         return terminal();
@@ -352,7 +355,31 @@ fn value(kind: &str, reply: &QuestionReply) -> Option<Value> {
     }
 }
 
-/// An answer that OpenCode has, in words. A choice is called what its button said.
+/// Each question of a form with the answer that OpenCode has, in words and in the order asked. A
+/// choice is called what its button said. Nothing where it isn't the answers to a form.
+pub fn answered(answer: &Value, wanted: &Wanted) -> Vec<(String, String)> {
+    let (Value::Object(answers), Wanted::Form(fields)) = (answer, wanted) else {
+        return Vec::new();
+    };
+    let said = fields.iter().map(|Field { key, text, choices, .. }| {
+        let name = |word: &str| {
+            choices.iter().find(|one| one.id == word).map_or(word, |one| &one.name).to_owned()
+        };
+        let words = match answers.get(key) {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(word)) => name(word),
+            Some(Value::Array(words)) => {
+                words.iter().filter_map(Value::as_str).map(name).collect::<Vec<_>>().join(", ")
+            }
+            Some(other) => name(&other.to_string()),
+        };
+        let words = if words.is_empty() { "Not answered".to_owned() } else { words };
+        (text.clone(), words)
+    });
+    said.collect()
+}
+
+/// An answer that OpenCode has, in words.
 pub fn words(decision_or_answer: &Value, wanted: &Wanted) -> String {
     match decision_or_answer {
         Value::String(decision) => match decision.as_str() {
@@ -361,26 +388,10 @@ pub fn words(decision_or_answer: &Value, wanted: &Wanted) -> String {
             "reject" => "Denied".into(),
             other => other.to_owned(),
         },
-        Value::Object(answers) => {
-            let fields: &[Field] = if let Wanted::Form(fields) = wanted { fields } else { &[] };
-            let words = answers.iter().map(|(key, value)| {
-                let field = fields.iter().find(|field| field.key == *key);
-                let name = |word: &str| {
-                    let mut choices = field.iter().flat_map(|field| &field.choices);
-                    choices.find(|one| one.id == word).map_or(word, |one| &one.name).to_owned()
-                };
-                match value {
-                    Value::String(word) => name(word),
-                    Value::Array(words) => {
-                        let words = words.iter().filter_map(Value::as_str).map(name);
-                        words.collect::<Vec<_>>().join(", ")
-                    }
-                    other => name(&other.to_string()),
-                }
-            });
-            words.collect::<Vec<_>>().join("; ")
-        }
-        _ => "Answered".into(),
+        answer => match answered(answer, wanted) {
+            said if said.is_empty() => "Answered".into(),
+            said => said.into_iter().map(|(_, words)| words).collect::<Vec<_>>().join("; "),
+        },
     }
 }
 
@@ -406,6 +417,23 @@ mod tests {
         assert_eq!(body, json!({ "answer": { "q0": "pear" } }));
         assert_eq!(words(&body["answer"], &wanted), "Pear");
         assert_eq!(words(&json!({ "q0": "Plum" }), &wanted), "Plum");
+        // Several are said as they were asked, whatever their keys are.
+        let field = |key: &str, title: &str, kind: &str| {
+            json!({ "key": key, "title": title, "type": kind,
+                "options": [{ "value": "a", "label": "Apple" }, { "value": "p", "label": "Pear" }] })
+        };
+        let fields = [
+            field("z", "Fruit?", "multiselect"),
+            field("m", "Drink?", "string"),
+            field("a", "Hungry?", "boolean"),
+        ];
+        let (_, wanted) = form(&json!({ "fields": fields }));
+        let row = |title: &str, reply: &str| (title.to_owned(), reply.to_owned());
+        let rows =
+            [row("Fruit?", "Apple, Pear"), row("Drink?", "Not answered"), row("Hungry?", "Yes")];
+        let answer = json!({ "a": true, "z": ["a", "p"] });
+        assert_eq!(answered(&answer, &wanted), rows);
+        assert_eq!(words(&answer, &wanted), "Apple, Pear; Not answered; Yes");
         // What isn't a number answers nothing, and the question stays.
         let number = json!({ "fields": [{ "key": "n", "title": "How many", "type": "number" }] });
         let (_, wanted) = form(&number);

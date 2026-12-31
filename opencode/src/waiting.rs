@@ -84,6 +84,10 @@ impl Waiting {
                 let (ask, title, detail) = (ask.clone(), title.clone(), detail.clone());
                 self.shared.cx.put(&*self.item, What::Asked { ask, title, detail, reply });
             };
+            let show_answer = |answer: &Value| match asks::answered(answer, &self.wanted) {
+                said if said.is_empty() => show(Some(asks::words(answer, &self.wanted))),
+                said => self.shared.cx.put_answers(&self.item, &ask, said),
+            };
             show(None);
             let mut ticket = self.shared.cx.ask(Ask {
                 id: ask.clone(),
@@ -98,9 +102,8 @@ impl Waiting {
                 said = &mut elsewhere => {
                     match said {
                         Ok(answer) => {
-                            let words = asks::words(&answer, &self.wanted);
-                            show(Some(words.clone()));
-                            ticket.answered_here(words);
+                            show_answer(&answer);
+                            ticket.answered_here(asks::words(&answer, &self.wanted));
                         }
                         Err(_) => show(Some("No answer needed".into())),
                     }
@@ -109,8 +112,8 @@ impl Waiting {
             };
             let Some(reply) = reply else { break };
             match timeout(REPLY, self.send(reply.on(), &reply.answer)).await {
-                Ok(Ok((words, say))) => {
-                    show(Some(words));
+                Ok(Ok((answer, say))) => {
+                    show_answer(&answer);
                     // With `kr` before the answer is, so that no end of ours loses the words.
                     let say = say.map(|words| (self.keep(&words), words));
                     reply.taken();
@@ -123,8 +126,10 @@ impl Waiting {
                 Ok(Err(true)) | Err(_) => reply.unsure(),
             }
             if let Ok(said) = timeout(MOMENT, &mut elsewhere).await {
-                let words = said.map(|answer| asks::words(&answer, &self.wanted));
-                show(Some(words.unwrap_or_else(|_| "No answer needed".into())));
+                match said {
+                    Ok(answer) => show_answer(&answer),
+                    Err(_) => show(Some("No answer needed".into())),
+                }
                 return;
             }
             if !self.still_waits().await {
@@ -133,8 +138,13 @@ impl Waiting {
         }
         // The answer from the computer is still to come.
         if let Ok(answer) = elsewhere.await {
-            let (ask, reply) = (self.ask.clone(), Some(asks::words(&answer, &self.wanted)));
-            self.shared.cx.put(self.item, What::Asked { ask, title, detail, reply });
+            let (ask, reply) = (self.ask, Some(asks::words(&answer, &self.wanted)));
+            match asks::answered(&answer, &self.wanted) {
+                said if said.is_empty() => {
+                    self.shared.cx.put(self.item, What::Asked { ask, title, detail, reply });
+                }
+                said => self.shared.cx.put_answers(&self.item, &ask, said),
+            }
         }
     }
 
@@ -168,20 +178,20 @@ impl Waiting {
         open.is_none_or(|open| open.iter().any(|one| one["id"] == self.request.as_str()))
     }
 
-    /// Gives OpenCode a phone's answer. Once it has taken it, the words for it and what the person
-    /// said with it. The error says whether it may have taken it all the same.
-    async fn send(&self, on: On, answer: &Answer) -> Result<(String, Option<String>), bool> {
+    /// Gives OpenCode a phone's answer. Once it has taken it, what it has and what the person said
+    /// with it. The error says whether it may have taken it all the same.
+    async fn send(&self, on: On, answer: &Answer) -> Result<(Value, Option<String>), bool> {
         let (session, request) = (&self.session, &self.request);
         match asks::reply(&self.wanted, answer).ok_or(false)? {
             asks::Send::Permission(body, say) => {
                 let path = format!("/api/session/{session}/permission/{request}/reply");
                 self.api.post(on, &path, &body).await.map_err(|no| no.unsure)?;
-                Ok((asks::words(&body["decision"], &self.wanted), say))
+                Ok((body["decision"].clone(), say))
             }
             asks::Send::Form(body) => {
                 let path = format!("/api/session/{session}/form/{request}/reply");
                 self.api.post(on, &path, &body).await.map_err(|no| no.unsure)?;
-                Ok((asks::words(&body["answer"], &self.wanted), None))
+                Ok((body["answer"].clone(), None))
             }
             asks::Send::Dismiss(say) => {
                 let path = format!("/api/session/{session}/form/{request}");

@@ -93,6 +93,16 @@ impl Cx {
         self.put_item(id.into(), what, Some(at));
     }
 
+    /// Puts what was said to the questions of an ask in place of its item: an item for each question
+    /// with its answer, in the order asked.
+    pub fn put_answers(&self, item: &str, ask: &str, said: Vec<(String, String)>) {
+        for (number, (title, reply)) in said.into_iter().enumerate() {
+            let item = if number == 0 { item.to_owned() } else { format!("{item}/{number}") };
+            let (ask, detail) = (ask.to_owned(), String::new());
+            self.put(item, What::Asked { ask, title, detail, reply: Some(reply) });
+        }
+    }
+
     fn put_item(&self, item: String, what: What, at: Option<u64>) {
         HERE.with(|here| here.known.borrow_mut().insert(item.clone()));
         host::tell(Want::Put { item, what, at, only_new: false }, &[]);

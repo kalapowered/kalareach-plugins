@@ -4,7 +4,7 @@
 
 mod server;
 
-use kr_plugin::api::talk::{Answer, AskWhat, Does, RunState, SessionState, What};
+use kr_plugin::api::talk::{Answer, AskWhat, Does, QuestionReply, RunState, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -187,6 +187,50 @@ fn a_permission_is_answered_from_either_side() {
     event(&mut kr, "permission.replied", json!({ "requestID": "per_2", "reply": "reject" }));
     assert!(kr.asks.is_empty());
     assert_eq!(kr.unasked.len(), 1);
+}
+
+#[test]
+fn several_questions_show_each_with_its_answer() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    let field = |key: &str, title: &str| json!({ "key": key, "title": title, "type": "boolean" });
+    // Their keys sort another way than they were asked.
+    let fields = [field("z", "Tea?"), field("m", "Milk?"), field("a", "Sugar?")];
+    let form = |id: &str| json!({ "form": { "id": id, "sessionID": "ses_1", "fields": fields } });
+    let rows = |kr: &Kr| {
+        let rows = kr.items.iter().filter_map(|(_, what)| match what {
+            What::Asked { title, reply, .. } => Some((title.clone(), reply.clone())),
+            _ => None,
+        });
+        rows.collect::<Vec<_>>()
+    };
+    let row = |title: &str, reply: &str| (title.to_owned(), Some(reply.to_owned()));
+    event(&mut kr, "form.created", form("frm_1"));
+    kr.pass(Duration::from_millis(400));
+    assert_eq!(rows(&kr), [("Tea?".to_owned(), None)]);
+    let reply = |question: &str, choice: &str| QuestionReply {
+        question: question.to_owned(),
+        choices: vec![choice.to_owned()],
+        text: None,
+    };
+    let ask = kr.asks[0].id.clone();
+    let replies = vec![reply("a", "false"), reply("z", "true")];
+    kr.answer(&ask, Answer::Replies { replies });
+    let sent = server.borrow_mut().take("POST /api/session/ses_1/form/frm_1/reply");
+    assert_eq!(sent, [json!({ "answer": { "z": true, "a": false } })]);
+    let first = [row("Tea?", "Yes"), row("Milk?", "Not answered"), row("Sugar?", "No")];
+    assert_eq!(rows(&kr), first);
+    // The same at the computer.
+    event(&mut kr, "form.created", form("frm_2"));
+    kr.pass(Duration::from_millis(400));
+    let answer = json!({ "a": true, "m": false, "z": false });
+    event(&mut kr, "form.replied", json!({ "id": "frm_2", "answer": answer }));
+    let second = [row("Tea?", "No"), row("Milk?", "No"), row("Sugar?", "Yes")];
+    assert_eq!(rows(&kr)[3..], second);
+    event(&mut kr, "form.created", form("frm_3"));
+    kr.pass(Duration::from_millis(400));
+    event(&mut kr, "form.cancelled", json!({ "id": "frm_3" }));
+    assert_eq!(rows(&kr)[6..], [row("Tea?", "Dismissed")]);
 }
 
 #[test]
