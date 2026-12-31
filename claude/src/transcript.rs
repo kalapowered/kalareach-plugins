@@ -146,8 +146,6 @@ pub struct Reading {
     pub typed: Vec<Typed>,
     /// What a command of Claude Code's said last of Ultracode: that it is on, or off.
     pub ultracode: Option<bool>,
-    /// What `/model` said last, from the name of the new one on: "Opus 5.6 for this session only".
-    pub model: Option<String>,
     /// The items of messages that phones sent.
     pub ours: BTreeSet<String>,
     /// For a held message that was sent: its row, by the item that its record would be.
@@ -472,9 +470,6 @@ impl Reading {
             if last.starts_with(words) {
                 self.ultracode = Some(on);
             }
-        }
-        if let Some(model) = text.strip_prefix("Set model to ") {
-            self.model = Some(model.replace('`', ""));
         }
         let one = !text.contains('\n');
         if text.is_empty() || one && QUIET.iter().any(|quiet| text.contains(quiet)) {

@@ -395,6 +395,8 @@ pub struct Follow {
     /// take it for.
     pub differs_since: Option<Instant>,
     pub model: String,
+    /// The model before the last change, until the next turn begins.
+    model_before: Option<String>,
     pub effort: String,
     /// Whether Ultracode is on, once that is known, and when it last changed.
     pub ultracode: Option<bool>,
@@ -496,6 +498,7 @@ impl Follow {
             submitted: 0,
             differs_since: None,
             model: String::new(),
+            model_before: None,
             effort: String::new(),
             ultracode: None,
             ultracode_changed: None,
@@ -941,10 +944,21 @@ impl Follow {
     /// The model, effort and permission mode, which hooks carry.
     pub fn settings(&mut self, event: &Value) {
         let mut changed = false;
-        let news = [
-            (event["model"].as_str(), &mut self.model),
-            (event["effort"]["level"].as_str(), &mut self.effort),
-        ];
+        // `PostModelSwitch` names two of them, also when somebody changes it at the desk. What a
+        // turn that runs then tells still has the one before.
+        if event["to_model"].is_string() {
+            self.model_before = event["from_model"].as_str().map(str::to_owned);
+        } else if matches!(
+            event["hook_event_name"].as_str(),
+            Some("UserPromptSubmit" | "SessionStart")
+        ) {
+            self.model_before = None;
+        }
+        let before = self.model_before.as_deref();
+        let still = event["model"].as_str().filter(|model| Some(*model) != before);
+        let model = event["to_model"].as_str().or(still);
+        let news =
+            [(model, &mut self.model), (event["effort"]["level"].as_str(), &mut self.effort)];
         for (new, old) in news {
             if let Some(new) = new.filter(|new| !new.is_empty() && new != old) {
                 new.clone_into(old);
@@ -1547,7 +1561,7 @@ impl Follow {
         // The desk may have answered while no instance was there, and then the hook asks again.
         self.look_for_started();
         // That was another time, and maybe another Claude Code.
-        (self.reading.ultracode, self.reading.model) = (None, None);
+        self.reading.ultracode = None;
         self.read = end;
         self.opened = opened;
         self.keep();
@@ -1705,9 +1719,6 @@ impl Follow {
             }
         }
         self.put_copies(copies).await;
-        if let Some(said) = self.reading.model.take() {
-            self.model_said(&said);
-        }
         self.left_the_queue();
         self.read = end_of_batch(batch);
         self.look_for_started();

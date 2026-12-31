@@ -63,19 +63,17 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     assert_eq!(notes(&scene), ["Model: Haiku", "Model: Sonnet"]);
     assert_eq!(scene.said(), ["Say hello."]);
 
-    // Somebody types /model at the desk, and until the next message only the transcript says so.
-    let mut desk = |uuid: &str, words: &str| {
-        let content = format!("<local-command-stdout>Set model to {words}</local-command-stdout>");
-        let record = json!({ "type": "system", "subtype": "local_command", "content": content,
-                             "uuid": uuid, "timestamp": "2026-01-01T00:00:10.000Z" });
-        let path = scene.transcript.clone();
-        scene.kr.append(&path, format!("{record}\n"));
+    // Somebody types /model at the desk. A message names it only later.
+    let mut desk = |model: &str| {
+        let event = json!({ "from_model": "claude-sonnet-5-6", "to_model": model,
+                            "source": "command", "cwd": "/home/me/rec/model" });
+        scene.kr.hook_tells("PostModelSwitch", &event);
         scene.kr.pass(Duration::from_secs(1));
         button(&scene, "model").unwrap().name.clone()
     };
-    assert_eq!(desk("d1", "`Opus 5.6` and saved as your default for new sessions"), "Model: Opus");
-    assert_eq!(desk("d2", "`Opus 5` for this session only"), "Model");
-    assert_eq!(desk("d3", "Fable 5.2"), "Model: Fable");
+    assert_eq!(desk("claude-opus-5-6"), "Model: Opus");
+    // One that isn't in the list.
+    assert_eq!(desk("claude-opus-5"), "Model");
     scene.finish();
 }
 
@@ -238,6 +236,9 @@ fn the_modes_go_round_until_the_wanted_one_is_on() {
     let wish = run(&mut scene, "mode", Some("auto"));
     scene.to("done");
     worked(&scene, wish);
+    // The mode had brought another model. Haiku came back while the turn ran, but the hook at its end
+    // still says Sonnet.
+    assert_eq!(button(&scene, "model").unwrap().name, "Model: Haiku");
     scene.finish();
 }
 

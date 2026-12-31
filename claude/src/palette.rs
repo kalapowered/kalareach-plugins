@@ -2,7 +2,6 @@
 
 //! The buttons while Claude Code is in front, and what each does.
 
-use crate::catalog::Model;
 use crate::follow::{Changed, Follow, Msg};
 use crate::held::{self, By};
 use crate::say::{How, UNTAKEN};
@@ -238,21 +237,6 @@ impl Follow {
             drive::model(&screen, &model.name, at).await?;
             Some(Changed::Model { full: model.full, name: model.name })
         })
-    }
-
-    /// Somebody chose another model, maybe at the desk, and hooks name it only with the next
-    /// message. One that isn't in the list isn't known until then.
-    pub fn model_said(&mut self, said: &str) {
-        // "Opus 5.6 · For complex work and everyday tasks"
-        let name = |model: &Model| model.about.split(" · ").next().unwrap_or_default().to_owned();
-        let named = |model: &&Model| {
-            let rest = said.strip_prefix(&name(model));
-            !name(model).is_empty()
-                && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-        };
-        let model = self.catalog.models.iter().filter(named).max_by_key(|model| name(model).len());
-        self.model = model.map(|model| model.full.clone()).unwrap_or_default();
-        self.palette();
     }
 
     fn change_effort(&mut self, level: &str, wish: Wished) {
