@@ -729,7 +729,8 @@ async fn wait(
                     let event = &asks.event;
                     let tool = event["tool_name"].as_str().unwrap_or_default();
                     let (input, ways) = (&event["tool_input"], &event["permission_suggestions"]);
-                    let output = ask::output(&reply.answer, tool, input, ways, &back);
+                    let helper = event["agent_id"].is_string();
+                    let output = ask::output(&reply.answer, tool, input, ways, &back, helper);
                     let words = ask::in_words(&reply.answer);
                     let came = Instant::now();
                     match asks.reply.send(&reply, output).await {

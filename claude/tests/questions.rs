@@ -361,6 +361,20 @@ fn a_subagent_asks_the_phones_while_somebody_reads_further_up() {
     }
 }
 
+/// As after "No" at the desk. With `interrupt`, Claude Code ends the whole subagent.
+#[test]
+fn a_subagent_hears_a_no_and_goes_on() {
+    let mut scene = Scene::open("subagent");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    let ask = scene.until_answer();
+    scene.kr.answer(&ask.id, Answer::Deny { say: None });
+    let (_, words) = scene.kr.printed.last().expect("the hook's words");
+    let words: serde_json::Value = serde_json::from_slice(words).unwrap();
+    let no = json!({ "behavior": "deny", "message": "The person said no." });
+    assert_eq!(words["hookSpecificOutput"]["decision"], no);
+}
+
 /// Without this the desk shows nothing of the question, and only a phone could answer it.
 #[test]
 fn a_subagents_question_goes_to_somebody_who_comes_back_to_the_desk() {

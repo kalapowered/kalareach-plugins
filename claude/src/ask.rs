@@ -322,13 +322,15 @@ fn set_mode(mode: &str) -> Value {
     json!({ "type": "setMode", "mode": mode, "destination": "session" })
 }
 
-/// What the `PermissionRequest` hook prints for this answer. `back`: the mode before a plan.
+/// What the `PermissionRequest` hook prints for this answer. `back`: the mode before a plan. `helper`:
+/// a subagent asks.
 pub fn output(
     answer: &Answer,
     tool: &str,
     input: &Value,
     suggestions: &Value,
     back: &str,
+    helper: bool,
 ) -> Value {
     let decision = match answer {
         Answer::Allow { always } => {
@@ -357,9 +359,14 @@ pub fn output(
                 "behavior": "deny",
                 "message": format!("The person said no, and wrote: {say}"),
             }),
-            // Like "No" at the desk: it stops and waits to be told something.
+            // Like "No" at the desk: Claude Code stops and waits to be told something. A subagent
+            // hears it and goes on, and to stop one would end it.
             None => {
-                json!({ "behavior": "deny", "message": "The person said no.", "interrupt": true })
+                let mut no = json!({ "behavior": "deny", "message": "The person said no." });
+                if !helper {
+                    no["interrupt"] = true.into();
+                }
+                no
             }
         },
         Answer::Replies { replies } => {
@@ -403,7 +410,7 @@ mod tests {
     fn a_plain_yes_to_a_plan_goes_back_to_the_mode_before_it() {
         let mode = |always: Option<&str>, back| {
             let answer = Answer::Allow { always: always.map(str::to_owned) };
-            let out = output(&answer, "ExitPlanMode", &json!({}), &Value::Null, back);
+            let out = output(&answer, "ExitPlanMode", &json!({}), &Value::Null, back, false);
             out["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["mode"].clone()
         };
         assert_eq!(mode(None, "auto"), Value::Null);
