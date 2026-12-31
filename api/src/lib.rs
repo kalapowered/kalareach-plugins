@@ -393,6 +393,10 @@ pub struct Phones {
     pub look: bool,
     /// All of them can show a message that a stop held back.
     pub show_held: bool,
+    /// None is paired, so nobody but the person at the computer can answer. An earlier `kr` doesn't
+    /// say.
+    #[serde(default)]
+    pub none: bool,
 }
 
 /// What a person wants. The host has checked that it was meant for this program.

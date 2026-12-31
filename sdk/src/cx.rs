@@ -71,6 +71,11 @@ impl Cx {
         HERE.with(|here| here.phones.borrow().look)
     }
 
+    /// No phone is paired that could answer anything.
+    pub fn no_phones(&self) -> bool {
+        HERE.with(|here| here.phones.borrow().none)
+    }
+
     /// Whether a stop may hold messages back: the phones can show them.
     pub fn shows_held(&self) -> bool {
         HERE.with(|here| here.phones.borrow().show_held)

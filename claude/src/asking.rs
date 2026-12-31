@@ -137,8 +137,13 @@ impl Follow {
             self.asking.insert(from.clone(), call.clone());
             event[CALL] = call.into();
         }
-        // While a subagent in the background waits for us, the desk shows nothing of its question. So
-        // for somebody who is there the hook ends without a word: Claude Code draws its dialog, and
+        // While a subagent in the background waits for us, the desk shows nothing of its question. With
+        // no phone that could answer it would stand still. Dropping the hook ends it.
+        if agent.is_some() && self.cx.no_phones() {
+            self.asking.remove(from);
+            return;
+        }
+        // For somebody who is there the hook ends without a word too: Claude Code draws its dialog, and
         // the phones get that. But the phones keep one that they have since before a restart.
         let me = self.me.clone();
         if agent.is_some() && !waited && self.is_at_desk() {
@@ -281,11 +286,9 @@ impl Follow {
         let agent_asks = agent.is_some();
         let open = Open { from, call, tool, input, agent, item, title, detail, read, news };
         self.asks.insert(id.clone(), open);
-        // The desk shows no dialog for a subagent in the background. Whoever comes back to it and
-        // presses a key gets it there, as one does who was there all along.
-        let on_screen = agent_asks && self.behind.is_none();
-        let desk = on_screen.then(|| (self.cx.desks(), self.screen.clone()));
-        spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, desk, self.me.clone()));
+        let screen = self.behind.is_none().then(|| self.screen.clone());
+        let helper = agent_asks.then(|| (self.cx.clone(), screen));
+        spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, helper, self.me.clone()));
         self.palette();
         self.keep();
     }
@@ -525,6 +528,36 @@ async fn is_typed_in(desk: &mut watch::Receiver<Desk>) {
     std::future::pending().await
 }
 
+/// The desk shows no dialog for a subagent in the background. Until somebody comes back to it and
+/// presses a key there, or until no phone is left that could answer.
+async fn goes_to_the_desk(cx: &Cx, screen: Option<Screen>) {
+    let (mut desk, mut phones) = (cx.desks(), cx.phones());
+    let comes_back = async {
+        // The keys of one with a terminal of its own may be for another pane.
+        let Some(screen) = screen else { return std::future::pending().await };
+        loop {
+            is_typed_in(&mut desk).await;
+            is_quiet(&mut desk).await;
+            // The phone's card stays while they only read further up.
+            if !screen::scrolled(&screen.rows()) {
+                return;
+            }
+        }
+    };
+    let none_left = async {
+        while phones.changed().await.is_ok() {
+            if phones.borrow_and_update().none {
+                return;
+            }
+        }
+        std::future::pending().await
+    };
+    select! {
+        () = comes_back => {}
+        () = none_left => {}
+    }
+}
+
 /// Until nobody has pressed one for a moment.
 async fn is_quiet(desk: &mut watch::Receiver<Desk>) {
     while timeout(QUIET, is_typed_in(desk)).await.is_ok() {}
@@ -623,7 +656,7 @@ enum End {
     Over(Option<String>),
     Why(String),
     Elsewhere(oneshot::Sender<()>),
-    /// Somebody is at the desk again, and Claude Code asks there.
+    /// Somebody is at the desk again or no phone is left, and Claude Code asks at the desk.
     AtDesk,
 }
 
@@ -638,25 +671,21 @@ impl From<Option<News>> for End {
     }
 }
 
-/// Waits for whoever decides first: a phone, or somebody at the desk.
+/// Waits for whoever decides first: a phone, or somebody at the desk. `helper`: a subagent asks, on
+/// this screen if it is the session's.
 async fn wait(
     mut ticket: AskTicket,
     mut heard: mpsc::UnboundedReceiver<News>,
     mut asks: Asks,
     back: String,
     id: String,
-    desk: Option<(watch::Receiver<Desk>, Screen)>,
+    helper: Option<(Cx, Option<Screen>)>,
     me: mpsc::WeakUnboundedSender<Msg>,
 ) {
     let at_desk = async {
-        let Some((mut desk, screen)) = desk else { return std::future::pending().await };
-        loop {
-            is_typed_in(&mut desk).await;
-            is_quiet(&mut desk).await;
-            // The phone's card stays while they only read further up.
-            if !screen::scrolled(&screen.rows()) {
-                return;
-            }
+        match helper {
+            Some((cx, screen)) => goes_to_the_desk(&cx, screen).await,
+            None => std::future::pending().await,
         }
     };
     // The question reads differently now, so it is another one.
@@ -751,7 +780,7 @@ async fn wait(
     let lost = match &end {
         End::Phone(None) => Some("kr took it back"),
         End::Over(None) => Some("its turn was over"),
-        End::AtDesk => Some("somebody is at the computer again"),
+        End::AtDesk => Some("it is asked at the computer now"),
         End::HookGone if waited_out => Some("its hook waited as long as it may"),
         End::HookGone => Some("its hook ended"),
         _ => None,

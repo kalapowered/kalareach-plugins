@@ -822,7 +822,7 @@ fn enter_goes_in_only_once_the_list_rests() {
 #[test]
 fn a_message_that_waited_for_an_answer_is_held_while_a_subagent_is_open() {
     let (mut kr, desk) = at_the_desk(Desk { opened: 1, ..Desk::default() });
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let asks = json!({
         "cwd": "/work", "tool_name": "Bash", "tool_input": { "command": "touch it" },
         "transcript_path": "/home/me/.claude/projects/-work/s.jsonl", "tool_use_id": "t1",

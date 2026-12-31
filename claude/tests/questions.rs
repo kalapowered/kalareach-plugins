@@ -307,16 +307,38 @@ fn a_subagent_asks_somebody_who_looks_at_a_phone_there() {
     scene.to("a subagent asks");
     scene.kr.say(&agent("touch from-agent.txt"));
     scene.kr.desk(Desk { window: true, keys: 7, last: Some(now()) });
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let ask = scene.until_answer();
     // It stays there when they put the phone away, also over an update of `kr`.
-    scene.kr.phones(Phones { look: false, show_held: true });
+    scene.kr.phones(Phones { look: false, show_held: true, ..Phones::default() });
     scene.kr.pass(Duration::from_secs(5));
     scene.kr.restart();
     scene.kr.pass(Duration::from_secs(5));
     assert_eq!(scene.kr.asks.iter().map(|open| &open.id).collect::<Vec<_>>(), [&ask.id]);
     scene.kr.answer(&ask.id, Answer::Allow { always: None });
     scene.finish();
+}
+
+/// Else Claude Code would stand still, with no sign at the desk and nobody who can answer.
+#[test]
+fn a_subagent_waits_for_no_phone_where_none_is_paired() {
+    let mut scene = Scene::open("subagent_at_desk");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    scene.kr.phones(Phones { none: true, ..Phones::default() });
+    scene.until_hook("PermissionRequest");
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
+    // The last one is removed while its card is open.
+    let mut scene = Scene::open("subagent");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    let ask = scene.until_answer();
+    scene.kr.phones(Phones::default());
+    assert_eq!(scene.kr.asks, [ask]);
+    scene.kr.phones(Phones { none: true, ..Phones::default() });
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
 }
 
 /// Claude Code would draw its dialog below what they see.
@@ -456,7 +478,7 @@ fn an_update_from_before_the_plugin_loses_nothing() {
     scene.kr.say(&run("touch one.txt && echo made"));
     scene.to("the dialog stands");
     let ask = scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.kr.say("And then say apple.");
     let later = scene.kr.waits[0].item.clone();
     let rows = scene.in_short();

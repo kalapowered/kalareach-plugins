@@ -66,7 +66,7 @@ fn stop_while_it_writes_is_one_key() {
 /// Two messages wait while Claude writes, and somebody presses Stop.
 fn stop_with(scene: &str, two: [&str; 2]) -> Scene {
     let mut scene = Scene::open(scene);
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.to("a turn that takes time");
     scene.kr.say("Write 1500 words about tides. No tools.");
     scene.until_keys(first_line(two[0]));
@@ -84,7 +84,7 @@ fn stop_with(scene: &str, two: [&str; 2]) -> Scene {
 #[test]
 fn a_stop_leaves_what_somebody_pastes_behind_the_waiting_ones() {
     let mut scene = Scene::open("stop_with_queue");
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.to("a turn that takes time");
     scene.kr.say("Write 1500 words about tides. No tools.");
     scene.until_keys("And then say apple.");
@@ -135,7 +135,7 @@ fn stop_holds_what_waits() {
 /// Claude has just begun with what waited, and Stop puts it back into the box.
 fn given_back() -> Scene {
     let mut scene = Scene::open("stop_just_begun");
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.to("a turn that takes time");
     scene.kr.say("Write 300 words about tides. No tools.");
     scene.to("two messages wait");
@@ -849,7 +849,7 @@ fn messages_behind_a_question_are_typed_after_the_answer() {
     );
     scene.to("two messages come");
     let ask = scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     for words in ["And then say apple.", "And then say pear."] {
         let wish = scene.kr.say(words);
         assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
@@ -886,7 +886,7 @@ fn a_message_that_waited_behind_a_question_stands_once_when_the_conversation_is_
     scene.kr.say(first);
     scene.to("two messages come");
     let ask = scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let later = ["And then say apple.", "And then say pear."];
     for words in later {
         scene.kr.say(words);
@@ -910,7 +910,7 @@ fn a_message_with_a_file_that_waited_behind_a_question_stands_once_too() {
                  touch one.txt . If it is refused, stop and say so. Then answer with one word.";
     scene.kr.say(first);
     scene.to("two messages come");
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let file = "/home/me/.kalareach/uploads/a1/notes one.txt";
     let (text, files) = ("What is in it?".to_owned(), vec![file_ref(file.to_owned())]);
     scene.kr.wish(Wish::Say { text, files, now: false });
@@ -935,7 +935,7 @@ fn a_message_behind_a_question_that_was_taken_before_the_restart_is_not_sent_aga
          one.txt . If it is refused, stop and say so. Then answer with one word.",
     );
     scene.to("two messages come");
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     for words in ["And then say apple.", "And then say pear."] {
         scene.kr.say(words);
     }
@@ -968,7 +968,7 @@ fn a_message_behind_a_question_that_waits_in_claude_code_is_not_sent_again() {
     );
     scene.to("two messages come");
     scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.kr.say("And then say apple.");
     let session = scene.transcript.rsplit('/').next().unwrap().trim_end_matches(".jsonl");
     let queued = json!({
@@ -992,7 +992,7 @@ fn a_stop_holds_what_waits_behind_a_question() {
     );
     scene.to("denied");
     scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     scene.kr.say("And then say apple.");
     scene.kr.stop();
     assert_eq!(waits(&scene), [("And then say apple.".to_owned(), Stands::Held)]);
@@ -1011,7 +1011,7 @@ fn a_message_that_waits_is_where_a_version_from_before_plugins_looks() {
     );
     scene.to("denied");
     scene.asked();
-    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let files = vec![file_ref("/home/me/notes one.txt".to_owned())];
     let text = "And then read this.".to_owned();
     scene.kr.wish(Wish::Say { text, files, now: false });

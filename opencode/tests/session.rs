@@ -40,7 +40,7 @@ fn joins(kr: &mut Kr) {
 
 fn opened(server: &Shared) -> Kr {
     let mut kr = follows(server);
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     joins(&mut kr);
     kr
 }
@@ -165,7 +165,7 @@ fn a_message_that_never_got_there_is_kept_for_the_person() {
     let id = waits(&mut kr, &server, "second");
     server.borrow_mut().inbox.clear();
     kr.restart();
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     joins(&mut kr);
     assert_eq!(stands(&kr, &id), Some(Stands::Held));
 }
@@ -302,7 +302,7 @@ fn a_stop_goes_on_where_an_update_of_kr_interrupted_it() {
     assert_eq!(server.borrow_mut().take("POST /api/session/ses_1/interrupt").len(), 1);
     // OpenCode says that the turn is over while nobody listens.
     kr.restart();
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     joins(&mut kr);
     assert_eq!(stands(&kr, &id), Some(Stands::Held));
     assert!(server.borrow().inbox.is_empty());
@@ -312,7 +312,7 @@ fn a_stop_goes_on_where_an_update_of_kr_interrupted_it() {
     let body = server.borrow_mut().take(PROMPT).remove(0);
     enqueued(&mut kr, &server, &body);
     kr.restart();
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     joins(&mut kr);
     assert_eq!(stands(&kr, &id), Some(Stands::Sent));
 }
@@ -577,7 +577,7 @@ fn a_dialog_of_the_server_never_gets_enter() {
     let server = server::new();
     server.borrow_mut().gone = true;
     let mut kr = follows(&server);
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     kr.change(|screen| (screen.full, screen.cursor_shown) = (true, false));
     kr.draw(permission);
     joins(&mut kr);
@@ -661,7 +661,7 @@ fn words_with_a_refusal_survive_an_update_of_kr() {
     kr.answer(&ask, Answer::Deny { say: Some("use the other folder".to_owned()) });
     assert!(server.borrow_mut().take(PROMPT).is_empty(), "the turn isn't over");
     kr.restart();
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     joins(&mut kr);
     assert_eq!(kr.waits.len(), 1);
     assert_eq!(kr.waits[0].message.said.text, "use the other folder");
@@ -695,7 +695,7 @@ fn a_model_that_is_picked_before_the_first_message_is_the_one_that_it_gets() {
         ("/api/agent".to_owned(), json!([agent("build"), agent("plan")])),
     ]);
     let mut kr = follows(&server);
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
         "folder": "/w", "quits": true });
     up(&mut kr, &hello);
@@ -787,7 +787,7 @@ fn offers_in_each_state_what_the_file_says() {
         ("/api/session".to_owned(), json!([session, earlier])),
         ("/api/session/ses_1".to_owned(), session.clone()),
     ]);
-    kr.phones(Phones { look: true, show_held: true });
+    kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
         "folder": "/w", "quits": true });
     up(&mut kr, &hello);

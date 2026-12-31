@@ -28,7 +28,7 @@ impl Codex {
         program.process.stand_in = true;
         let kr = Kr::new(kr_codex::plugin(), program).start();
         let mut codex = Codex { kr, read: 0 };
-        codex.kr.phones(Phones { look: true, show_held: true });
+        codex.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
         codex
     }
 
@@ -317,7 +317,7 @@ fn after_a_restart_each_message_is_where_it_got_to() {
     let waits = codex.queued("waits");
     let lost = codex.queued("lost");
     codex.kr.restart();
-    codex.kr.phones(Phones { look: true, show_held: true });
+    codex.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     codex.hello(json!([]));
     let (id, _) = codex.call("thread/queue/list");
     let entry = json!({ "id": "q1", "clientUserMessageId": waits });
@@ -339,7 +339,7 @@ fn what_waits_after_a_stop_that_nobody_saw_is_held() {
     let ours = codex.queued("later");
     // The turn is stopped while the main process is away.
     codex.kr.restart();
-    codex.kr.phones(Phones { look: true, show_held: true });
+    codex.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     codex.hello(json!([]));
     let entry = json!({ "id": "q1", "clientUserMessageId": ours });
     let queue = json!({ "data": [entry], "nextCursor": null });
@@ -441,7 +441,7 @@ fn a_plan_from_before_a_restart_is_asked_about_when_its_turn_ends() {
     let plan = json!({ "type": "plan", "id": "p1", "text": PLAN });
     codex.item("item/completed", "t1", plan.clone());
     codex.kr.restart();
-    codex.kr.phones(Phones { look: true, show_held: true });
+    codex.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
     codex.up(hello);
     codex.history(json!([{ "turnId": "t1", "startedAtMs": 1, "item": plan }]));
     assert!(codex.kr.asks.is_empty(), "the turn goes on");
