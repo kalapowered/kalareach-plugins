@@ -491,6 +491,30 @@ fn a_new_conversation_asks_first_where_something_was_said() {
 }
 
 #[test]
+fn a_turn_that_goes_on_over_an_update_of_kr_never_looks_idle() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    assert_eq!(kr.shows.state, Some(SessionState::Idle));
+    event(&mut kr, "session.execution.started", json!({}));
+    let active = "/api/session/active";
+    server.borrow_mut().has.insert(active.to_owned(), json!({ "ses_1": {} }));
+    // The server takes its time to say what it works on.
+    server.borrow_mut().fails.extend([active, "/api/permission/request"]);
+    kr.restart();
+    joins(&mut kr);
+    let works = |kr: &Kr| matches!(kr.shows.state, Some(SessionState::Working { .. }));
+    assert!(works(&kr), "{:?}", kr.shows.state);
+    server.borrow_mut().fails.clear();
+    kr.pass(Duration::from_secs(4));
+    assert!(works(&kr), "{:?}", kr.shows.state);
+    // One that ended while nobody listened is over.
+    server.borrow_mut().has.insert(active.to_owned(), json!({}));
+    kr.restart();
+    joins(&mut kr);
+    assert_eq!(kr.shows.state, Some(SessionState::Idle));
+}
+
+#[test]
 fn a_question_that_could_not_be_read_is_read_again() {
     let server = server::new();
     let permission = json!([{ "id": "per_1", "sessionID": "ses_1", "action": "bash",

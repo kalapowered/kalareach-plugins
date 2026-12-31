@@ -37,6 +37,9 @@ pub struct Turns {
     shared: Rc<Shared>,
     /// Of this start of OpenCode, for the ids of its asks.
     pub instance: String,
+    /// Whether the server has said what it works on, since we last came. Until then the phones keep
+    /// the state that they have: a turn may go on.
+    heard: bool,
     since: Option<u64>,
     ended: SessionState,
     state: Option<SessionState>,
@@ -56,6 +59,7 @@ impl Turns {
             cx: shared.cx.clone(),
             shared,
             instance: String::new(),
+            heard: false,
             since: None,
             ended: SessionState::Idle,
             state: None,
@@ -89,6 +93,7 @@ impl Turns {
         let shown = self.shared.state().session.as_deref() == Some(session);
         match kind {
             "session.execution.started" => {
+                self.heard = true;
                 self.shared.state().busy.insert(session.to_owned());
                 self.since.get_or_insert_with(now);
                 if shown {
@@ -144,6 +149,9 @@ impl Turns {
     }
 
     fn publish(&mut self) {
+        if !self.heard {
+            return;
+        }
         // `kr` lays "needs you" over this while an ask of ours is open.
         let state = self.since.map_or(self.ended, |since| SessionState::Working { since });
         // Only changes, so that "seen" on a phone is not taken back.
@@ -277,6 +285,8 @@ impl Turns {
             }
         }
         self.known = reload.permissions.is_some() && reload.forms.is_some();
+        // One that answers the rest and not this has no such list.
+        self.heard |= self.known || reload.active.is_some();
         if let Some(api) = self.shared.api().filter(|_| !self.known) {
             self.reload_in(api, AGAIN);
         }
