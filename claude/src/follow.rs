@@ -301,6 +301,15 @@ pub struct Kept {
     later: Vec<Typed>,
 }
 
+impl Kept {
+    /// Versions from before plugins wrote `null` where they knew nothing yet.
+    fn read(blob: &[u8]) -> serde_json::Result<Kept> {
+        let mut fields = serde_json::from_slice::<serde_json::Map<String, Value>>(blob)?;
+        fields.retain(|_, field| !field.is_null());
+        serde_json::from_value(fields.into())
+    }
+}
+
 /// The reply to a message that the transcript doesn't have yet: it waits, so that it stands below.
 struct Early {
     since: Instant,
@@ -2053,7 +2062,7 @@ impl Follow {
     /// Goes on where the last instance for this process was. `before`: that was a version from before
     /// plugins.
     pub async fn restore(&mut self, blob: &[u8], before: bool) {
-        let kept = match serde_json::from_slice::<Kept>(blob) {
+        let kept = match Kept::read(blob) {
             Ok(kept) => kept,
             Err(why) => return kr_plugin::error!("what was kept can't be read: {why}"),
         };
@@ -2242,5 +2251,18 @@ pub fn how_it_ended(tool: &str, event: &Value) -> String {
         }
         "ExitPlanMode" => "Approved".to_owned(),
         _ => "Allowed".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_old_version_kept_is_read_where_it_knew_nothing_yet() {
+        let kept = Kept::read(br#"{"transcript":null,"read":12,"unwritten":null,"mode":"plan"}"#);
+        let kept = kept.expect("a state");
+        assert_eq!((kept.read, kept.mode.as_str()), (12, "plan"));
+        assert!(kept.transcript.is_none() && kept.unwritten.is_empty());
     }
 }
