@@ -487,3 +487,25 @@ fn a_long_conversation_is_read_back_only_so_far() {
     kr.pass(Duration::from_secs(1));
     assert!(matches!(kr.did(wish), Some(Did::Text { text }) if *text == output));
 }
+
+/// Each of two subagents gives its report as a message, and then Claude Code says that it ended.
+#[test]
+fn the_report_of_a_subagent_is_one_row_with_what_it_was_for() {
+    let mut scene = Scene::open("agents_at_work");
+    scene.to("two agents begin");
+    let words = scene.next_prompt();
+    scene.kr.say(&words);
+    scene.to("both are done");
+    let ran = scene.kr.items.iter().filter_map(|(_, what)| match what {
+        What::Ran(ran) => Some((ran.title.as_str(), ran.state, ran.output.as_str())),
+        _ => None,
+    });
+    let good = |title, output| (title, RunState::Good, output);
+    let rows = [
+        good("Subagent: Look at the till", ""),
+        good("Subagent: Look at the door", ""),
+        good("Subagent finished: Look at the till", "The till is right."),
+        good("Subagent finished: Look at the door", "The door is shut."),
+    ];
+    assert_eq!(ran.collect::<Vec<_>>(), rows);
+}

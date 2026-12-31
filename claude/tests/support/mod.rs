@@ -235,6 +235,13 @@ impl Scene {
         self.wait_for(&line);
     }
 
+    /// The next message that Claude Code takes, for one that is too long to write down twice.
+    pub fn next_prompt(&self) -> String {
+        let mut hooks = self.lines.iter().map(|line| &line["hook"]);
+        let hook = hooks.find(|hook| hook["name"] == "UserPromptSubmit").expect("a message");
+        hook["event"]["prompt"].as_str().expect("its words").to_owned()
+    }
+
     /// Goes on by one line.
     #[track_caller]
     pub fn step(&mut self) {

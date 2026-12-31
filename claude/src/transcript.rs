@@ -104,6 +104,20 @@ fn without_notice(body: &str) -> &str {
     rest.unwrap_or(body).trim()
 }
 
+fn finished(task: &str) -> String {
+    format!("Subagent finished: {task}")
+}
+
+/// The report in a message with which a subagent ends. Claude Code tells Claude above it what to
+/// make of it, and moves its lines in.
+fn handed_back(body: &str) -> Option<String> {
+    let framed = |at: usize| at == 0 || body[..at].ends_with('\n');
+    let from = body.find("[Subagent hand-back] ").filter(|at| framed(*at))?;
+    let (_, report) = body[from..].split_once("The report follows:\n")?;
+    let lines = report.lines().map(|line| line.strip_prefix("  ").unwrap_or(line));
+    Some(without_notice(&lines.collect::<Vec<_>>().join("\n")).to_owned())
+}
+
 struct Call {
     name: String,
     input: Value,
@@ -159,6 +173,8 @@ pub struct Reading {
     background: BTreeMap<String, Call>,
     /// What agents and commands in the background are for, by their number.
     tasks: BTreeMap<String, String>,
+    /// The agents whose report has come as a message, and Claude Code's word that they ended hasn't.
+    handed_back: BTreeSet<String>,
     /// The ask that stands for a question or a plan, by tool call.
     asks: BTreeMap<String, String>,
     todo: Vec<(String, TodoEntry)>,
@@ -808,12 +824,20 @@ impl Reading {
     }
 
     /// The row of a message that an agent wrote to Claude, or another Claude Code on this computer.
-    fn told(&self, text: &str, id: &str, at: u64) -> Option<Entry> {
+    fn told(&mut self, text: &str, id: &str, at: u64) -> Option<Entry> {
         let (tag, from) = FROM_AGENTS.iter().find_map(|tag| Some((*tag, text.find(tag)?)))?;
         let (head, body) = text[from..].split_once('>')?;
         let end = body.rfind(&tag.trim_end().replacen('<', "</", 1)).unwrap_or(body.len());
         let named = |name: &str| between(head, &format!(" {name}=\""), "\"");
-        let who = match named("from").and_then(|number| self.tasks.get(number)) {
+        let number = named("from").unwrap_or_default();
+        let task = self.tasks.get(number);
+        let body = body[..end].trim();
+        if let Some(report) = handed_back(body) {
+            let title = task.map_or("Subagent finished".to_owned(), |task| finished(task));
+            self.handed_back.insert(number.to_owned());
+            return Some(entry(id, at, words(title, &report)));
+        }
+        let who = match task {
             Some(task) => task.clone(),
             None if tag == FROM_AGENTS[0] => "an agent".to_owned(),
             None => match named("from-name") {
@@ -821,7 +845,7 @@ impl Reading {
                 None => "another Claude Code".to_owned(),
             },
         };
-        let body = without_notice(body[..end].trim());
+        let body = without_notice(body);
         Some(entry(id, at, words(format!("Message from {who}: {}", first_words(body)), body)))
     }
 
@@ -844,11 +868,17 @@ impl Reading {
             Some("killed" | "stopped") => (RunState::Stopped, "stopped"),
             _ => return,
         };
-        if let Some((task, _)) = agent {
+        // Its report may have come as a message just before.
+        let handed_back = self.handed_back.remove(number);
+        if let Some((task, _)) = agent.filter(|_| !handed_back || state != RunState::Good) {
             let result = text.split_once("<result>").and_then(|(_, rest)| {
                 rest.rsplit_once("</result>").map(|(result, _)| without_notice(result.trim()))
             });
-            let mut what = words(format!("Subagent {how}: {task}"), result.unwrap_or_default());
+            let title = match state {
+                RunState::Good => finished(task),
+                _ => format!("Subagent {how}: {task}"),
+            };
+            let mut what = words(title, result.unwrap_or_default());
             if let What::Ran(ran) = &mut what {
                 ran.state = state;
             }
