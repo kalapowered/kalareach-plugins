@@ -667,6 +667,113 @@ fn what_comes_to_wait_before_the_esc_of_a_stop_begins_no_turn() {
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
+/// Claude Code writes down that it works.
+fn is_busy(kr: &mut Kr) {
+    let path = "/home/me/.claude/sessions/4242.json".to_owned();
+    kr.files.insert(path, br#"{ "name": "Shop", "status": "waiting" }"#.to_vec());
+}
+
+/// What a subagent in the background asks stands in place of the prompt.
+fn subagent_asks(above: &str) -> String {
+    let (rule, dashes) = ("─".repeat(100), "╌".repeat(100));
+    format!(
+        "{above}\n\n{rule}\n Bash command · from the general-purpose agent\n Look\n\n{dashes}\n \
+         ls\n{dashes}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+    )
+}
+
+/// The dialog has come up while the person's finger was on its way. The next Stop ends that too,
+/// whatever else the phone has to answer.
+#[test]
+fn a_stop_says_no_to_no_question_that_has_only_just_come_up() {
+    for other in [false, true] {
+        let (mut kr, desk) = at_the_desk(Desk::default());
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        is_busy(&mut kr);
+        if other {
+            let input = json!({ "command": "ls" });
+            let asks = json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": input });
+            kr.hook("PermissionRequest", &asks);
+            kr.pass(Duration::from_secs(1));
+        }
+        assert_eq!(kr.asks.len(), usize::from(other));
+        kr.draw(&subagent_asks("● Working"));
+        for (stands, stopped) in [(200, vec![]), (1500, vec![0])] {
+            kr.pass(Duration::from_millis(stands));
+            let stop = kr.stop();
+            kr.pass(Duration::from_millis(500));
+            assert_eq!(desk.borrow().stopped, stopped, "{other} {stands}");
+            if stopped.is_empty() {
+                let Some(Did::No { text, .. }) = kr.did(stop) else { panic!("{:?}", kr.did(stop)) };
+                assert_eq!(text, "Claude Code still works. Tap Stop again.");
+            }
+        }
+    }
+}
+
+/// The hook has ended for its dialog, which isn't drawn yet. Claude Code would take the Esc for it.
+#[test]
+fn a_stop_says_no_to_no_question_that_is_about_to_come_up() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(5));
+    let input = json!({ "command": "ls" });
+    let asks = json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": input });
+    kr.hook("PermissionRequest", &asks);
+    kr.pass(Duration::from_millis(50));
+    assert_eq!(kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
+    kr.stop();
+    kr.pass(Duration::from_millis(800));
+    assert!(desk.borrow().stopped.is_empty() && kr.asks.is_empty());
+    // Nothing came up after all, and the next one goes in.
+    kr.stop();
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// The conversation itself asks, and Claude has written what stands above a subagent's question.
+#[test]
+fn a_stop_ends_a_question_of_the_conversation_at_once() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    is_busy(&mut kr);
+    let words = "● Bash command · from the general-purpose agent";
+    kr.draw(
+        &subagent_asks(words)
+            .replace("\n Bash command · from the general-purpose agent", "\n Bash command"),
+    );
+    kr.pass(Duration::from_millis(200));
+    kr.stop();
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// A subagent asks at the desk when a report begins the turn that the Stop holds back. An Esc would
+/// say no to that question, which nobody has seen.
+#[test]
+fn a_question_of_a_subagent_right_after_a_stop_waits_for_its_answer() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    report_waits(&mut kr);
+    let stop = kr.stop();
+    kr.until("an answer", |kr| kr.did(stop).is_some());
+    assert_eq!(desk.borrow().stopped, [0]);
+    desk.borrow_mut().stopped.clear();
+    is_busy(&mut kr);
+    kr.draw(&subagent_asks("● Working"));
+    report_leaves(&mut kr);
+    let begins = json!({
+        "type": "user", "uuid": "r", "timestamp": "2026-01-01T00:01:02.000Z", "sessionId": "s",
+        "message": { "role": "user", "content": REPORTS },
+    });
+    kr.append("/home/me/.claude/projects/-work/s.jsonl", format!("{begins}\n"));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(8));
+    assert!(desk.borrow().stopped.is_empty());
+    assert!(kr.card.as_ref().is_some_and(|card| card.text.starts_with("A subagent")));
+}
+
 /// Neither two in a row nor one at rest holds back what comes after them.
 #[test]
 fn another_stop_keeps_no_later_report_back() {

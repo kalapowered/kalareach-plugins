@@ -388,6 +388,12 @@ pub fn input(rows: &[String]) -> bool {
         && (mode(rows).is_some() || !list(rows) && (prompt(rows).is_some() || command_prompt(rows)))
 }
 
+/// A subagent in the background asks something, in place of the prompt or above it.
+pub fn helper_asks(rows: &[String]) -> bool {
+    let title = rows[asked_about(rows)].iter().find(|row| !row.trim().is_empty());
+    !input(rows) && title.is_some_and(|title| title.contains(" · from the "))
+}
+
 /// Somebody has scrolled up in the full-screen display. A dialog comes up out of their sight then.
 pub fn scrolled(rows: &[String]) -> bool {
     rows.iter().any(|row| row.contains("(ctrl+end) ↓"))

@@ -5,6 +5,7 @@
 //! dialog, it presses Esc again until nothing runs. Nothing sends them then until the person says
 //! so. What it takes to send one is kept with its row.
 
+use crate::dialog::STANDS;
 use crate::follow::{Back, Follow, Msg, Now, Waiting};
 use crate::say::{How, Said, UNTAKEN};
 use crate::shown::{On, Screen, Turn, Wished};
@@ -320,8 +321,8 @@ async fn stop_all(
     screen: &Turn,
     me: &Follower,
     // Whether the phones can show a held message as one: an app from before shows it as one that
-    // waits, with no way to send it.
-    (by, draft, holds): (By, bool, bool),
+    // waits, with no way to send it. And whether it may say no to a subagent's question.
+    (by, draft, holds, may): (By, bool, bool, bool),
     back: &mut Back,
 ) -> Stopped {
     let mut now = waiting(me).await;
@@ -343,6 +344,10 @@ async fn stop_all(
             break Stopped::Rests;
         }
         let rows = screen.rows();
+        let asks = |rows: &[String]| !may && screen.helper_asks(rows);
+        if asks(&rows) {
+            break Stopped::GoesOn;
+        }
         let over = !screen::input(&rows);
         // Under a dialog nobody sees the box, and the keys at the desk tell whether it is empty.
         let mut was = screen::prompt(&rows).or_else(|| draft.then(String::new));
@@ -387,7 +392,8 @@ async fn stop_all(
         } else {
             let waits = |rows: &[String]| !key && limit::only_waits(rows);
             let list = screen::list(&rows);
-            match screen.press_on(ESC, |rows| screen::list(rows) == list && !waits(rows)).await {
+            let same = |rows: &[String]| screen::list(rows) == list && !waits(rows) && !asks(rows);
+            match screen.press_on(ESC, same).await {
                 Ok(()) => after_esc(screen, me, over, &now, was.as_deref()).await,
                 // Somebody at the desk went there just now. `kr` mustn't press it either.
                 Err(_) if screen.is_in_agents() => {
@@ -397,6 +403,7 @@ async fn stop_all(
                     }
                     break Stopped::Elsewhere(IN_AGENT);
                 }
+                Err(_) if asks(&screen.rows()) => break Stopped::GoesOn,
                 // The turn is over, and an Esc would only end the wait for the limit.
                 Err(_) if waits(&screen.rows()) => After::Rests,
                 // `kr` would press it without a look, and somebody may be opening an agent.
@@ -467,6 +474,13 @@ impl Follow {
             self.keep();
         }
         let (halts, number) = (self.holds_news(), self.stops);
+        // One that has only just come up waits for its own answer, though Claude Code goes on then:
+        // nobody has seen it yet.
+        let may = match by {
+            By::Button => self.helper_asks.is_some_and(|since| since.elapsed() >= STANDS),
+            By::Key | By::Host => true,
+            By::Itself => false,
+        };
         let (screen, me, holds) = (self.screen.clone(), self.me.clone(), self.cx.shows_held());
         spawn(async move {
             // Nothing else is being typed once this has the keyboard, and then it is known what
@@ -491,7 +505,7 @@ impl Follow {
                     Some(now) => {
                         let mut back = Back::Begun;
                         tell(&me, Msg::Taking { halts: halts && by != By::Itself });
-                        let how = (by, now.draft, holds);
+                        let how = (by, now.draft, holds, may);
                         let stopped = stop_all(&screen, &me, how, &mut back).await;
                         let rests = matches!(stopped, Stopped::Rests);
                         tell(&me, Msg::Took { back, rests });

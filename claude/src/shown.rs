@@ -36,6 +36,8 @@ const QUIET: Duration = Duration::from_secs(2);
 const STEPS: usize = 100;
 /// How long Claude Code may take to draw a long conversation anew.
 const DRAWN: Duration = Duration::from_secs(5);
+/// How long Claude Code may take to draw a dialog.
+const COMES_UP: Duration = Duration::from_millis(700);
 /// How long the way back from one of the agents may take while somebody moves there at the desk.
 const LEADS: Duration = Duration::from_secs(8);
 /// So long an agent that was just opened may take to show the list below its prompt.
@@ -99,6 +101,8 @@ pub struct Screen {
     main: Rc<RefCell<Option<String>>>,
     /// The terminal's cursor has been seen in the prompt, so it isn't hidden all the time.
     shows_cursor: Rc<Cell<bool>>,
+    /// When we last let a subagent ask at the desk.
+    lets_ask: Rc<Cell<Option<Instant>>>,
 }
 
 impl Screen {
@@ -117,6 +121,7 @@ impl Screen {
             led: Rc::default(),
             main: Rc::default(),
             shows_cursor: Rc::default(),
+            lets_ask: Rc::default(),
         }
     }
 
@@ -173,6 +178,17 @@ impl Screen {
     pub fn has_submitted(&self, end: &str, since: u64) -> bool {
         let submitted = self.submitted.borrow();
         submitted.0 > since && !end.is_empty() && submitted.1.ends_with(end)
+    }
+
+    /// Our hook ends, and Claude Code draws its dialog for what a subagent asks.
+    pub fn lets_ask(&self) {
+        self.lets_ask.set(Some(Instant::now()));
+    }
+
+    /// A subagent asks something there, or is about to: a key may answer it before it shows.
+    pub fn helper_asks(&self, rows: &[String]) -> bool {
+        let coming = self.lets_ask.get().is_some_and(|at| at.elapsed() < COMES_UP);
+        coming || screen::helper_asks(rows)
     }
 
     pub fn in_front(&self) -> bool {

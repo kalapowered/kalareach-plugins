@@ -13,7 +13,7 @@ use kr_plugin::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 /// How long `kr` lets it stand before a phone hears of it: a program draws a screen in pieces.
-const STANDS: Duration = Duration::from_millis(1200);
+pub const STANDS: Duration = Duration::from_millis(1200);
 
 #[derive(Default)]
 pub struct Dialog {

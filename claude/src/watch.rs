@@ -238,6 +238,8 @@ impl Follow {
     /// Puts whatever waits for a key on the phone, if no hook and no ask of ours says what it is.
     pub fn look_for_dialog(&mut self) {
         self.look_for_reasons();
+        let stands = screen::helper_asks(&self.screen.rows());
+        self.helper_asks = stands.then(|| self.helper_asks.unwrap_or_else(Instant::now));
         // While we type, for a message or a picker, what is on the screen is our doing.
         if self.screen.is_typing() {
             return;

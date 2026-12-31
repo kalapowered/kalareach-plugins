@@ -158,6 +158,8 @@ impl Follow {
                         // They have left it since, or gone further up, and wouldn't see it.
                         if !cx.no_phones() && !shows_a_dialog(&screen) {
                             to_the_phones(&me, asks);
+                        } else {
+                            screen.lets_ask();
                         }
                     }
                     () = asks.reply.gone() => {}
@@ -564,6 +566,9 @@ async fn goes_to_the_desk(cx: &Cx, screen: Option<Screen>) {
     select! {
         () = comes_back => {}
         () = none_left => {}
+    }
+    if let Some(screen) = &screen {
+        screen.lets_ask();
     }
 }
 

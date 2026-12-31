@@ -459,6 +459,8 @@ pub struct Follow {
     pub wait_gone: Option<Instant>,
     /// Whatever else waits for a key and that nothing tells.
     pub card: Dialog,
+    /// Since when a dialog of a subagent's stands at the desk.
+    pub helper_asks: Option<Instant>,
     /// Conversation has said that no hook came.
     pub silent: bool,
     /// Which version it is was asked for, because no hook came.
@@ -624,6 +626,7 @@ impl Follow {
             goes_on: None,
             wait_gone: None,
             card: Dialog::default(),
+            helper_asks: None,
             silent: false,
             version_asked: false,
             asks_first: false,
