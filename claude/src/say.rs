@@ -569,7 +569,7 @@ pub fn is_silent(rows: &[String]) -> bool {
 /// A narrow terminal has cut the footer before the place where it says that a turn runs. That
 /// stands before "← for agents", "↓ to manage" and "? for shortcuts", and after "3 shells", which
 /// is the last at 40 columns, without any "…".
-pub fn is_cut(rows: &[String]) -> bool {
+fn is_cut(rows: &[String]) -> bool {
     let last = screen::last_hint(rows);
     match last.strip_suffix('…') {
         Some(cut) => !cut.starts_with(['←', '↓', '?']) && !cut.starts_with("es"),

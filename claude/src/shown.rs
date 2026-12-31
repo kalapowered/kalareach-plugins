@@ -195,14 +195,7 @@ impl Screen {
 
     fn in_agents(&self, rows: &[String]) -> bool {
         let is_out = screen::agents(rows).is_some_and(|it| it.opened || it.cursor.is_some());
-        (is_out || self.on_tasks(rows)) && screen::input(rows)
-    }
-
-    /// The cursor is on the tasks above that list. Where a narrow terminal cuts the words that say
-    /// so, the terminal's own cursor does: it is shown only in the prompt.
-    fn on_tasks(&self, rows: &[String]) -> bool {
-        let is_out = || screen::agents(rows).is_none_or(|agents| agents.cursor.is_none());
-        screen::on_tasks(rows) || say::is_cut(rows) && !self.cx.screen().cursor_shown() && is_out()
+        (is_out || screen::on_tasks(rows)) && screen::input(rows)
     }
 
     /// Why a person's wish got no turn, and so nothing of it was typed.
@@ -281,7 +274,7 @@ impl Turn {
         // In front of a dialog these keys mean something else.
         let at = |rows: &[String]| {
             let agents = screen::agents(rows).unwrap_or(Agents { opened: false, cursor: None });
-            screen::input(rows).then(|| (agents, self.on_tasks(rows)))
+            screen::input(rows).then(|| (agents, screen::on_tasks(rows)))
         };
         let begun = Instant::now();
         // Its name stands in the rule above the prompt. A picture that is only half drawn can lack

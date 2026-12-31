@@ -29,8 +29,8 @@ struct Desk {
     aside: String,
     /// The terminal is so narrow that no words say where the cursor is, or that a turn runs.
     narrow: bool,
-    /// The terminal's own cursor is always shown.
-    blinks: bool,
+    /// The terminal's own cursor is never shown.
+    hides: bool,
     /// It doesn't follow the keys that lead back.
     stays: bool,
     /// It follows Enter late, and until then the list is gone from the screen.
@@ -53,7 +53,7 @@ impl Default for Desk {
             row: 0,
             aside: String::new(),
             narrow: false,
-            blinks: false,
+            hides: false,
             stays: false,
             half: false,
             entered: false,
@@ -141,7 +141,7 @@ impl Desk {
         screen.rows = (0..).zip(text.lines()).map(row).collect();
         screen.paste = true;
         let in_prompt = self.cursor.is_none() && !self.on_tasks;
-        screen.cursor_shown = in_prompt || self.blinks;
+        screen.cursor_shown = in_prompt && !self.hides;
         screen.cursor = (if in_prompt { 2 + self.row as u16 } else { 0 }, 2);
     }
 }
@@ -231,22 +231,22 @@ fn the_tasks_above_the_list_are_on_the_way_too() {
     }
 }
 
+/// A program may hide the terminal's cursor for reasons of its own. Up in the prompt recalls an
+/// older message.
 #[test]
-fn the_terminal_s_own_cursor_tells_where_the_words_are_cut() {
-    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
+fn a_hidden_cursor_in_a_narrow_terminal_brings_no_key_into_the_prompt() {
+    let desk = Desk { tasks: true, narrow: true, hides: true, ..Desk::default() };
     let (mut kr, desk) = at_the_desk(desk);
-    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
-    let stop = kr.stop();
+    kr.say("Say hello.");
     kr.pass(Duration::from_secs(3));
-    assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
-    assert_eq!(desk.borrow().stopped, [0]);
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
 }
 
 /// Then the first Esc only leaves the tasks. The phone doesn't hear that it is done, and the next Stop
 /// ends that.
 #[test]
 fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
-    let desk = Desk { on_tasks: true, tasks: true, narrow: true, blinks: true, ..Desk::default() };
+    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
     let (mut kr, desk) = at_the_desk(desk);
     let path = "/home/me/.claude/sessions/4242.json".to_owned();
     kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
