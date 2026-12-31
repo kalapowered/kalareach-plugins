@@ -38,6 +38,7 @@
 pub mod call;
 pub mod diff;
 pub mod manifest;
+pub mod reply;
 pub mod stand_in;
 pub mod talk;
 

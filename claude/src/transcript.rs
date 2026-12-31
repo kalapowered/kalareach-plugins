@@ -4,9 +4,10 @@
 
 use crate::text::file_name;
 use crate::{limit, page, tools};
+use kr_plugin::api::reply::Reply;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
-use kr_plugin::text::{end_of, first_words, millis, plain, short, start_of};
+use kr_plugin::text::{end_of, millis, plain, short, start_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -939,7 +940,8 @@ impl Reading {
             },
         };
         let body = without_notice(body);
-        Some(entry(id, at, words(format!("Message from {who}: {}", first_words(body)), body)))
+        let first = Reply::read(body).first_words();
+        Some(entry(id, at, words(format!("Message from {who}: {first}"), body)))
     }
 
     /// Claude Code's word that work in the background ended: its row says so. An agent gives a report
