@@ -113,7 +113,7 @@ pub struct Host {
     pub version: String,
     /// `~/.kalareach`.
     pub root: String,
-    /// The program `kr`.
+    /// The program `kr`, at the place that stays the same after an update.
     pub program: String,
     pub home: String,
     /// Where files from phones land.
