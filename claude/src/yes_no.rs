@@ -112,7 +112,12 @@ impl Picks {
             },
             Answer::Replies { replies } => replies.first()?.choices.first()?,
         };
-        self.choices().into_iter().find(|choice| choice.id == id).map(|choice| choice.name)
+        let choice = self.choices().into_iter().find(|choice| choice.id == id)?;
+        Some(match self {
+            Picks::YesNo(_) => choice.name,
+            // The whole row, of which a button shows only the start.
+            Picks::Limit(..) => choice.id,
+        })
     }
 
     async fn choose(&self, screen: &Turn, words: &str) -> Chosen {

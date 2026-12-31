@@ -330,10 +330,17 @@ impl Follow {
     }
 }
 
+/// How the row begins that waits. The time follows.
+const WAITS: &str = "Wait here, then continue automatically";
+
 pub fn choices(rows: &[String]) -> Vec<Choice> {
-    // By its words: after a restart another row may stand in its place.
-    let choice =
-        |name: &String| Choice { id: name.clone(), name: name.clone(), detail: String::new() };
+    let choice = |row: &String| {
+        // With its time the name is too long for a button on a lock screen, and the title has that.
+        let whole = row.split_at_checked(WAITS.len());
+        let (name, when) = whole.filter(|(name, _)| *name == WAITS).unwrap_or((row, ""));
+        // By its words: after a restart another row may stand in its place.
+        Choice { id: row.clone(), name: name.to_owned(), detail: when.trim().to_owned() }
+    };
     free(rows).into_iter().map(choice).collect()
 }
 
@@ -413,9 +420,7 @@ mod tests {
 
     fn offers(names: &[&str]) -> Vec<String> {
         let menu = menu(&shows(names, 0));
-        menu.map_or(Vec::new(), |menu| {
-            choices(&menu.rows).into_iter().map(|one| one.name).collect()
-        })
+        menu.map_or(Vec::new(), |menu| choices(&menu.rows).into_iter().map(|one| one.id).collect())
     }
 
     const STOP: &str = "Stop and wait for limit to reset";
@@ -457,6 +462,16 @@ mod tests {
             for start in [STOP, WAIT, "Wait for limit to reset", "Switch to Opus"] {
                 assert!(!is_free(&format!("{start} {words}")), "{start} {words}");
             }
+        }
+    }
+
+    /// A lock screen has them only up to 40 letters, and the wide ones count twice.
+    #[test]
+    fn both_answers_fit_on_a_button() {
+        for one in choices(&[STOP, WAIT, "Switch to Sonnet 5.6"].map(str::to_owned)) {
+            let wide = one.name.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count();
+            assert!(one.name.chars().count() + wide <= 40, "{one:?}");
+            assert_eq!(format!("{} {}", one.name, one.detail).trim_end(), one.id);
         }
     }
 

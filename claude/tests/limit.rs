@@ -20,15 +20,16 @@ const WAIT: &str = "Wait here, then continue automatically at Jan 2, 2027 at 3pm
 const PROMPT: &str = "❯ hello\n────────\n❯\n────────\n  ⏸ manual mode on";
 const FUNDS: &str = "Add funds to continue with usage credits";
 
+/// Its text, and the whole row of each choice.
 fn question(ask: &Ask) -> (&str, Vec<&str>) {
     let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
-    let names = questions[0].choices.iter().map(|choice| choice.name.as_str()).collect();
+    let names = questions[0].choices.iter().map(|choice| choice.id.as_str()).collect();
     (&questions[0].text, names)
 }
 
 fn picks(ask: &Ask, name: &str) -> Answer {
     let AskWhat::Question { questions } = &ask.what else { panic!("{ask:?}") };
-    let choice = questions[0].choices.iter().find(|choice| choice.name == name).unwrap();
+    let choice = questions[0].choices.iter().find(|choice| choice.id == name).unwrap();
     let question = questions[0].id.clone();
     let choices = vec![choice.id.clone()];
     Answer::Replies { replies: vec![QuestionReply { question, choices, text: None }] }
