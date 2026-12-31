@@ -702,6 +702,7 @@ async fn has_words_for_the_person(started: Started) {
     started.cx.notify("new", "The tests are done", None);
     let _ = started.cx.phones().changed().await;
     started.cx.notify("later", "All is well", None);
+    started.cx.notify_only("Two of three are done", now());
 }
 
 #[test]
@@ -711,7 +712,7 @@ fn words_for_the_person_ring_once_and_only_while_they_are_new() {
     assert_eq!(kr.items.len(), 2);
     kr.restart();
     kr.phones(Phones { look: true, ..Phones::default() });
-    assert_eq!(kr.notified, ["The tests are done", "All is well"]);
+    assert_eq!(kr.notified, ["The tests are done", "All is well", "Two of three are done"]);
     assert_eq!(kr.items.len(), 3);
 }
 
@@ -720,8 +721,10 @@ fn an_older_kr_only_shows_the_words() {
     let start = |started| begin(has_words_for_the_person(started));
     let mut kr = Kr::new(Plugin { manifest: MANIFEST, start, call: no_calls }, program("small"));
     kr.can.clear();
-    let kr = kr.start();
+    let mut kr = kr.start();
+    kr.phones(Phones { look: true, ..Phones::default() });
     assert!(kr.notified.is_empty());
+    assert_eq!(kr.items.len(), 3);
     let shown = kr.item("new");
     assert!(matches!(shown, Some(What::Wrote { text, .. }) if text == "The tests are done"));
 }

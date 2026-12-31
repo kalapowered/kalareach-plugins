@@ -104,12 +104,21 @@ impl Cx {
             return;
         }
         let want = match HERE.with(|here| here.can(NOTIFY)) {
-            true => Want::Notify { item, text, at },
+            true => Want::Notify { item: Some(item), text, at },
             false => {
                 Want::Put { item, what: What::Wrote { text, writing: false }, at, only_new: true }
             }
         };
         host::tell(want, &[]);
+    }
+
+    /// Notifies phones of words that stand in the conversation already, like the beginning of a reply.
+    /// Nothing keeps that they were said. So say this only of what happens now, and never of what a
+    /// log tells. A `kr` that can't do this yet does nothing.
+    pub fn notify_only(&self, text: impl Into<String>, at: Millis) {
+        if HERE.with(|here| here.can(NOTIFY)) {
+            host::tell(Want::Notify { item: None, text: text.into(), at: Some(at) }, &[]);
+        }
     }
 
     /// Puts what was said to the questions of an ask in place of its item: an item for each question

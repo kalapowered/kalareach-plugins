@@ -1129,10 +1129,12 @@ impl Kr {
             }
             Want::Notify { item, text, at } => {
                 assert!(self.can.iter().any(|can| can == api::NOTIFY), "this kr can't notify");
-                if !self.items.iter().any(|(of, _)| *of == item) {
+                let known = |item: &String| self.items.iter().any(|(of, _)| of == item);
+                if !item.as_ref().is_some_and(known) {
                     let new = at.is_none_or(|at| at + NOTIFIES.as_millis() as u64 >= now());
                     self.notified.extend(new.then(|| text.clone()));
-                    self.items.push((item, What::Wrote { text, writing: false }));
+                    let wrote = |item| (item, What::Wrote { text, writing: false });
+                    self.items.extend(item.map(wrote));
                 }
                 self.reply(id, Reply::Done);
             }

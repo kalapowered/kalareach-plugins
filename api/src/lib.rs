@@ -484,12 +484,14 @@ pub enum Want {
     Show(Show),
     /// Words that the program has for the person now, and that need no answer. The host puts them into
     /// the conversation as what the program wrote, and notifies phones of them. It does neither for
-    /// an item that is there already, so that reading again rings nobody. `at`: when the program said
-    /// it. What is older than ten minutes by then only stands in the conversation. Of several within
-    /// ten seconds only the last one rings, and none does while somebody is at the session.
+    /// an item that is there already, so that reading again rings nobody. Without an `item` they
+    /// stand there already, and phones are only notified, each time this is said. `at`: when the
+    /// program said it. What is older than ten minutes by then rings nobody. Of several within ten
+    /// seconds only the last one rings, and none does while somebody is at the session.
     /// [`Reply::Done`]. Only where [`Start::can`] names [`NOTIFY`].
     Notify {
-        item: String,
+        #[serde(default)]
+        item: Option<String>,
         text: String,
         #[serde(default)]
         at: Option<Millis>,
