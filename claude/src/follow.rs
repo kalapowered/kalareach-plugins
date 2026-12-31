@@ -1217,8 +1217,8 @@ impl Follow {
     }
 
     /// The turn has come to its end, and nobody stopped it. Phones ring for what the person asked, for
-    /// a question to them, and once no subagent works any more: not each time that Claude has heard
-    /// from one of several.
+    /// a question to them, and once work in the background is over: not each time that Claude has
+    /// heard from one of several subagents, or from a command that runs on.
     pub fn finished(&mut self) {
         let at = now();
         let for_them = self.reading.asked || ends_on_question(&self.said);
@@ -1227,10 +1227,22 @@ impl Follow {
         let state = if works && !for_them {
             let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
             SessionState::Working { since }
+        } else if !for_them && self.heard_only_from_what_runs() {
+            SessionState::Idle
         } else {
             SessionState::Finished { at, failed: false }
         };
         self.turn_over(state);
+    }
+
+    /// The newest turn was begun by a word of something in the background, such as a line of a log,
+    /// and nothing that it heard from is over.
+    fn heard_only_from_what_runs(&self) -> bool {
+        let runs = |number: &String| self.background.iter().any(|task| task.id == *number);
+        // Unless the last subagent has ended meanwhile, which nothing else would tell.
+        let hides = |heard: &[String]| self.helped.is_some() && !heard.is_empty();
+        let heard = self.reading.heard.as_deref();
+        heard.is_some_and(|heard| heard.iter().all(runs) && !hides(heard))
     }
 
     pub fn turn_over(&mut self, state: SessionState) {

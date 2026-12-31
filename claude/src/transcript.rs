@@ -162,6 +162,9 @@ pub enum Round {
 const GOES_ON: &str = " Continue the task you were working on when the limit was reached; do not repeat \
                        work that is already complete.";
 
+/// What it says of a subagent that has only ended a turn of its own: what that began still runs.
+const WAITS: &str = "waiting on its own";
+
 /// How Claude Code's word begins for a message that a hook refused.
 const REFUSED: &str = "UserPromptSubmit operation blocked by hook";
 
@@ -208,6 +211,9 @@ pub struct Reading {
     pub news: bool,
     /// The person's own words are in the newest turn, from its beginning or since.
     pub asked: bool,
+    /// If a word of work in the background began the newest turn: what it heard from. Without a
+    /// subagent that waits for what it began itself, because that isn't over.
+    pub heard: Option<Vec<String>>,
     /// The line that is read now says only what Claude has had already: no turn begins with it.
     had_already: bool,
     /// How many turns nobody asked for.
@@ -398,6 +404,9 @@ impl Reading {
         let text = text.trim();
         if text.starts_with("<task-notification>") {
             self.begins_unasked();
+            if !self.had_already {
+                self.heard = Some(heard_from(text));
+            }
             return self.background_ended(text, id, at, out);
         }
         if text.starts_with("<local-command-stdout>") {
@@ -469,6 +478,7 @@ impl Reading {
     fn begins(&mut self) {
         self.turn = true;
         self.answered = false;
+        self.heard = None;
         (self.news, self.asked) = (false, true);
     }
 
@@ -885,7 +895,7 @@ impl Reading {
             self.is_for(&number.into(), &task.into());
         }
         // It has only ended a turn of its own, and what it began still runs.
-        if agent.is_some_and(|(_, how)| how.contains("waiting on its own")) {
+        if agent.is_some_and(|(_, how)| how.contains(WAITS)) {
             return;
         }
         // The Claude Code before this one ended with it. It didn't fail, and nobody knows when that
@@ -918,14 +928,11 @@ impl Reading {
         let calls: Vec<String> = match between(text, "<tool-use-id>", "</tool-use-id>") {
             Some(id) => vec![id.to_owned()],
             None => {
-                let head = text.split("<summary>").next().unwrap_or_default();
-                let numbers = head.split("<task-id>").skip(1);
-                let numbers = numbers.filter_map(|rest| rest.split("</task-id>").next());
-                let has = |number: &str| {
-                    let is_it = |(_, call): &(&String, &Call)| call.number == number;
+                let has = |number: &String| {
+                    let is_it = |(_, call): &(&String, &Call)| call.number == *number;
                     self.background.iter().find(is_it).map(|(id, _)| id.clone())
                 };
-                numbers.filter_map(has).collect()
+                numbers(text).iter().filter_map(has).collect()
             }
         };
         let code = summary.rsplit_once("(exit code ").and_then(|(_, rest)| rest.split_once(')'));
@@ -1026,6 +1033,9 @@ impl Reading {
 
     fn delivered(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
         if text.starts_with("<task-notification>") {
+            if let Some(heard) = &mut self.heard {
+                heard.append(&mut heard_from(text));
+            }
             return self.background_ended(text, id, at, out);
         }
         if FROM_AGENTS.iter().any(|from| text.starts_with(from)) {
@@ -1055,6 +1065,22 @@ fn todo_state(status: &Value) -> TodoState {
         Some("completed") => TodoState::Done,
         _ => TodoState::Open,
     }
+}
+
+/// Whose word this is, for [`Reading::heard`].
+fn heard_from(text: &str) -> Vec<String> {
+    let summary = between(text, "<summary>", "</summary>").unwrap_or_default();
+    match summary.starts_with("Agent \"") && summary.contains(WAITS) {
+        true => Vec::new(),
+        false => numbers(text),
+    }
+}
+
+/// What Claude Code's word about work in the background is about. Most often it is one thing.
+fn numbers(text: &str) -> Vec<String> {
+    let head = text.split("<summary>").next().unwrap_or_default();
+    let numbers = head.split("<task-id>").skip(1);
+    numbers.filter_map(|rest| rest.split("</task-id>").next()).map(str::to_owned).collect()
 }
 
 fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {

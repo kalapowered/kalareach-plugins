@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! When the phones ring while subagents work: for a reply to the person, for a question to them, and
-//! once when all is done.
+//! When the phones ring while subagents or commands work in the background: for a reply to the
+//! person, for a question to them, and once when all is done.
 
 use kr_plugin::api::talk::SessionState;
 use kr_plugin::testing::{Kr, program};
@@ -18,6 +18,8 @@ struct Shop {
     count: usize,
     /// The subagents that work, and what for.
     agents: Vec<(&'static str, &'static str)>,
+    /// The commands that run in the background.
+    commands: Vec<&'static str>,
     /// It writes nothing down about itself.
     quiet: bool,
 }
@@ -26,7 +28,8 @@ impl Shop {
     fn open() -> Shop {
         let kr = Kr::new(kr_claude::plugin(), program("claude"));
         let kr = kr.on_run(|_, _| (b"{}".to_vec(), 0)).start();
-        let mut shop = Shop { kr, count: 0, agents: Vec::new(), quiet: false };
+        let mut shop =
+            Shop { kr, count: 0, agents: Vec::new(), commands: Vec::new(), quiet: false };
         shop.kr.files.insert(TRANSCRIPT.to_owned(), Vec::new());
         shop.kr.draw(PROMPT);
         shop.is("idle");
@@ -93,6 +96,12 @@ impl Shop {
         assert_eq!(self.kr.shows.line.as_deref(), Some(line));
     }
 
+    /// The turn is over, and no phone rings.
+    #[track_caller]
+    fn rests(&self) {
+        assert_eq!(self.state(), SessionState::Idle);
+    }
+
     /// Phones ring for that.
     #[track_caller]
     fn rings(&self, line: &str) {
@@ -116,18 +125,29 @@ impl Shop {
                             "message": { "role": "user", "content": content } }));
     }
 
+    /// A command in the background has said something, or is over. That begins a turn.
+    fn hears_of(&mut self, command: &str, status: &str) {
+        self.begins(&note_of(command, status));
+    }
+
+    fn begins(&mut self, note: &str) {
+        self.is("busy");
+        self.hook("UserPromptSubmit", json!({ "prompt": note }));
+        self.writes(json!({ "type": "user", "message": { "role": "user", "content": note } }));
+    }
+
     /// The turn ends with this reply.
     fn replies(&mut self, words: &str) {
-        let text = json!([{ "type": "text", "text": words }]);
         self.stops(words);
-        self.writes(json!({ "type": "assistant", "message": {
-            "role": "assistant", "stop_reason": "end_turn", "content": text } }));
+        self.writes(reply(words));
         self.over();
     }
 
     fn stops(&mut self, words: &str) {
         let runs = |(id, task): &(&str, &str)| json!({ "id": id, "type": "subagent", "status": "running", "description": task });
-        let runs: Vec<Value> = self.agents.iter().map(runs).collect();
+        let commands = self.commands.iter();
+        let commands = commands.map(|id| json!({ "id": id, "type": "shell", "status": "running" }));
+        let runs: Vec<Value> = self.agents.iter().map(runs).chain(commands).collect();
         self.hook("Stop", json!({ "last_assistant_message": words, "background_tasks": runs }));
     }
 
@@ -145,6 +165,22 @@ impl Shop {
     fn state(&self) -> SessionState {
         self.kr.shows.state.expect("a state")
     }
+}
+
+fn reply(words: &str) -> Value {
+    let text = json!([{ "type": "text", "text": words }]);
+    json!({ "type": "assistant", "message": {
+        "role": "assistant", "stop_reason": "end_turn", "content": text } })
+}
+
+fn note_of(command: &str, status: &str) -> String {
+    let says = match status {
+        "" => "<summary>Monitor event: \"log\"</summary>\n<event>One more line</event>".to_owned(),
+        _ => format!(
+            "<status>{status}</status>\n<summary>Background command \"log\" {status}</summary>"
+        ),
+    };
+    format!("<task-notification>\n<task-id>{command}</task-id>\n{says}\n</task-notification>")
 }
 
 /// Two subagents end one after the other, and Claude Code begins a turn for each.
@@ -230,6 +266,76 @@ fn that_all_is_done_is_said_once_also_over_an_update() {
         shop.kr.pass(Duration::from_secs(60));
         assert_eq!(shop.state(), done);
     }
+}
+
+/// Such as one that tells Claude each time that a log has a new line.
+#[test]
+fn a_command_that_runs_on_rings_only_for_a_question_and_at_its_end() {
+    let mut shop = Shop::open();
+    shop.says("Watch the log and the build.");
+    shop.commands = vec!["m1", "b1"];
+    shop.replies("I watch them.");
+    shop.rings("I watch them.");
+    for _ in 0..2 {
+        shop.hears_of("m1", "");
+        shop.replies("Nothing new.");
+        shop.rests();
+    }
+    shop.hears_of("m1", "");
+    shop.replies("The log is full. Shall I empty it?");
+    shop.rings("Shall I empty it?");
+    shop.commands = vec!["m1"];
+    shop.hears_of("b1", "completed");
+    shop.replies("The build is through.");
+    shop.rings("The build is through.");
+    // The end of one comes in the middle of a turn that the other began.
+    shop.commands = vec!["m1", "b2"];
+    shop.hears_of("m1", "");
+    shop.commands = vec!["m1"];
+    let gets = json!({ "type": "queued_command", "prompt": note_of("b2", "failed") });
+    shop.writes(json!({ "type": "attachment", "attachment": gets }));
+    shop.replies("The second build has failed.");
+    shop.rings("The second build has failed.");
+    shop.hears_of("m1", "");
+    let words = json!({ "type": "queued_command", "prompt": "And the first?" });
+    shop.writes(json!({ "type": "attachment", "attachment": words }));
+    shop.replies("It is through.");
+    shop.rings("It is through.");
+}
+
+/// The last subagent ends while Claude answers to a line of the log, and nothing else tells of it.
+#[test]
+fn a_command_that_runs_on_does_not_hide_that_the_last_subagent_is_done() {
+    let mut shop = Shop::with_one_left();
+    shop.commands = vec!["m1"];
+    shop.hears_of("m1", "");
+    shop.replies("Nothing new.");
+    shop.works("An agent still works: Look at the door");
+    shop.hears_of("m1", "");
+    shop.ends("a2");
+    shop.replies("The door is shut.");
+    shop.rings("The door is shut.");
+    shop.hears_of("m1", "");
+    shop.replies("Nothing new.");
+    shop.rests();
+}
+
+/// It has ended a turn, and will go on once its own command is over.
+#[test]
+fn a_subagent_that_waits_for_its_own_command_is_not_done() {
+    let mut shop = Shop::with_one_left();
+    shop.ends("a2");
+    shop.commands = vec!["b1"];
+    let note = "<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>\n\
+                <summary>Agent \"Look at the door\" is waiting on its own background work</summary>\n\
+                </task-notification>";
+    shop.begins(note);
+    shop.replies("It waits.");
+    shop.rests();
+    shop.commands.clear();
+    shop.hears("a2", "The door is shut.", true);
+    shop.replies("The door is shut.");
+    shop.rings("The door is shut.");
 }
 
 /// Nothing would tell then that the last one is done.
