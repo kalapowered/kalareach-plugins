@@ -5,7 +5,7 @@
 use crate::sandbox::{self, Missing};
 use crate::shared::{Refused, Shared};
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand};
-use kr_plugin::buttons::{button, fill, numbered};
+use kr_plugin::buttons::{button, fill, new_conversation, numbered};
 use serde_json::{Value, json};
 
 /// What there is to pick from, as the server listed it.
@@ -44,8 +44,10 @@ pub async fn catalog(shared: &Shared, folder: &str) -> Catalog {
         // the person's own buttons.
         .filter(|skill| skill["pluginId"].is_null())
         .collect();
-    // As the screen's own list: not those of another account.
-    let params = json!({ "cwd": folder, "limit": 20, "currentAccountOnly": true });
+    // As the screen's own list: not those of another account. The one that was left last has to be
+    // among them, however long ago it began.
+    let params = json!({ "cwd": folder, "limit": 20, "sortKey": "updated_at",
+        "currentAccountOnly": true });
     let threads = data(shared.read("thread/list", params).await).unwrap_or_default();
     Catalog { models, skills, threads }
 }
@@ -63,6 +65,8 @@ const PERMISSIONS: [(&str, &str, &str, &str, &str); 4] = [
 #[derive(Clone, Copy, Default)]
 pub struct Of {
     pub working: bool,
+    /// Nothing was said in the conversation yet.
+    pub empty: bool,
     /// Commands of a turn that is over still run.
     pub left_running: bool,
     /// Set while Codex's sandbox on Windows isn't set up.
@@ -78,7 +82,7 @@ pub fn commands(
     now: u64,
     of: Of,
 ) -> Vec<PaletteCommand> {
-    let Of { working, left_running, sandbox, quits } = of;
+    let Of { working, empty, left_running, sandbox, quits } = of;
     let mut commands = Vec::new();
     if working {
         commands.push(button("stop", "Stop", "Esc", "stop"));
@@ -97,13 +101,13 @@ pub fn commands(
             let button = button("sandbox", "Set up sandbox", "", "");
             commands.push(picker(button, vec![set_up], None));
         }
-        commands.push(button("new", "New conversation", "/new", "new"));
-        let threads: Vec<Choice> = catalog
-            .threads
-            .iter()
-            .filter(|listed| listed["id"] != thread)
-            .filter_map(|listed| conversation(listed, now))
-            .collect();
+        let threads = catalog.threads.iter().filter_map(|listed| conversation(listed, now));
+        let (this, threads): (Vec<Choice>, Vec<Choice>) =
+            threads.partition(|listed| listed.id == thread);
+        commands.push(match empty {
+            true => button("new", "New conversation", "/new", "new"),
+            false => new_conversation("/new", &left(!this.is_empty(), left_running)),
+        });
         if !threads.is_empty() {
             let resume = button("resume", "Resume", "/resume", "resume");
             commands.push(picker(resume, threads, None));
@@ -166,6 +170,18 @@ pub fn commands(
         }
     }
     numbered(commands)
+}
+
+/// What becomes of a conversation that is left for a new one.
+fn left(listed: bool, running: bool) -> String {
+    let back = match listed {
+        true => "Resume brings this one back.",
+        false => "Resume doesn't list this one.",
+    };
+    match running {
+        true => format!("{back} Its background commands go on."),
+        false => back.to_owned(),
+    }
 }
 
 /// A button that shows choices, with the one that holds now.
@@ -302,7 +318,8 @@ mod tests {
         ];
         assert_eq!(ids(false), waiting);
         let names = |settings: &Value| -> Vec<String> {
-            let all = commands(&catalog, settings, "other", 0, Of::default()).into_iter();
+            let of = Of { empty: true, ..Of::default() };
+            let all = commands(&catalog, settings, "other", 0, of).into_iter();
             all.filter(|one| matches!(one.does, Does::Pick { .. })).map(|one| one.name).collect()
         };
         let plan = json!({ "model": "m", "effort": "low", "approvalPolicy": "on-request",

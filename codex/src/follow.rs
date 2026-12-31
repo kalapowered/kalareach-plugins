@@ -49,7 +49,7 @@ pub struct Follow {
     /// The conversation that is shown.
     pub thread: Option<String>,
     /// Something was said in it. Codex keeps no other.
-    said: bool,
+    pub said: bool,
     /// Another conversation was shown before, so the next one starts with a note.
     switched: bool,
     pub note: bool,
@@ -325,6 +325,7 @@ impl Follow {
             if state.switching.as_ref().is_some_and(|to| to.left != thread.id) {
                 state.switching = None;
             }
+            state.empty &= !new;
             state.thread = Some(thread);
             state.opened += 1;
         }
@@ -341,6 +342,7 @@ impl Follow {
     /// So that a phone can open the conversation again after a restart of the computer.
     pub fn goes_on(&mut self) {
         self.said = true;
+        self.shared.state().empty = false;
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
         if let Some(thread) = self.thread.as_deref().filter(|id| id.bytes().all(plain)) {
             self.cx.goes_on("Codex", &["resume", thread]);
@@ -477,8 +479,8 @@ impl Follow {
         let commands = {
             let state = self.shared.state();
             state.thread.as_ref().map(|thread| {
-                let (sandbox, quits) = (state.sandbox, state.quits);
-                let of = palette::Of { working, left_running, sandbox, quits };
+                let (empty, sandbox, quits) = (state.empty, state.sandbox, state.quits);
+                let of = palette::Of { working, empty, left_running, sandbox, quits };
                 palette::commands(&self.catalog, &thread.settings, &thread.id, now(), of)
             })
         };

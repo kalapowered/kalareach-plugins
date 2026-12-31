@@ -69,6 +69,7 @@ impl Follow {
         if before.is_some() {
             self.switched += 1;
         }
+        self.shared.state().empty = false;
         self.note = self.switched > 0;
         self.title = info["title"].as_str().unwrap_or_default().to_owned();
         self.directory = info["location"]["directory"].as_str().unwrap_or_default().to_owned();
@@ -174,7 +175,10 @@ impl Follow {
         let talk = |message: &Value| matches!(message["type"].as_str(), Some("user" | "assistant"));
         match messages.iter().any(talk) {
             true => self.goes_on(),
-            false => self.cx.nothing_to_open(),
+            false => {
+                self.shared.state().empty = true;
+                self.cx.nothing_to_open();
+            }
         }
         let working = self.shared.state().busy.contains(session) || !running.is_empty();
         if working && self.making.is_none() {
@@ -206,6 +210,7 @@ impl Follow {
 
     /// So that a phone can open the conversation again after a restart of the computer.
     fn goes_on(&self) {
+        self.shared.state().empty = false;
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
         if let Some(session) = self.shared.session().filter(|id| id.bytes().all(plain)) {
             self.cx.goes_on("OpenCode", &["--session", &session]);

@@ -6,6 +6,7 @@ mod server;
 
 use kr_plugin::api::talk::{Answer, AskWhat, Does, QuestionReply, RunState, SessionState, What};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
+use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -430,6 +431,55 @@ fn first_words_wait_for_the_conversation_of_the_command_line() {
     kr.say("go on");
     kr.pass(Duration::from_secs(16));
     assert_eq!(server.borrow_mut().take("POST /api/session").len(), 1);
+}
+
+#[test]
+fn a_new_conversation_asks_first_where_something_was_said() {
+    /// What the one choice of "New conversation" says, or nothing where a tap starts one.
+    fn asks(kr: &Kr) -> Option<&str> {
+        let new = kr.shows.commands.iter().flatten().find(|button| button.id == "new");
+        match &new.expect("the button").does {
+            Does::Pick { choices, .. } => Some(&choices[0].detail),
+            _ => None,
+        }
+    }
+    let begun = |server: &Shared| server.borrow_mut().take("POST /api/session").len();
+    let server = server::new();
+    let listed = json!([{ "id": "ses_1", "title": "Fix it", "time": { "updated": 0 } }]);
+    server.borrow_mut().has.insert("/api/session".to_owned(), listed);
+    let mut kr = opened(&server);
+    assert_eq!(asks(&kr), None);
+    kr.run("new", None);
+    assert_eq!(begun(&server), 1);
+    let turn = |kr: &mut Kr| {
+        event(kr, "session.execution.started", json!({}));
+        let body = json!({ "id": "msg_1", "text": "fix it" });
+        enqueued(kr, &server, &body);
+        event(kr, "session.inbox.delivered", json!({ "inboxID": "msg_1" }));
+        event(kr, "session.execution.succeeded", json!({}));
+    };
+    let mut kr = opened(&server);
+    turn(&mut kr);
+    assert_eq!(asks(&kr), Some("Resume brings this one back."));
+    // A phone that still has the button of before.
+    let old = kr.run("new", None);
+    let Some(Did::No { text, .. }) = kr.did(old) else { panic!() };
+    assert_eq!((text.as_str(), begun(&server)), ("Tap New conversation again.", 0));
+    kr.run("new", Some(START));
+    assert_eq!(begun(&server), 1);
+    // Words that somebody has typed say it well enough.
+    let mut kr = opened(&server);
+    turn(&mut kr);
+    kr.say("/new");
+    assert_eq!(begun(&server), 1);
+    // OpenCode gives a conversation its name only later.
+    server
+        .borrow_mut()
+        .has
+        .insert("/api/session".to_owned(), json!([{ "id": "ses_1", "time": { "updated": 0 } }]));
+    let mut kr = opened(&server);
+    turn(&mut kr);
+    assert_eq!(asks(&kr), Some("Resume doesn't list this one."));
 }
 
 #[test]

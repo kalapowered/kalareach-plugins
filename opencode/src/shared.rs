@@ -55,6 +55,8 @@ pub struct State {
     pub starting: bool,
     /// The conversation on the screen, once there is one.
     pub session: Option<String>,
+    /// Nothing was said in it yet, as far as we know for sure.
+    pub empty: bool,
     /// The one that is about to take its place because a phone picked it. What a person says goes
     /// there already.
     pub next: Option<String>,

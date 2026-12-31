@@ -3,7 +3,7 @@
 //! The buttons while OpenCode is in front.
 
 use kr_plugin::api::talk::{Choice, Does, PaletteCommand};
-use kr_plugin::buttons::{button, fill, numbered, pick};
+use kr_plugin::buttons::{button, fill, new_conversation, numbered, pick};
 use kr_plugin::text::line;
 use serde_json::Value;
 
@@ -31,6 +31,8 @@ pub struct Catalog {
 pub struct Now<'a> {
     /// The conversation on the screen, once there is one.
     pub session: Option<&'a str>,
+    /// Nothing was said in it yet.
+    pub empty: bool,
     pub agent: &'a str,
     /// Provider and model.
     pub model: Option<&'a (String, String)>,
@@ -134,15 +136,16 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
     if now.working {
         all.push(button("stop", "Stop", "Esc", "stop"));
     } else {
+        let listed = catalog.sessions.iter().filter_map(|listed| conversation(listed, now.time));
+        let (this, earlier): (Vec<Choice>, Vec<Choice>) =
+            listed.partition(|listed| Some(listed.id.as_str()) == now.session);
         if now.session.is_some() {
-            all.push(button("new", "New conversation", "/new", "new"));
+            all.push(match (now.empty, this.is_empty()) {
+                (true, _) => button("new", "New conversation", "/new", "new"),
+                (_, false) => new_conversation("/new", "Resume brings this one back."),
+                (_, true) => new_conversation("/new", "Resume doesn't list this one."),
+            });
         }
-        let earlier: Vec<Choice> = catalog
-            .sessions
-            .iter()
-            .filter(|listed| listed["id"].as_str() != now.session)
-            .filter_map(|listed| conversation(listed, now.time))
-            .collect();
         if !earlier.is_empty() {
             all.push(pick("resume", "Resume", "/sessions", "resume", earlier));
         }
@@ -226,6 +229,7 @@ mod tests {
         let model = ("a".to_owned(), "m".to_owned());
         let mut now = Now {
             session: Some("ses_1"),
+            empty: false,
             agent: "plan",
             model: Some(&model),
             working: false,

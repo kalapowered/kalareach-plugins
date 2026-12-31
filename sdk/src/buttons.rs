@@ -2,7 +2,9 @@
 
 //! The buttons of a program on the phone, for [`Cx::commands`](crate::Cx::commands).
 
-use crate::api::talk::{Choice, Does, PaletteCommand};
+use crate::api::Did;
+use crate::api::talk::{Choice, Does, PaletteCommand, Why};
+use crate::no;
 
 /// A button. `hint`: what it is in the terminal, "/model".
 pub fn button(id: &str, name: &str, hint: &str, icon: &str) -> PaletteCommand {
@@ -23,6 +25,26 @@ pub fn pick(id: &str, name: &str, hint: &str, icon: &str, choices: Vec<Choice>) 
 /// One of the choices of such a button.
 pub fn choice(value: &str) -> Choice {
     Choice { id: value.to_owned(), name: value.to_owned(), detail: String::new() }
+}
+
+/// The choice of [`new_conversation`].
+pub const START: &str = "start";
+
+/// "New conversation" where something was said in this one. It stands right above the message field,
+/// so one tap that went astray must not take the conversation away. `left`: how the person gets back
+/// to it.
+pub fn new_conversation(hint: &str, left: &str) -> PaletteCommand {
+    let start = Choice {
+        id: START.to_owned(),
+        name: "Start a new conversation".to_owned(),
+        detail: left.to_owned(),
+    };
+    pick("new", "New conversation", hint, "new", vec![start])
+}
+
+/// The answer to a tap on it that made no choice: that phone still shows the button of before.
+pub fn asks_first() -> Did {
+    no(Why::NotNow, "Tap New conversation again.")
 }
 
 /// The buttons in the order they are given.

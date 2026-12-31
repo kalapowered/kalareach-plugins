@@ -3,9 +3,10 @@
 //! Codex followed in the main process. The test is `kr codex` with the server behind it.
 
 use kr_plugin::api::talk::{
-    Answer, AskWhat, DetailIs, FileRef, QuestionReply, RunState, SessionState, What,
+    Answer, AskWhat, DetailIs, Does, FileRef, QuestionReply, RunState, SessionState, What,
 };
 use kr_plugin::api::{Did, Over, Phones, Shown, Stands, Taken, Wish};
+use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -118,6 +119,17 @@ impl Codex {
         if empty {
             let (id, _) = self.call("thread/read");
             self.reply(&id, json!({ "thread": { "historyMode": "paginated" } }));
+        }
+    }
+
+    /// Answers the look for what there is to pick from, with these conversations.
+    #[track_caller]
+    fn lists(&mut self, threads: Value) {
+        for (method, data) in
+            [("model/list", json!([])), ("skills/list", json!([])), ("thread/list", threads)]
+        {
+            let (id, _) = self.call(method);
+            self.reply(&id, json!({ "data": data }));
         }
     }
 
@@ -766,6 +778,56 @@ fn a_dev_server_s_first_address_is_told_whole_and_at_each_mention() {
     assert_eq!(codex.kr.links, ["http://localhost:5173/"], "once for one text");
     codex.ends("t1", "completed");
     assert!(codex.kr.shows.commands.as_ref().unwrap().iter().any(|b| b.id == "stop-background"));
+}
+
+/// What the one choice of "New conversation" says, or nothing where a tap starts one.
+fn new_asks(kr: &Kr) -> Option<&str> {
+    let new = kr.shows.commands.iter().flatten().find(|button| button.id == "new");
+    match &new.expect("the button").does {
+        Does::Pick { choices, .. } => Some(&choices[0].detail),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_new_conversation_asks_first_where_something_was_said() {
+    let mut codex = Codex::new();
+    codex.hello(json!([]));
+    assert!(new_asks(&codex.kr).is_some(), "nobody knows yet");
+    codex.history(json!([]));
+    assert_eq!(new_asks(&codex.kr), None);
+    codex.starts("t1");
+    codex.takes("t1", "u1", "fix it");
+    codex.item("item/started", "t1", runs("c1"));
+    codex.ends("t1", "completed");
+    codex.lists(json!([{ "id": T, "preview": "fix it", "updatedAt": 0 }]));
+    let goes_on = "Resume brings this one back. Its background commands go on.";
+    assert_eq!(new_asks(&codex.kr), Some(goes_on));
+    codex.item(
+        "item/completed",
+        "t1",
+        json!({ "type": "commandExecution", "id": "c1",
+        "command": "npm run dev", "status": "completed" }),
+    );
+    codex.starts("t2");
+    codex.ends("t2", "completed");
+    codex.lists(json!([]));
+    assert_eq!(new_asks(&codex.kr), Some("Resume doesn't list this one."));
+    // A phone that still has the button of before.
+    let old = codex.kr.run("new", None);
+    let Some(Did::No { text, .. }) = codex.kr.did(old) else { panic!() };
+    assert_eq!(text, "Tap New conversation again.");
+    let restarts = |codex: &mut Codex| codex.told().iter().any(|down| down["kind"] == "restart");
+    assert!(!restarts(&mut codex));
+    codex.kr.run("new", Some(START));
+    assert!(restarts(&mut codex));
+    // Words that somebody has typed say it well enough.
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    codex.takes("t1", "u1", "fix it");
+    codex.ends("t1", "completed");
+    codex.kr.say("/new");
+    assert!(restarts(&mut codex));
 }
 
 #[test]

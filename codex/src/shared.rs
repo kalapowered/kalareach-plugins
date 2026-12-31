@@ -31,6 +31,8 @@ pub struct State {
     pub joined: bool,
     /// The conversation on the screen.
     pub thread: Option<Thread>,
+    /// Nothing was said in it yet, as far as we know for sure.
+    pub empty: bool,
     /// The `kr codex` takes `Down::Quit`.
     pub quits: bool,
     /// Something on Codex's screen waits for a key, and a phone has its card.

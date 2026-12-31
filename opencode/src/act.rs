@@ -10,6 +10,7 @@ use crate::queue;
 use crate::shared::Shared;
 use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{Did, On, Wish};
+use kr_plugin::buttons::{START, asks_first};
 use kr_plugin::sync::{Mutex, mpsc};
 use kr_plugin::time::{Duration, Instant, now, timeout};
 use kr_plugin::{Done, no, path, spawn};
@@ -292,7 +293,7 @@ impl Act<'_> {
             }
         }
         match own {
-            true => self.run(name, None).await,
+            true => self.run(name, Some(START)).await,
             false => self.run(&format!("command/{name}"), Some(rest)).await,
         }
     }
@@ -436,6 +437,7 @@ impl Act<'_> {
         let value = value.filter(|value| !value.is_empty());
         let pick = || no(Why::Other, "Pick one.");
         match button {
+            "new" if value != Some(START) && !self.shared.state().empty => return asks_first(),
             "new" => return self.begin(&api).await.map_or_else(|why| why, |_| Did::Done),
             "resume" => {
                 let Some(other) = value else { return pick() };

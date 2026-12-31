@@ -124,6 +124,7 @@ impl Follow {
         if !items.is_empty() {
             self.goes_on();
         }
+        self.shared.state().empty = !silent && !self.said;
         if std::mem::take(&mut self.note) {
             let name = self
                 .shared

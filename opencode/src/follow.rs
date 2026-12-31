@@ -534,6 +534,7 @@ impl Follow {
             &self.catalog,
             &Now {
                 session: state.session.as_deref(),
+                empty: state.empty,
                 agent: &state.agent,
                 model: state.model.as_ref(),
                 working,
