@@ -434,6 +434,22 @@ fn a_stop_that_came_to_nothing_ends_no_later_turn() {
     }
 }
 
+/// It draws too fast for a look, or the computer is too busy. What is reported to Claude later begins
+/// no turn then either.
+#[test]
+fn a_stop_that_is_left_to_kr_counts_like_any_other() {
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.next_typed(Typed::No { why: Not::Late });
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(3));
+    assert!(matches!(kr.did(stop), Some(Did::Plain)), "{:?}", kr.did(stop));
+    assert!(desk.borrow().stopped.is_empty());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": REPORTS }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
 /// The first one did stop Claude, and that one still counts.
 #[test]
 fn a_second_stop_that_came_to_nothing_takes_nothing_from_the_first() {

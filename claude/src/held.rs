@@ -499,7 +499,9 @@ impl Follow {
                 },
             };
             if counts {
-                tell(&me, Msg::Stopped { number, rests: matches!(stopped, Stopped::Rests) });
+                // Where we couldn't press the key, `kr` does, and that Stop counts too.
+                let rests = matches!(stopped, Stopped::Rests | Stopped::Unpressed);
+                tell(&me, Msg::Stopped { number, rests });
             }
             let Some(wish) = wish else { return };
             wish.say(match stopped {
