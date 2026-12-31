@@ -13,7 +13,7 @@ offer = false
 quit = 'q'
 # While it waits for more, only Ctrl+C gets through, and `q` does nothing. Otherwise it is the other
 # way round.
-stop_while = ['interrupt to abort']
+stop_while = ['interrupt to abort)']
 
 [[button]]
 id = 'page-down'
