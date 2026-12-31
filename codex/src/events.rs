@@ -10,6 +10,7 @@ use crate::{items, queue};
 use kr_plugin::api::Made;
 use kr_plugin::api::talk::{SessionState, TodoEntry, TodoState, What};
 use kr_plugin::spawn;
+use kr_plugin::text::first_words;
 use kr_plugin::time::{Duration, Instant, now, timeout};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -224,7 +225,7 @@ impl Follow {
         match item["type"].as_str().unwrap_or_default() {
             "agentMessage" => {
                 let text = item["text"].as_str().unwrap_or_default();
-                self.words = text.lines().next().unwrap_or_default().to_owned();
+                self.words = first_words(text);
                 self.links(text, true);
                 if item["delivery"] == "async" {
                     self.passing(item);

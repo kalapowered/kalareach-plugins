@@ -20,6 +20,67 @@ pub fn short(text: &str, most: usize) -> String {
     }
 }
 
+/// The first words of a reply as plain text, for the line under a session's name and a push: without
+/// the signs of Markdown, and a link or a picture as its text.
+pub fn first_words(reply: &str) -> String {
+    let lines = reply.lines().map(|line| line.trim().trim_start_matches(['#', '>', '-', '*', ' ']));
+    short(&lines.map(unmarked).find(|line| !line.is_empty()).unwrap_or_default(), FIRST)
+}
+
+/// How many characters of a reply those are.
+const FIRST: usize = 120;
+/// No link has a longer text, in bytes. A line can be all brackets.
+const LINKED: usize = 1000;
+
+/// A line of Markdown as it reads, up to where [`FIRST`] cuts it.
+fn unmarked(line: &str) -> String {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some(at) = rest.find(['`', '[', '*']).filter(|_| out.chars().count() <= FIRST) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some((text, behind)) = link(rest) {
+            // It is a picture with this sign before it.
+            if out.ends_with('!') {
+                out.pop();
+            }
+            out.push_str(&unmarked(text));
+            rest = behind;
+        } else if let Some((code, behind)) =
+            rest[1..].split_once('`').filter(|_| rest.starts_with('`'))
+        {
+            out.push_str(code);
+            rest = behind;
+        } else {
+            let bold = rest.starts_with("**");
+            if !bold && !rest.starts_with('`') {
+                out.push_str(&rest[..1]);
+            }
+            rest = &rest[1 + usize::from(bold)..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The text of the `[text](address)` that this starts with, and what is behind it.
+fn link(from: &str) -> Option<(&str, &str)> {
+    let text = within(start_of(from, LINKED), '[', ']')?;
+    let address = within(&from[text.len() + 2..], '(', ')')?;
+    Some((text, &from[text.len() + address.len() + 4..]))
+}
+
+/// What is between the brackets that this starts with. There can be more of them inside.
+fn within(from: &str, open: char, close: char) -> Option<&str> {
+    let mut deep = 0;
+    for (at, sign) in from.char_indices() {
+        deep += i32::from(sign == open) - i32::from(sign == close);
+        if deep <= 0 {
+            return from[..at].strip_prefix(open);
+        }
+    }
+    None
+}
+
 /// The start of a text, at most this many bytes.
 pub fn start_of(text: &str, most: usize) -> &str {
     &text[..text.floor_char_boundary(most)]
@@ -289,6 +350,31 @@ mod tests {
         assert_eq!(end_of("one\ntwo\nthree\n", 100, 2), ("two\nthree", true));
         assert_eq!(end_of("one\ntwo", 100, 2), ("one\ntwo", false));
         assert_eq!(end_of("äb", 2, 9), ("b", true));
+    }
+
+    #[test]
+    fn the_first_words_of_a_reply_are_plain() {
+        for (reply, words) in [
+            ("\n## **Done.** I made `a.py`.\nMore.", "Done. I made a.py."),
+            ("```\nls\n```", "ls"),
+            ("", ""),
+            (
+                "Created [tides.html](/tmp/tides2/tides.html) and more.",
+                "Created tides.html and more.",
+            ),
+            ("- See [`a.py`](/w/a.py:3), [**b**](b_(1).md \"B\").", "See a.py, b."),
+            ("![A chart](data:image/png;base64,AAAA) of tides", "A chart of tides"),
+            ("Task [x] (done), a[0] and [open](never", "Task [x] (done), a[0] and [open](never"),
+            ("Use `list[0](x)` or 2 * 3, not `2**3`.", "Use list[0](x) or 2 * 3, not 2**3."),
+            ("[[1]](https://a.example/ä) is ü `open", "[1] is ü open"),
+        ] {
+            assert_eq!(first_words(reply), words);
+        }
+        // What is cut is what a person reads, so no half of a link is left.
+        let long = format!("{} [the name of a file](/w/{})", "x".repeat(110), "y".repeat(5000));
+        assert_eq!(first_words(&long), format!("{} the name …", "x".repeat(110)));
+        // A line that is all brackets ends too.
+        assert_eq!(first_words(&"[".repeat(100_000)), format!("{}…", "[".repeat(120)));
     }
 
     #[test]

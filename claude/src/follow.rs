@@ -11,7 +11,6 @@ use crate::live::{self, Live};
 use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
-use crate::text::first_words;
 use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
 use crate::{past, say, screen, sessions, tools};
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
@@ -19,7 +18,7 @@ use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, 
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::task::JoinHandle;
-use kr_plugin::text::end_of;
+use kr_plugin::text::{end_of, first_words};
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
