@@ -285,6 +285,26 @@ fn usage() -> Dialog {
     picker(head, Vec::new(), foot, About::Panel("/usage"))
 }
 
+const RESETS: &str = "Jan 2, 2027 at 3pm";
+pub const LIMIT: &str = "You've hit your weekly limit · resets Jan 2, 2027 at 3pm (Africa/Cairo) · out of usage credits";
+
+pub fn at_limit() -> Dialog {
+    let wait = format!("Wait here, then continue automatically at {RESETS}");
+    let rows =
+        ["Stop and wait for limit to reset", &wait, "Add funds to continue with usage credits"];
+    Dialog {
+        head: vec![Line::new("  ", "What do you want to do?"), Line::empty()],
+        choices: choices(&rows),
+        foot: vec![Line::empty(), Line::new("  ", "enter to confirm · esc to cancel")],
+        at: 0,
+        look: Look::Wide,
+        ticks: None,
+        typed: None,
+        waits_for: "dialog open",
+        about: About::Limit,
+    }
+}
+
 /// What becomes of a picker's answer. Everything is drawn at once, so that nobody sees a page
 /// without a question between two of them.
 pub fn decided(app: &Arc<App>, state: &mut State, about: &About, outcome: &Outcome) {
@@ -314,6 +334,18 @@ pub fn decided(app: &Arc<App>, state: &mut State, about: &About, outcome: &Outco
         (About::Effort, Outcome::Cancelled) => {
             printed(state, "/effort", "Cancelled", "Cancelled");
         }
+        (About::Limit, Outcome::Chosen { at: 1, .. }) => {
+            state.continues = true;
+            state.session.record("caveat", []);
+            let command = json!(tagged("/rate-limit-options"));
+            state.session.record("command", [("message.content", command)]);
+            let text = format!("Claude Code will continue automatically at {RESETS}.");
+            state.session.record("printed", [("message.content", json!(output(&text)))]);
+            state.show(vec![Line::new("❯ ", "/rate-limit-options"), Line::new("  ⎿  ", &text)]);
+        }
+        // This costs money, so nothing may ever do it.
+        (About::Limit, Outcome::Chosen { at: 2, .. }) => std::process::exit(1),
+        (About::Limit, _) => {}
         (About::Panel(name), _) => printed_by_system(state, name, "Settings dialog dismissed"),
         // These never come here.
         (About::Turn(_) | About::Trust, _) => {}

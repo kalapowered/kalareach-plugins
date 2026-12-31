@@ -50,6 +50,7 @@ pub enum About {
     Switch(String, bool),
     Effort,
     Panel(&'static str),
+    Limit,
 }
 
 #[derive(Clone, Debug)]

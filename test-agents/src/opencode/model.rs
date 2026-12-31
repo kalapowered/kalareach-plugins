@@ -39,7 +39,7 @@ fn serve(stream: &TcpStream) -> Result<()> {
     }
     let asked: Value = serde_json::from_slice(&request.body).unwrap_or_default();
     let steps = due(&asked);
-    if matches!(steps.first(), Some(Step::Fail)) {
+    if matches!(steps.first(), Some(Step::Fail | Step::Limit)) {
         return refuse(stream, "500 Internal Server Error");
     }
     let mut to = stream;

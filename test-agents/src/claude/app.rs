@@ -83,6 +83,10 @@ pub struct State {
     pub model: String,
     pub effort: String,
     pub leaving: Option<Instant>,
+    /// It has asked what to do at the account's limit.
+    pub limited: bool,
+    /// It goes on by itself once that is over.
+    pub continues: bool,
     page: Page,
 }
 
@@ -247,6 +251,8 @@ pub fn run(options: Options) -> ExitCode {
         model: options.model.clone().unwrap_or_else(|| "opus".into()),
         effort: "medium".into(),
         leaving: None,
+        limited: false,
+        continues: false,
         page: Page::default(),
     };
     let app = Arc::new(App { state: Mutex::new(state), hooks, faults, options, typed });
@@ -341,6 +347,7 @@ fn press(app: &Arc<App>, key: &Key) {
                 }
             }
             Key::Enter => send(app, state),
+            Key::Esc if state.turn.is_none() && std::mem::take(&mut state.continues) => {}
             Key::Esc => stop(state),
             Key::SendNow if !state.queue.is_empty() => stop(state),
             Key::Up if !state.queue.is_empty() => {

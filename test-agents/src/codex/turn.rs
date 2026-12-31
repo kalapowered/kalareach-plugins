@@ -201,7 +201,7 @@ impl Work {
         let silent = !matches!(steps.last(), Some(Step::Say(_)));
         for step in steps {
             // The words after a wait come in the same answer of the model as the wait.
-            let answered = !matches!(step, Step::Wait(_) | Step::Silent | Step::Fail);
+            let answered = !matches!(step, Step::Wait(_) | Step::Silent | Step::Fail | Step::Limit);
             let done = self.act(step);
             if answered {
                 self.used();
@@ -256,7 +256,7 @@ impl Work {
                 }
                 item.over(&self.server, &piece.repeat(megabytes), 0);
             }
-            Step::Fail => return Err(Stop::Failed),
+            Step::Fail | Step::Limit => return Err(Stop::Failed),
             Step::Die => std::process::exit(1),
             Step::Next(name, fault) => self.server.out.faults.next(&name, fault),
         }

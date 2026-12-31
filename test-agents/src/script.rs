@@ -21,6 +21,7 @@
 //! do big 50
 //! do silent
 //! do fail
+//! do limit
 //! do die
 //! do next turn/completed twice
 //! ```
@@ -56,6 +57,8 @@ pub enum Step {
     Silent,
     /// The turn ends with an error, as when the model can't be reached.
     Fail,
+    /// The same because the account's limit is reached, after which Claude Code asks what to do.
+    Limit,
     /// The process ends at once.
     Die,
     /// The next message with this name goes wrong.
@@ -213,6 +216,7 @@ fn step(line: &str) -> Option<Step> {
         "big" => Step::Big(rest.parse().ok()?),
         "silent" => Step::Silent,
         "fail" => Step::Fail,
+        "limit" => Step::Limit,
         "die" => Step::Die,
         "next" => {
             let (name, fault) = rest.split_once(' ')?;

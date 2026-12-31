@@ -6,6 +6,7 @@ mod call;
 mod uses;
 
 use super::app::{App, State};
+use super::commands;
 use super::dialog::Outcome;
 use super::hooks::Answer;
 use super::page::{Draft, Line};
@@ -387,7 +388,11 @@ impl Work {
                 self.command(&format!("yes 0123456789abcde | head -c {}", megabytes << 20), false)?;
             }
             Step::Fail => {
-                self.fail();
+                self.fail(None);
+                return Err(End::Failed);
+            }
+            Step::Limit => {
+                self.fail(Some(commands::LIMIT));
                 return Err(End::Failed);
             }
             Step::Die => std::process::exit(1),
@@ -510,14 +515,26 @@ impl Work {
         });
     }
 
-    /// The model can't be reached.
-    fn fail(&self) {
+    /// The model can't be reached, or it takes no more for now, which `limit` says.
+    fn fail(&self, limit: Option<&str>) {
         let event = self.app.with(|state| {
             state.turn = None;
-            let record = state.session.record("failed", []);
+            let record = match limit {
+                Some(limit) => {
+                    let text = ("message.content.0.text", json!(limit));
+                    state.session.record("failed", [text])
+                }
+                None => state.session.record("failed", []),
+            };
             let said = &record["message"]["content"][0]["text"];
             state.show(vec![Line::new("∷ ", said.as_str().unwrap_or_default())]);
-            state.event("StopFailure", [("last_assistant_message", said.clone())])
+            // It asks once in a session.
+            if limit.is_some() && !std::mem::replace(&mut state.limited, true) {
+                state.dialogs.push_back(commands::at_limit());
+            }
+            let error = if limit.is_some() { "rate_limit" } else { "unknown" };
+            let values = [("last_assistant_message", said.clone()), ("error", json!(error))];
+            state.event("StopFailure", values)
         });
         self.app.tell("StopFailure", &event);
     }

@@ -160,6 +160,9 @@ fn rows(state: &State, width: usize) -> (Vec<String>, (usize, usize)) {
     rows.append(&mut prompt);
     rows.push(line);
     rows.push(footer(state, width));
+    if state.continues {
+        rows.push("  Continuing automatically at Jan 2, 2027 at 3pm · esc to cancel".into());
+    }
     (rows, (first + row, column))
 }
 
