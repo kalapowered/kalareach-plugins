@@ -93,6 +93,8 @@ pub struct Screen {
     led: Rc<Cell<Option<(Instant, Agents, bool)>>>,
     /// What stands in the rule above the prompt of the conversation itself, once that is known.
     main: Rc<RefCell<Option<String>>>,
+    /// The terminal's cursor has been seen in the prompt, so it isn't hidden all the time.
+    shows_cursor: Rc<Cell<bool>>,
 }
 
 impl Screen {
@@ -110,6 +112,7 @@ impl Screen {
             still: Rc::new(Cell::new((0, Instant::now()))),
             led: Rc::default(),
             main: Rc::default(),
+            shows_cursor: Rc::default(),
         }
     }
 
@@ -140,6 +143,12 @@ impl Screen {
             let mut rows = pane::left_out(&view).unwrap_or_else(|| view.text_rows());
             if path::here().0 == Os::Windows {
                 screen::usual_signs(&mut rows);
+            }
+            if view.cursor_shown()
+                && screen::mode(&rows).is_some()
+                && screen::prompt(&rows).is_some()
+            {
+                self.shows_cursor.set(true);
             }
             *last = (view.picture(), Rc::new(rows));
         }
@@ -205,7 +214,15 @@ impl Screen {
 
     fn in_agents(&self, rows: &[String]) -> bool {
         let is_out = screen::agents(rows).is_some_and(|it| it.opened || it.cursor.is_some());
-        (is_out || screen::on_tasks(rows)) && screen::input(rows)
+        (is_out || self.on_tasks(rows)) && screen::input(rows)
+    }
+
+    /// Whether the cursor is on the tasks. A narrow terminal has no room for the words that say so,
+    /// but there too the prompt is without its cursor then.
+    fn on_tasks(&self, rows: &[String]) -> bool {
+        let hidden = || self.shows_cursor.get() && !self.cx.screen().cursor_shown();
+        let in_list = || screen::agents(rows).is_some_and(|it| it.opened || it.cursor.is_some());
+        screen::on_tasks(rows) || screen::may_be_on_tasks(rows) && hidden() && !in_list()
     }
 
     /// Why a person's wish got no turn, and so nothing of it was typed.
@@ -284,7 +301,7 @@ impl Turn {
         // In front of a dialog these keys mean something else.
         let at = |rows: &[String]| {
             let agents = screen::agents(rows).unwrap_or(Agents { opened: false, cursor: None });
-            screen::input(rows).then(|| (agents, screen::on_tasks(rows)))
+            screen::input(rows).then(|| (agents, self.on_tasks(rows)))
         };
         let begun = Instant::now();
         // Its name stands in the rule above the prompt. A picture that is only half drawn can lack

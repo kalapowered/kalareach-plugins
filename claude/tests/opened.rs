@@ -266,8 +266,34 @@ fn a_hidden_cursor_in_a_narrow_terminal_brings_no_key_into_the_prompt() {
     assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
 }
 
-/// Then the first Esc only leaves the tasks. The phone doesn't hear that it is done, and the next Stop
-/// ends that.
+/// No words say there that the cursor is on the tasks, where Esc stops nothing and Enter opens them.
+#[test]
+fn the_way_back_goes_past_the_tasks_in_a_narrow_terminal() {
+    for message in [true, false] {
+        let desk = Desk { tasks: true, narrow: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(desk);
+        let path = "/home/me/.claude/sessions/4242.json".to_owned();
+        kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
+        kr.hook_of(4242, "UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        kr.pass(Duration::from_secs(1));
+        (desk.borrow_mut().opened, desk.borrow_mut().cursor) = (2, Some(2));
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_secs(1));
+        if message {
+            kr.say("Say hello.");
+            kr.pass(Duration::from_secs(5));
+            assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+            assert!(desk.borrow().stopped.is_empty());
+        } else {
+            kr.stop();
+            kr.pass(Duration::from_secs(2));
+            assert_eq!(desk.borrow().stopped, [0]);
+        }
+    }
+}
+
+/// Where the cursor was never seen in the prompt, the first Esc only leaves the tasks. The phone
+/// doesn't hear that it is done, and the next Stop ends that.
 #[test]
 fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
     let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };

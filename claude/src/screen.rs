@@ -763,6 +763,13 @@ pub fn on_tasks(rows: &[String]) -> bool {
     }
 }
 
+/// The terminal is too narrow to say which it is: "12 shells" or "12 shells · e…" is all.
+pub fn may_be_on_tasks(rows: &[String]) -> bool {
+    let last = last_hint(rows);
+    let cut = last.strip_suffix('…');
+    last.starts_with(|c: char| c.is_ascii_digit()) || cut.is_some_and(|cut| TASKS.starts_with(cut))
+}
+
 const TASKS: &str = "enter to view tasks";
 
 /// What Enter opens there: a list of the tasks in place of the prompt.
