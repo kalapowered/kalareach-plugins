@@ -15,7 +15,7 @@ use crate::text::first_words;
 use crate::transcript::{Entry, Reading, Round, STOPPED, Typed};
 use crate::{past, say, screen, sessions, tools};
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
-use kr_plugin::api::{Command, Did, Made, Message, Process, Shown, Stands, Wish, Written};
+use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::task::JoinHandle;
@@ -313,6 +313,8 @@ pub struct Follow {
     pub process: Process,
     /// The person's own folder.
     pub home: String,
+    /// Where files from phones land.
+    uploads: String,
     /// What was kept last.
     kept: Vec<u8>,
     pub born: Instant,
@@ -452,13 +454,14 @@ fn older_elsewhere() -> What {
 }
 
 impl Follow {
-    pub fn new(cx: Cx, me: mpsc::WeakUnboundedSender<Msg>, home: String) -> Follow {
+    pub fn new(cx: Cx, me: mpsc::WeakUnboundedSender<Msg>, host: &Host) -> Follow {
         Follow {
             screen: Screen::new(cx.clone()),
             process: cx.process(),
             cx,
             me,
-            home,
+            home: host.home.clone(),
+            uploads: host.uploads.clone(),
             kept: Vec::new(),
             born: Instant::now(),
             quiet_since: Instant::now(),
@@ -1891,8 +1894,17 @@ impl Follow {
         if let Some(place) = entry.output_at {
             self.outputs.insert(entry.id.clone(), place);
         }
+        let mut what = entry.what;
+        // Claude Code writes a file that isn't a picture as its path, before the words.
+        if let What::Said(said) = &mut what
+            && let (sent, words) = say::files_first(&said.text, &self.uploads)
+            && !sent.is_empty()
+        {
+            said.files.splice(..0, sent.into_iter().map(file_ref));
+            said.text = words.to_owned();
+        }
         let at = if entry.at == 0 { now() } else { entry.at };
-        self.cx.put_at(entry.id, entry.what, at);
+        self.cx.put_at(entry.id, what, at);
     }
 
     /// Keeps what the next instance needs, if anything of it changed.

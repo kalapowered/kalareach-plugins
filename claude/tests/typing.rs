@@ -119,8 +119,8 @@ fn a_command_of_the_shell_at_the_desk_is_in_the_conversation() {
     scene.finish();
 }
 
-#[test]
-fn a_picture_and_a_file_go_in_before_the_words() {
+/// A phone has sent a picture and a file, and Claude has answered.
+fn with_files() -> Scene {
     let mut scene = Scene::open("files");
     scene.to("a picture and a file");
     let folder = "/home/me/rec/files";
@@ -132,9 +132,38 @@ fn a_picture_and_a_file_go_in_before_the_words() {
         now: false,
     });
     scene.to("answered");
+    scene
+}
+
+#[test]
+fn a_picture_and_a_file_go_in_before_the_words() {
+    let scene = with_files();
     let said = scene.said();
     assert_eq!(said.len(), 1);
     scene.finish();
+}
+
+#[test]
+fn a_file_from_a_phone_shows_as_a_file_and_not_as_its_path() {
+    let mut scene = with_files();
+    let said = json!({
+        "type": "user", "uuid": "f11e", "timestamp": "2026-01-01T00:01:00.500Z",
+        "message": { "role": "user", "content":
+            "/home/me/.kalareach/uploads/a1/notes\\ one.txt /home/me/.kalareach/uploads/a1/two.txt \
+             Compare it with /home/me/old.txt" },
+    });
+    let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
+    transcript.extend(format!("{said}\n").as_bytes());
+    scene.kr.pass(Duration::from_secs(2));
+    let shown = scene.kr.items.iter().rev().find_map(|(_, what)| match what {
+        What::Said(said) => Some(said.clone()),
+        _ => None,
+    });
+    let shown = shown.unwrap();
+    assert_eq!(shown.text, "Compare it with /home/me/old.txt");
+    let files: Vec<&str> = shown.files.iter().map(|file| &*file.path).collect();
+    let folder = "/home/me/.kalareach/uploads/a1";
+    assert_eq!(files, [format!("{folder}/notes one.txt"), format!("{folder}/two.txt")]);
 }
 
 /// A stop has held two messages, and Claude Code rests.

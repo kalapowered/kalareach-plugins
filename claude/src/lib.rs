@@ -50,7 +50,7 @@ async fn start(started: Started) {
     let Started { cx, mut events, start, saved, .. } = started;
     let Role::Program(program) = start.role else { return };
     let (mail, mut inbox) = mpsc::unbounded_channel();
-    let new = || Follow::new(cx.clone(), mail.downgrade(), start.host.home.clone());
+    let new = || Follow::new(cx.clone(), mail.downgrade(), &start.host);
     let mut follow = new();
     let mut behind = false;
     let mut first = None;

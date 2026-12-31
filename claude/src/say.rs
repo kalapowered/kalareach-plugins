@@ -127,7 +127,7 @@ pub async fn message(
     }
     for file in files {
         // As a file that is dragged in, so that a picture is attached.
-        let pasted = format!("\x1b[200~{} \x1b[201~", dragged(file));
+        let pasted = format!("\x1b[200~{} \x1b[201~", dragged(file, path::here().0));
         if screen.press_on(pasted.as_bytes(), here).await.is_err() {
             return Said::Cut;
         }
@@ -193,7 +193,7 @@ fn is_only(held: &str, words: &str, files: &[String]) -> bool {
     let words = packed(words);
     let mut rest = signs(held.trim_start_matches('❯'), "[image#");
     for file in files {
-        for path in [packed(&dragged(file)), packed(file)] {
+        for path in [packed(&dragged(file, path::here().0)), packed(file)] {
             rest = rest.replacen(&path, "", 1);
         }
     }
@@ -507,8 +507,8 @@ pub fn typed(text: &str) -> String {
 }
 
 /// A path as a terminal writes it when the file is dragged in.
-fn dragged(path: &str) -> String {
-    if path::here().0 == Os::Windows {
+fn dragged(path: &str, os: Os) -> String {
+    if os == Os::Windows {
         return format!("\"{path}\"");
     }
     let mut out = String::with_capacity(path.len());
@@ -521,6 +521,38 @@ fn dragged(path: &str) -> String {
     out
 }
 
+/// The files from phones that stand before the words of a message as [`dragged`] wrote them, and the
+/// words alone. `folder`: where such files land.
+pub fn files_first<'a>(text: &'a str, folder: &str) -> (Vec<String>, &'a str) {
+    let os = path::here().0;
+    let (mut files, mut words) = (Vec::new(), text);
+    while let Some((file, rest)) = undragged(words, os)
+        && file.strip_prefix(folder).is_some_and(|name| name.starts_with(['/', '\\']))
+    {
+        files.push(file);
+        words = rest.trim_start();
+    }
+    (files, words)
+}
+
+/// The path that [`dragged`] wrote at the start of this, and what follows it.
+fn undragged(text: &str, os: Os) -> Option<(String, &str)> {
+    if os == Os::Windows {
+        let (path, rest) = text.strip_prefix('"')?.split_once('"')?;
+        return Some((path.to_owned(), rest));
+    }
+    let mut path = String::new();
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => path.extend(chars.next().map(|(_, c)| c)),
+            _ if c == ' ' || c.is_control() => return Some((path, &text[at..])),
+            _ => path.push(c),
+        }
+    }
+    Some((path, ""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +563,24 @@ mod tests {
         assert_eq!(typed("C:\\"), "C:\\ ");
         assert_eq!(typed("2"), "2 ");
         assert_eq!(typed("fix it\r\n"), "fix it");
+    }
+
+    #[test]
+    fn a_dragged_file_is_known_again() {
+        // Such as a picture of the screen: a Mac puts a narrow space before "PM".
+        for path in [
+            "/tmp/a/notes.txt",
+            "/tmp/a/Gr\u{f6}\u{df}e & Co's (1).txt",
+            "/tmp/a/4.31\u{202f}PM.txt",
+        ] {
+            let said = format!("{} what is this?", dragged(path, Os::Linux));
+            let (found, rest) = undragged(&said, Os::Linux).unwrap();
+            assert_eq!((&*found, rest), (path, " what is this?"));
+        }
+        let said = r#""C:\Temp\my notes.txt" what is this?"#;
+        let (found, rest) = undragged(said, Os::Windows).unwrap();
+        assert_eq!((&*found, rest), (r"C:\Temp\my notes.txt", " what is this?"));
+        assert!(undragged("what is this?", Os::Windows).is_none());
     }
 
     #[test]
