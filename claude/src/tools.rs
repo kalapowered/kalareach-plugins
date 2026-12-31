@@ -96,10 +96,12 @@ pub fn result_text(content: &Value) -> String {
     }
 }
 
-/// What the person picked, from the result of a question.
-pub fn answers(result: &Value) -> String {
-    let answers = result["answers"].as_object().into_iter().flatten();
-    answers.filter_map(|(_, answer)| answer.as_str()).collect::<Vec<_>>().join("; ")
+/// The questions of a call, as Claude asked them, with what the person picked or wrote. JSON has the
+/// answers in the order of the alphabet.
+pub fn answers<'a>(input: &'a Value, result: &'a Value) -> Vec<(&'a str, Option<&'a str>)> {
+    let questions = input["questions"].as_array().into_iter().flatten();
+    let answer = |question| result["answers"][question].as_str().filter(|said| !said.is_empty());
+    questions.filter_map(|one| one["question"].as_str()).map(|one| (one, answer(one))).collect()
 }
 
 /// A written file with what changed in it, from the result of the tool that wrote it.
@@ -134,4 +136,21 @@ pub fn edited(name: &str, result: &Value) -> Option<What> {
     }
     let file = file(path);
     Some(What::Edited { file, created, added, removed, diff: start_of(&diff, DIFF).to_owned() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_answers_stand_as_the_questions_were_asked() {
+        let input =
+            json!({ "questions": [{ "question": "Tea or coffee?" }, { "question": "Morning?" }] });
+        let result = json!({ "answers": { "Morning?": "Yes", "Tea or coffee?": "Coffee" } });
+        let both = [("Tea or coffee?", Some("Coffee")), ("Morning?", Some("Yes"))];
+        assert_eq!(answers(&input, &result), both);
+        let none = [("Tea or coffee?", None), ("Morning?", None)];
+        assert_eq!(answers(&input, &Value::Null), none);
+    }
 }

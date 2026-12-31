@@ -573,7 +573,10 @@ impl Reading {
                 }
                 self.put_todo(at, out);
             }
-            "AskUserQuestion" => out.push(entry(id, at, self.question(id, input, None))),
+            "AskUserQuestion" => {
+                let first = input["questions"][0]["question"].as_str().unwrap_or_default();
+                out.push(entry(id, at, self.question(id, first, None)));
+            }
             "ExitPlanMode" => {
                 let text = input["plan"].as_str().unwrap_or_default().to_owned();
                 out.push(entry(id, at, What::Plan { text }));
@@ -617,9 +620,14 @@ impl Reading {
                 self.put_todo(at, out);
             }
             "AskUserQuestion" => {
-                let answers = tools::answers(tool);
-                let reply = if answers.is_empty() { "Not answered".to_owned() } else { answers };
-                out.push(entry(id, at, self.question(id, &call.input, Some(reply))));
+                // Each has a row of its own, with its answer below it.
+                for (n, (question, said)) in
+                    tools::answers(&call.input, tool).into_iter().enumerate()
+                {
+                    let row = if n == 0 { id.to_owned() } else { format!("{id}:{n}") };
+                    let reply = Some(said.unwrap_or("Not answered").to_owned());
+                    out.push(entry(&row, at, self.question(&row, question, reply)));
+                }
             }
             // The plan that was approved, which the call's own line may not have.
             "ExitPlanMode" => {
@@ -737,11 +745,11 @@ impl Reading {
         self.plans.as_ref().and_then(below).is_some()
     }
 
-    fn question(&self, call: &str, input: &Value, reply: Option<String>) -> What {
-        let first = input["questions"][0]["question"].as_str().unwrap_or_default();
+    /// `row`: the call itself for its first question, which the card belongs to.
+    fn question(&self, row: &str, question: &str, reply: Option<String>) -> What {
         What::Asked {
-            ask: self.asks.get(call).cloned().unwrap_or_default(),
-            title: short(first, 120),
+            ask: self.asks.get(row).cloned().unwrap_or_default(),
+            title: short(question, 120),
             detail: String::new(),
             reply,
         }

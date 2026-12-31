@@ -2142,7 +2142,10 @@ fn files_of_turn(event: &Value, since: u64) -> Made {
 /// What a call that has run says about the question before it.
 pub fn how_it_ended(tool: &str, event: &Value) -> String {
     match tool {
-        "AskUserQuestion" => tools::answers(&event["tool_response"]),
+        "AskUserQuestion" => {
+            let answers = tools::answers(&event["tool_input"], &event["tool_response"]);
+            answers.into_iter().filter_map(|(_, said)| said).collect::<Vec<_>>().join("; ")
+        }
         "ExitPlanMode" => "Approved".to_owned(),
         _ => "Allowed".to_owned(),
     }

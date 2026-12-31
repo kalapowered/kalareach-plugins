@@ -212,6 +212,16 @@ fn several_questions_and_an_answer_in_own_words() {
     scene.kr.answer(&ask.id, replies(&ask.what, &given));
 
     scene.to("dismissed at the desk");
+    // Each question has its own answer below it.
+    let rows = scene.kr.items.iter().filter_map(|(_, what)| match what {
+        What::Asked { title, reply, .. } => Some((title.as_str(), reply.as_deref()?)),
+        _ => None,
+    });
+    let both = [
+        ("Which colour do you like?", "a dark violet"),
+        ("Which fruits do you like?", "Apple, Pear"),
+    ];
+    assert_eq!(rows.collect::<Vec<_>>(), both);
     scene.kr.say(
         "Ask me with AskUserQuestion which day suits me: Monday or Friday. One question, one \
          choice.",
