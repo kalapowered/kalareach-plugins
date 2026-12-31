@@ -9,6 +9,7 @@ use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::ops::Range;
 
 const PID: u32 = 4242;
 const TRANSCRIPT: &str = "/home/me/.claude/projects/shop/4242.jsonl";
@@ -27,8 +28,9 @@ struct Shop {
     /// Where somebody sat down at the desk to type, and where they left, in what the module has
     /// asked for.
     desk: Vec<usize>,
-    /// Where `kr` started again, in what the module has asked for.
-    starts: Vec<usize>,
+    /// Where `kr` started again and didn't look after the phones yet, in what the module has asked
+    /// for.
+    starts: Vec<Range<usize>>,
     /// How many rings the test knows of.
     heard: Cell<usize>,
 }
@@ -114,13 +116,14 @@ impl Shop {
 
     /// The lines that phones rang with, as `kr` makes that of the states: an end counts only after it
     /// has seen the work, and not after a short turn while somebody types at the desk. After a start
-    /// it has seen nothing.
+    /// it has seen nothing but the state of that moment.
     fn rang(&self) -> Vec<String> {
         let (mut rang, mut since, mut line) = (Vec::new(), None, String::new());
         for (at, want) in self.kr.wants.iter().enumerate() {
-            if self.starts.contains(&at) {
+            if self.starts.iter().any(|start| start.start == at) {
                 since = None;
             }
+            let starts = self.starts.iter().any(|start| start.contains(&at));
             let at_the_desk = self.desk.iter().filter(|from| **from <= at).count() % 2 == 1;
             let Want::Show(show) = want else { continue };
             line = show.line.clone().unwrap_or(line);
@@ -128,7 +131,8 @@ impl Shop {
                 Some(SessionState::Working { since: begun }) => since = since.or(Some(begun)),
                 Some(SessionState::Finished { at, .. }) => {
                     let long = |since: u64| at.saturating_sub(since) > 30_000;
-                    if since.take().is_some_and(|since| long(since) || !at_the_desk) {
+                    let saw = since.take().filter(|_| !starts);
+                    if saw.is_some_and(|since| long(since) || !at_the_desk) {
                         rang.push(line.clone());
                     }
                 }
@@ -145,9 +149,16 @@ impl Shop {
         assert_eq!(self.rang().get(self.heard.get()..), Some(&[][..]));
     }
 
+    /// `kr` looks after the phones only once its sessions run again.
     fn restarts(&mut self) {
-        self.starts.push(self.kr.wants.len());
-        self.kr.restart();
+        self.starts_again(Kr::restart);
+    }
+
+    fn starts_again(&mut self, restart: fn(&mut Kr)) {
+        let from = self.kr.wants.len();
+        restart(&mut self.kr);
+        self.kr.pass(Duration::from_secs(1));
+        self.starts.push(from..self.kr.wants.len());
     }
 
     /// The session works, as before this turn, so no phone rings.
@@ -222,6 +233,15 @@ impl Shop {
     fn replies(&mut self, words: &str) {
         self.stops(words);
         self.writes(reply(words));
+        self.over();
+    }
+
+    /// The same where something waits in the queue. Claude Code takes that out of there before it
+    /// writes down that this turn is over.
+    fn replies_and_goes_on(&mut self, words: &str) {
+        self.stops(words);
+        self.writes(reply(words));
+        self.queue("dequeue", "");
         self.over();
     }
 
@@ -444,8 +464,7 @@ fn a_new_module_goes_on_in_the_middle_of_a_turn_that_an_agent_began() {
             if ends_meanwhile {
                 shop.writes_unseen(reply(words));
                 shop.writes_unseen(json!({ "type": "system", "subtype": "turn_duration" }));
-                shop.starts.push(shop.kr.wants.len());
-                shop.kr.restart_without_hooks();
+                shop.starts_again(Kr::restart_without_hooks);
             } else {
                 shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
                 shop.restarts();
@@ -551,9 +570,8 @@ fn a_message_that_waits_for_the_end_of_such_a_turn_has_its_ring() {
     let words = "And the window?";
     shop.hook("UserPromptSubmit", json!({ "prompt": words }));
     shop.queue("enqueue", words);
-    shop.replies("Nothing new.");
+    shop.replies_and_goes_on("Nothing new.");
     shop.works("");
-    shop.queue("dequeue", "");
     shop.writes(json!({ "type": "user", "message": { "role": "user", "content": words } }));
     shop.replies("It is shut.");
     shop.rings("It is shut.");
@@ -577,21 +595,55 @@ fn two_subagents_that_end_close_to_each_other_ring_once() {
         shop.ends("a2");
         let report = "<agent-message from=\"a2\">\nThe door is shut.\n</agent-message>";
         shop.queue("enqueue", report);
-        shop.replies("The till is right.");
+        shop.replies_and_goes_on("The till is right.");
         shop.works("");
         if begins {
-            shop.queue("dequeue", "");
             shop.hears("a2", "The door is shut.", true);
             shop.replies("All is right.");
             shop.rings("All is right.");
         }
-        // Nothing comes of it where somebody has emptied the queue.
+        // Nothing may come of it, such as when somebody stops it at once.
         shop.is("idle");
         shop.kr.pass(Duration::from_secs(60));
         match begins {
             true => shop.is_quiet(),
             false => shop.rings("The till is right."),
         }
+    }
+}
+
+/// After a report Claude Code queues a note about the same subagent, for the transcript alone.
+#[test]
+fn a_note_that_begins_no_turn_holds_no_ring_back() {
+    let mut shop = Shop::with_one_left();
+    shop.ends("a2");
+    shop.hears("a2", "The door is shut.", true);
+    let note = "<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>\n\
+                <summary>Agent \"Look at the door\" finished</summary>\n</task-notification>";
+    shop.queue("enqueue", note);
+    shop.replies_and_goes_on("The door is shut.");
+    shop.works("");
+    shop.writes(json!({ "type": "user", "queueTranscriptOnly": true,
+                        "message": { "role": "user", "content": note } }));
+    shop.rings("The door is shut.");
+}
+
+/// The person has asked for something, and the answer came while `kr` was off. A subagent still
+/// works, so Claude Code calls itself busy.
+#[test]
+fn an_answer_beside_a_subagent_rings_also_after_a_start() {
+    for told in [false, true] {
+        let mut shop = Shop::with_one_left();
+        shop.says("What is 2 + 2?");
+        if told {
+            // Its Stop hook still came.
+            shop.stops("Four.");
+        }
+        shop.writes_unseen(reply("Four."));
+        shop.writes_unseen(json!({ "type": "system", "subtype": "turn_duration" }));
+        shop.starts_again(Kr::restart_without_hooks);
+        shop.kr.pass(Duration::from_secs(10));
+        shop.rings("Four.");
     }
 }
 
@@ -606,9 +658,8 @@ fn a_command_that_says_much_rings_for_none_of_it() {
     for _ in 0..3 {
         shop.hears_of("m1", "");
         shop.queue("enqueue", &note_of("m1", ""));
-        shop.replies("Nothing new.");
+        shop.replies_and_goes_on("Nothing new.");
         shop.works("");
-        shop.queue("dequeue", "");
     }
     shop.hears_of("m1", "");
     shop.replies("Nothing new.");
@@ -762,4 +813,48 @@ fn the_last_subagent_rings_also_when_it_ends_during_a_summary() {
     shop.kr.draw(PROMPT);
     shop.kr.pass(Duration::from_secs(10));
     shop.rings("The till is right.");
+}
+
+/// `kr` was off while Claude heard of the last subagent, or while the person asked something at the
+/// desk and another turn came after that.
+#[test]
+fn what_ended_while_no_module_was_there_rings_once() {
+    let user =
+        |words: &str| json!({ "type": "user", "message": { "role": "user", "content": words } });
+    let over = || json!({ "type": "system", "subtype": "turn_duration" });
+    let done = "<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>\n\
+                <summary>Agent \"Look at the door\" finished</summary>\n</task-notification>";
+    for (turns, line, rings) in [
+        (vec![(done, "The door is shut.")], "The door is shut.", true),
+        (
+            vec![("What is 2 + 2?", "Four."), (&*note_of("m1", ""), "Nothing new.")],
+            "Nothing new.",
+            true,
+        ),
+        (vec![(&*note_of("m1", ""), "Nothing new.")], "Nothing new.", false),
+    ] {
+        let mut shop = Shop::open();
+        shop.says("Look at the door, and watch the log.");
+        shop.commands = vec!["m1"];
+        if rings {
+            shop.agents = vec![("a2", "Look at the door")];
+        }
+        shop.replies("Both run.");
+        shop.rings("Both run.");
+        shop.is("idle");
+        for (words, answer) in turns {
+            shop.writes_unseen(user(words));
+            shop.writes_unseen(reply(answer));
+            shop.writes_unseen(over());
+        }
+        shop.starts_again(Kr::restart_without_hooks);
+        shop.kr.pass(Duration::from_secs(10));
+        match rings {
+            true => shop.rings(line),
+            false => shop.is_quiet(),
+        }
+        shop.restarts();
+        shop.kr.pass(Duration::from_secs(10));
+        shop.is_quiet();
+    }
 }

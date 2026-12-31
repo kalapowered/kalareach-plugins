@@ -196,7 +196,7 @@ impl Follow {
     /// and writes down about itself then tells that it works, or that it has stopped.
     async fn watch_work(&mut self) {
         // Only the last instance knew that turn, and it may have ended since.
-        let left = self.working.is_none() && self.left_working;
+        let left = self.working.is_none() && (self.left_working || self.missed);
         let asks = !self.asks.is_empty();
         // After its answer only hooks run.
         let begins = !asks
@@ -208,7 +208,7 @@ impl Follow {
         // The last subagent has ended, and no turn followed: such as when somebody stopped it.
         let helped = self.working.is_none() && self.helped.is_some();
         let runs = self.working.is_some() || helped;
-        let ends = !asks && (rests && runs || left && (rests || !self.runs()));
+        let ends = !asks && (rests && runs || left && (rests || self.missed || !self.runs()));
         if !begins && !ends {
             self.differs_since = None;
             return;
@@ -225,7 +225,7 @@ impl Follow {
         } else if begins {
             self.work();
         } else {
-            match (rests || self.reading.answered) && !self.stopped {
+            match (rests || self.missed || self.reading.answered) && !self.stopped {
                 true => self.finished_long_ago(),
                 false => self.turn_over(SessionState::Idle),
             }

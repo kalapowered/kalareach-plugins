@@ -193,6 +193,9 @@ pub struct Reading {
     pub began: u64,
     /// Claude Code's own words in the same queue, about work in the background.
     news_queued: Vec<String>,
+    /// One has left the queue to begin a turn, and its own record isn't there yet. Claude Code
+    /// writes that before it writes down that the turn before is over.
+    coming: bool,
     /// Those that have left the queue. Their own records follow, and are the same items.
     dequeued: Vec<(String, String, u64)>,
     /// Those that went back to the box, one record each: after a stop, or by Up at the desk.
@@ -410,6 +413,7 @@ impl Reading {
 
     fn said(&mut self, text: &str, id: &str, at: u64, out: &mut Vec<Entry>) {
         self.said += 1;
+        self.coming = false;
         let text = text.trim();
         if self.is_news(text) {
             if !self.had_already {
@@ -502,7 +506,7 @@ impl Reading {
 
     fn begins(&mut self) {
         self.turn = true;
-        self.answered = false;
+        (self.answered, self.coming) = (false, false);
         (self.heard, self.one_waits) = (None, false);
         (self.news, self.asked) = (false, true);
     }
@@ -534,12 +538,13 @@ impl Reading {
 
     /// Whether something waits in Claude Code's queue, which begins the next turn by itself.
     pub fn has_queued(&self) -> bool {
-        !self.queued.is_empty() || !self.news_queued.is_empty()
+        self.coming || !self.queued.is_empty() || !self.news_queued.is_empty()
     }
 
     /// Nothing has begun for them, so they aren't there any more.
     pub fn forget_news(&mut self) {
         self.news_queued.clear();
+        self.coming = false;
     }
 
     /// Whether work goes on in the background.
@@ -1035,6 +1040,7 @@ impl Reading {
 
     /// Messages that the person sent while Claude worked.
     fn queue(&mut self, record: &Value, at: u64, out: &mut Vec<Entry>) {
+        self.coming |= record["operation"] == "dequeue";
         let text = record["content"].as_str().unwrap_or_default().trim();
         // Claude Code queues what it tells itself too.
         let news = text.starts_with("<task-notification>")

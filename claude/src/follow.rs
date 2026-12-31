@@ -486,6 +486,10 @@ pub struct Follow {
     had_agents: bool,
     /// The person has said something, and no phone has heard of its end yet.
     owes: bool,
+    /// The last turn has ended silently only because another one was to follow.
+    follows: bool,
+    /// The last turn has ended while no instance was there, and nobody has said so yet.
+    pub missed: bool,
     /// `kr` has heard from this instance that Claude Code works.
     said_it_works: bool,
     /// What the turn had read whose end phones have heard of last.
@@ -621,6 +625,8 @@ impl Follow {
             helped: None,
             had_agents: false,
             owes: false,
+            follows: false,
+            missed: false,
             said_it_works: false,
             rang: None,
             made: None,
@@ -1221,7 +1227,7 @@ impl Follow {
 
     pub fn work(&mut self) {
         self.stopped = false;
-        self.left_working = false;
+        (self.left_working, self.missed) = (false, false);
         (self.limit_due, self.limited_at) = (None, None);
         if self.working.is_none() {
             let since = now();
@@ -1275,6 +1281,7 @@ impl Follow {
             SessionState::Finished { at, failed: false }
         };
         self.turn_over(state);
+        self.follows = follows && !works && matches!(state, SessionState::Working { .. });
     }
 
     pub fn has_agents(&self) -> bool {
@@ -1385,8 +1392,8 @@ impl Follow {
     pub fn rests(&mut self, state: SessionState) {
         self.working = None;
         self.limit_due = None;
-        self.left_working = false;
-        self.stopping = false;
+        (self.left_working, self.missed) = (false, false);
+        (self.stopping, self.follows) = (false, false);
         let works = matches!(state, SessionState::Working { .. });
         if !works {
             (self.helped, self.had_agents, self.owes) = (None, false, false);
@@ -1915,10 +1922,20 @@ impl Follow {
         let mut entries: Vec<Entry> = Vec::new();
         let mut places: BTreeMap<String, usize> = BTreeMap::new();
         let mut place = start;
+        let mut known = (0, 0);
         self.lines = lines_of(path, start, cut).await;
         while let Some(batch) = more(&mut self.lines).await {
             for (at, line) in batch.lines() {
                 let read = self.reading.line(at, &String::from_utf8_lossy(line));
+                let begun = (self.reading.said, self.reading.unasked);
+                if at < shown {
+                    known = begun;
+                } else if shown > 0 && self.reading.round == Some(Round::Over) {
+                    let new = std::mem::replace(&mut known, begun) != begun;
+                    self.missed |= new;
+                    let ran = new || self.left_working || self.stopping;
+                    self.owes |= ran && self.reading.asked;
+                }
                 // What left the queue before the saved place has its row already.
                 if at < shown {
                     self.reading.popped.clear();
@@ -2012,6 +2029,13 @@ impl Follow {
                     self.turn_over(SessionState::Idle);
                 }
                 _ => {}
+            }
+            // It was only a note about what Claude has had already, and that begins no turn.
+            if self.follows && !self.reading.has_queued() {
+                self.follows = false;
+                if !self.reading.turn {
+                    self.finished();
+                }
             }
         }
         self.put_copies(copies).await;
@@ -2322,10 +2346,10 @@ impl Follow {
             self.read_about().await;
             self.load(path, kept.read).await;
             self.reading.typed.retain(|typed| !waits.contains(&typed.serial));
-            // Its hooks may have run out while no kr was there to see it.
-            if self.stopping && !self.reading.turn {
-                self.finished();
-            }
+            // Its hooks may have run out while no `kr` was there to see it. `kr` starts its sessions
+            // before it looks after the phones, so the end isn't told until `watch_work` has seen
+            // Claude Code at rest for a while. Before that no phone would ring.
+            self.missed = (self.missed || self.stopping) && !self.reading.turn;
             self.look_for_past();
             self.palette();
             // Until the next message no hook would say where it runs, and the buttons for the
