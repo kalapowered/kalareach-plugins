@@ -570,6 +570,23 @@ fn a_conversation_read_back_gives_the_newest_outputs_whole() {
 }
 
 #[test]
+fn the_line_of_a_session_says_when_files_are_only_deleted() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let mut line = |kinds: &[&str]| {
+        let change = |kind| json!({ "path": "/w/a", "kind": { "type": kind }, "diff": "" });
+        let changes: Vec<Value> = kinds.iter().map(change).collect();
+        let item = json!({ "type": "fileChange", "id": "f1", "status": "inProgress",
+            "changes": changes });
+        codex.item("item/started", "t1", item);
+        codex.kr.shows.line.clone().unwrap_or_default()
+    };
+    assert_eq!(line(&["delete", "delete"]), "Deleting files");
+    assert_eq!(line(&["delete", "add"]), "Editing files");
+    assert_eq!(line(&[]), "Editing files");
+}
+
+#[test]
 fn a_history_that_never_comes_is_no_new_conversation() {
     let mut codex = Codex::opened();
     codex.up(json!({ "kind": "thread", "thread": { "id": "th-2", "settings": settings() } }));

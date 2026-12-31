@@ -158,6 +158,7 @@ impl Follow {
                 let line = item["command"].as_str().unwrap_or_default();
                 format!("Running {}", items::headline(&items::unwrapped(line)).0)
             }
+            "fileChange" if items::only_deletes(item) => "Deleting files".into(),
             "fileChange" => "Editing files".into(),
             "agentMessage" => "Writing".into(),
             "reasoning" => "Thinking".into(),

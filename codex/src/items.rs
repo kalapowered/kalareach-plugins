@@ -296,6 +296,12 @@ pub fn in_shell(line: &str) -> Option<(String, String)> {
         .then(|| (name.to_owned(), script.clone()))
 }
 
+/// Whether all that it does to files is to delete them.
+pub fn only_deletes(item: &Value) -> bool {
+    let changes = item["changes"].as_array().filter(|changes| !changes.is_empty());
+    changes.is_some_and(|changes| changes.iter().all(|change| change["kind"]["type"] == "delete"))
+}
+
 fn changes(id: &str, item: &Value, folder: &str) -> Vec<Row> {
     let status = state(&item["status"]);
     let changes = item["changes"].as_array().into_iter().flatten().enumerate();
