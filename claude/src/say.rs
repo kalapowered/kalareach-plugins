@@ -22,6 +22,16 @@ const SEES: Duration = Duration::from_millis(500);
 /// What a phone hears of a message that Stop came before.
 pub const UNTAKEN: &str = "You stopped Claude Code before it took this.";
 
+/// Ctrl+U deletes back to the start of the line, and from there the break before it: so many are
+/// enough for twenty lines, and many more in one go are taken for a paste. In Vim's normal mode the
+/// cursor stands on the last letter, and Ctrl+K takes that. In an empty prompt they do nothing, where
+/// Ctrl+C stops all agents that work in the background.
+const ERASE: [u8; 40] = {
+    let mut keys = [0x15; 40];
+    keys[39] = 0x0b;
+    keys
+};
+
 /// Words of the dialogs that can open while a message is typed: the rest of it would answer them.
 const DIALOG: [&str; 4] = ["Esc to cancel", "Enter to confirm", "Enter to select", "\u{276f} 1. "];
 
@@ -85,8 +95,8 @@ pub async fn message(
     let mut there = screen::prompt(&rows);
     let ours = screen.last.borrow().clone();
     // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and
-    // this one would be added to it. Ctrl+C empties the prompt, but it stops a turn too, so only
-    // at rest and only while the prompt is exactly what that message was.
+    // this one would be added to it. So the prompt is emptied, but only at rest and only while it is
+    // exactly what that message was.
     let returned = there.is_some() && there == ours;
     let clear = returned && !draft && idle && !turns(&rows);
     // A draft that the person put aside with Ctrl+S themselves: another Ctrl+S would bring it back
@@ -104,10 +114,9 @@ pub async fn message(
     }
     let mut aside = false;
     if clear {
-        if let Err(why) = screen.press_on(b"\x03", here).await {
+        if let Err(why) = erase(screen, there.clone(), here).await {
             return untyped(why);
         }
-        screen.until(DRAW, |rows| screen::prompt(rows) != there).await;
     } else if there.as_deref() != Some("❯") {
         // Whatever stands there is somebody's, or an example that Claude Code shows in an empty
         // prompt, where this key does nothing. Ctrl+S puts it aside, and Claude Code brings it
@@ -419,10 +428,32 @@ pub fn did(said: Said) -> Did {
 pub async fn take_out(screen: &Turn, idle: bool) -> bool {
     let ours = screen.last.borrow().clone();
     let sure = |rows: &[String]| {
-        let in_front = screen::mode(rows).is_some() && screen::panel(rows).is_none();
-        idle && in_front && !turns(rows) && ours.is_some() && screen::prompt(rows) == ours
+        idle && screen::mode(rows).is_some() && screen::panel(rows).is_none() && !turns(rows)
     };
-    screen.press_on(b"\x03", sure).await.is_ok()
+    erase(screen, ours, sure).await.is_ok()
+}
+
+/// Empties the prompt of these words, which it shows now, as long as this is so.
+pub async fn erase(
+    screen: &Turn,
+    words: Option<String>,
+    so: impl Fn(&[String]) -> bool,
+) -> Result<(), Not> {
+    let mut held = words.ok_or(Not::Screen)?;
+    let mut lost = false;
+    loop {
+        let is = |rows: &[String]| screen::prompt(rows).as_ref() == Some(&held);
+        screen.press_on(&ERASE, |rows| is(rows) && so(rows)).await?;
+        let now = screen.seen(DRAW, |rows| screen::prompt(rows).filter(|now| *now != held)).await;
+        match now {
+            // The beginning of a long one is still there.
+            Some(now) if now != "❯" && held.starts_with(&now) => (held, lost) = (now, false),
+            Some(_) => return Ok(()),
+            None if lost => return Err(Not::Late),
+            // Just after an Esc it may not take a key.
+            None => lost = true,
+        }
+    }
 }
 
 /// Types the sign-in code into the field that asks for it, as a paste, and Enter after it.

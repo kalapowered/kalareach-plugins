@@ -22,7 +22,6 @@ const DOWN: &[u8] = b"\x1b[B";
 const ESC: &[u8] = b"\x1b";
 /// Puts a half-typed line aside, and brings it back.
 const STASH: &[u8] = b"\x13";
-const CLEAR: &[u8] = b"\x03";
 
 /// How long Claude Code may take to close what stood over its prompt after Esc, to begin what
 /// waited, and to end a turn that a command holds up.
@@ -309,23 +308,6 @@ async fn after_esc(
     }
 }
 
-/// Empties the box of these words. Just after an Esc, Claude Code may still take this key for the
-/// turn that it stopped, so it is pressed once more. Never a third time: two on an empty box quit.
-async fn clear(screen: &Turn, words: &Option<String>) -> bool {
-    let gone = |rows: &[String]| screen::prompt(rows) != *words;
-    for _ in 0..2 {
-        sleep(CLOSES).await;
-        // Only with the words in the box: on an empty one this key is the first of two that quit.
-        if screen.press_on(CLEAR, |rows| !gone(rows)).await.is_err() {
-            return false;
-        }
-        if screen.until(SLOW, gone).await {
-            return true;
-        }
-    }
-    false
-}
-
 /// Stops Claude Code, and what waited doesn't run after it.
 async fn stop_all(
     screen: &Turn,
@@ -413,8 +395,12 @@ async fn stop_all(
         // These words are the person's now: the next message mustn't take them for its own.
         *screen.last.borrow_mut() = None;
         let rests = matches!(stopped, Stopped::Rests);
-        if holds && now.keeps && rests && clear(screen, &boxed).await {
-            *back = Back::Held;
+        if holds && now.keeps && rests {
+            // So that it doesn't read them as one with the Esc.
+            sleep(CLOSES).await;
+            if say::erase(screen, boxed, |_| true).await.is_ok() {
+                *back = Back::Held;
+            }
         }
     }
     // Where something stands in the box, this key would put that aside and lose what is aside.

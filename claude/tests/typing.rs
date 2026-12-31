@@ -463,8 +463,28 @@ fn half_a_message_is_taken_out_again_by_the_next_instance() {
     scene.typed_now(Duration::from_millis(100));
     scene.in_the_prompt("And then s");
     scene.kr.restart();
-    assert_eq!(scene.typed_now(Duration::from_secs(2)), "\u{3}");
+    let erased = "\u{15}".repeat(39) + "\u{b}";
+    assert_eq!(scene.typed_now(Duration::from_millis(1500)), erased);
     scene.in_the_prompt("");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert_eq!(stands(&scene, &item), Some(Stands::Held));
+}
+
+/// Its first lines may still be there, and a busy computer may show nothing for a while.
+#[test]
+fn a_prompt_is_emptied_until_nothing_of_ours_is_left() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_the_prompt("And then s");
+    scene.kr.restart();
+    let erased = "\u{15}".repeat(39) + "\u{b}";
+    assert_eq!(scene.typed_now(Duration::from_millis(1500)), erased);
+    scene.in_the_prompt("And th");
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), erased);
+    assert_eq!(scene.typed_now(Duration::from_secs(2)), erased);
+    // Somebody at the desk has begun a line of their own.
+    scene.in_the_prompt("my own words");
     assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
     assert_eq!(stands(&scene, &item), Some(Stands::Held));
 }
