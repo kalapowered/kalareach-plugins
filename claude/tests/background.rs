@@ -168,3 +168,18 @@ fn one_with_a_conversation_of_its_own_takes_no_other() {
     assert_eq!(kr.passed_on, [other]);
     assert!(kr.asks.is_empty());
 }
+
+/// With twenty of them at work, their steps would say nothing about what Claude does.
+#[test]
+fn the_line_below_the_name_is_what_claude_does_and_not_its_subagents() {
+    let mut kr = kr(|_| {});
+    writes_down(&mut kr, FRONT, &json!({ "name": "Tests", "status": "busy" }));
+    hook(&mut kr, FRONT, "SessionStart", json!({ "source": "startup" }));
+    hook(&mut kr, FRONT, "UserPromptSubmit", json!({ "prompt": "Make it" }));
+    let runs = |what: &str| json!({ "tool_name": "Bash", "tool_input": { "description": what } });
+    hook(&mut kr, FRONT, "PreToolUse", runs("Make the shop"));
+    let mut step = runs("Look at the till");
+    step["agent_id"] = "a1".into();
+    hook(&mut kr, FRONT, "PreToolUse", step);
+    assert_eq!(kr.shows.line.as_deref(), Some("Make the shop"));
+}
