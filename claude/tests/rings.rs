@@ -54,13 +54,19 @@ impl Shop {
         self.kr.pass(Duration::from_millis(500));
     }
 
-    fn writes(&mut self, mut record: Value) {
+    fn writes(&mut self, record: Value) {
+        self.writes_unseen(record);
+        self.kr.pass(Duration::from_millis(300));
+    }
+
+    /// Until something else happens the module doesn't look.
+    fn writes_unseen(&mut self, mut record: Value) {
         self.count += 1;
         let (minutes, seconds) = (self.count / 60, self.count % 60);
         record["uuid"] = format!("u{}", self.count).into();
         record["timestamp"] = format!("2026-01-01T00:{minutes:02}:{seconds:02}.500Z").into();
-        self.kr.append(TRANSCRIPT, format!("{record}\n"));
-        self.kr.pass(Duration::from_millis(300));
+        let transcript = self.kr.files.get_mut(TRANSCRIPT).expect("a transcript");
+        transcript.extend(format!("{record}\n").as_bytes());
     }
 
     fn says(&mut self, words: &str) {
@@ -141,6 +147,17 @@ impl Shop {
         self.stops(words);
         self.writes(reply(words));
         self.over();
+    }
+
+    /// What is kept is as the module before this one wrote it: it knew of less.
+    fn older(&mut self) {
+        let (_, state) = self.kr.saved.as_mut().expect("a state");
+        let mut kept: Value = serde_json::from_slice(state).expect("JSON");
+        kept.as_object_mut().expect("fields").remove("helped");
+        for task in kept["background"].as_array_mut().expect("a list") {
+            task.as_object_mut().expect("a task").remove("task");
+        }
+        *state = kept.to_string().into_bytes();
     }
 
     fn stops(&mut self, words: &str) {
@@ -259,8 +276,7 @@ fn that_all_is_done_is_said_once_also_over_an_update() {
         shop.ends("a2");
         shop.is("idle");
         shop.kr.pass(Duration::from_secs(60));
-        // The new one doesn't know the last words.
-        shop.rings(if updates { "" } else { "The till is right." });
+        shop.rings("The till is right.");
         let done = shop.state();
         shop.kr.restart();
         shop.kr.pass(Duration::from_secs(60));
@@ -336,6 +352,54 @@ fn a_subagent_that_waits_for_its_own_command_is_not_done() {
     shop.hears("a2", "The door is shut.", true);
     shop.replies("The door is shut.");
     shop.rings("The door is shut.");
+}
+
+/// `kr` stops in the middle of a turn, and the module that goes on is a newer one.
+#[test]
+fn a_new_module_goes_on_in_the_middle_of_a_turn_that_an_agent_began() {
+    for (words, asks) in
+        [("The till is right.", false), ("The till is wrong. Shall I count?", true)]
+    {
+        for ends_meanwhile in [false, true] {
+            let mut shop = Shop::with_two_at_work();
+            shop.ends("a1");
+            shop.hears("a1", "The till is right.", true);
+            shop.older();
+            if ends_meanwhile {
+                shop.writes_unseen(reply(words));
+                shop.writes_unseen(json!({ "type": "system", "subtype": "turn_duration" }));
+                shop.kr.restart_without_hooks();
+            } else {
+                shop.kr.draw(&format!("{PROMPT} · esc to interrupt"));
+                shop.kr.restart();
+                shop.kr.pass(Duration::from_secs(5));
+                shop.works("");
+                shop.kr.draw(PROMPT);
+                shop.replies(words);
+            }
+            shop.kr.pass(Duration::from_secs(5));
+            match asks {
+                true => shop.rings("Shall I count?"),
+                // The older one didn't keep what for.
+                false if ends_meanwhile => shop.works("One agent still works"),
+                false => shop.works("An agent still works: Look at the door"),
+            }
+        }
+    }
+}
+
+/// The new one reads only the end of a long conversation.
+#[test]
+fn a_turn_that_began_too_far_back_for_a_new_module_rings() {
+    let mut shop = Shop::with_two_at_work();
+    shop.says("Look at all the shelves too.");
+    let long =
+        json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "x".repeat(5 << 20) }]);
+    shop.writes(json!({ "type": "user", "message": { "role": "user", "content": long } }));
+    shop.kr.restart();
+    shop.kr.pass(Duration::from_secs(5));
+    shop.replies("They are full.");
+    shop.rings("They are full.");
 }
 
 /// Nothing would tell then that the last one is done.

@@ -1221,7 +1221,8 @@ impl Follow {
     /// heard from one of several subagents, or from a command that runs on.
     pub fn finished(&mut self) {
         let at = now();
-        let for_them = self.reading.asked || ends_on_question(&self.said);
+        // Of a turn that began too far back for this instance nobody knows, so it counts as theirs.
+        let for_them = !self.reading.news || self.reading.asked || ends_on_question(&self.said);
         // Without a word about itself nothing would tell that the last one is done.
         let works = self.background.iter().any(|task| task.agent) && self.status() == Some(true);
         let state = if works && !for_them {
@@ -1861,6 +1862,12 @@ impl Follow {
                 }
                 for entry in read {
                     self.reading.talked |= is_message(&entry);
+                    // No hook tells of a turn that ended while no instance was there.
+                    if let What::Wrote { text, .. } = &entry.what
+                        && shown > 0
+                    {
+                        text.clone_into(&mut self.said);
+                    }
                     if at < shown {
                         if let Some(output) = entry.output_at {
                             self.outputs.insert(entry.id, output);
