@@ -40,16 +40,19 @@ fn quote(text: &str) -> String {
 }
 
 /// It draws its prompt from this variable, so that says where a prompt starts and ends (OSC 133 A
-/// and B), around what the person has there. It can't say when a command starts.
+/// and B) and which folder it is in (OSC 7), around what the person has there. It can't say when a
+/// command starts.
 fn prompt(session: &str, env: &BTreeMap<String, String>) -> String {
     const MARK: &str = "$E]133;A;aid=";
+    const FOLDER: &str = r"$E]7;file:///$P$E\";
     const END: &str = "$E]133;B;aid=";
     let own = env.iter().find(|(name, _)| name.eq_ignore_ascii_case("PROMPT"));
     let own = own.map_or("$P$G", |(_, own)| own);
     // Inherited from a session, the marks of that one are around it.
     let marked = own.strip_prefix(MARK).and_then(|rest| rest.split_once(r"$E\"));
     let own = marked.map_or(own, |(_, rest)| rest.rsplit_once(END).map_or(rest, |(own, _)| own));
-    format!(r"{MARK}{session}$E\{own}{END}{session};said=no$E\")
+    let own = own.strip_prefix(FOLDER).unwrap_or(own);
+    format!(r"{MARK}{session}$E\{FOLDER}{own}{END}{session};said=no$E\")
 }
 
 #[cfg(test)]
@@ -66,10 +69,13 @@ mod tests {
     #[test]
     fn the_marks_go_around_the_persons_own_prompt_once() {
         let env = |own: &str| BTreeMap::from([("Prompt".to_owned(), own.to_owned())]);
-        let marked = r"$E]133;A;aid=abc234$E\$D $G$E]133;B;aid=abc234;said=no$E\";
+        let marked = concat!(
+            r"$E]133;A;aid=abc234$E\$E]7;file:///$P$E\",
+            r"$D $G$E]133;B;aid=abc234;said=no$E\"
+        );
         assert_eq!(prompt("abc234", &env("$D $G")), marked);
         let inner = marked.replace("abc234", "xyz789");
         assert_eq!(prompt("xyz789", &env(marked)), inner);
-        assert!(prompt("abc234", &BTreeMap::new()).contains(r"$E\$P$G$E"));
+        assert!(prompt("abc234", &BTreeMap::new()).contains(r"$E\$P$G$E]133;B"));
     }
 }
