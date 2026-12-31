@@ -2,9 +2,10 @@
 
 //! OpenCode's messages and tools as items of a conversation.
 
+use crate::reports;
 use crate::runs::deletes;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, What};
-use kr_plugin::text::{end_of, line, shown, start_of};
+use kr_plugin::text::{end_of, first_of, line, shown, start_of};
 use kr_plugin::time::now;
 use kr_plugin::{file_ref, path};
 use serde_json::Value;
@@ -12,8 +13,10 @@ use serde_json::Value;
 /// The most of a diff that goes with an item or an ask.
 const DIFF: usize = 16 * 1024;
 /// The end of an output that goes with an item.
-const LINES: usize = 40;
-const BYTES: usize = 8 * 1024;
+pub const LINES: usize = 40;
+pub const BYTES: usize = 8 * 1024;
+/// The start of words that one agent says to another.
+pub const WORDS: usize = 4 * 1024;
 
 /// One thing to put into the conversation: its id, and what it is.
 pub type Shown = (String, What);
@@ -28,6 +31,19 @@ pub struct Tool<'a> {
     pub content: &'a Value,
     pub metadata: &'a Value,
     pub error: &'a Value,
+}
+
+impl Tool<'_> {
+    fn is_agent(&self) -> bool {
+        matches!(self.name, "subagent" | "task")
+    }
+
+    /// The call is over, and what it began goes on. A message says when that ends, see
+    /// [`crate::reports`].
+    fn left_running(&self) -> bool {
+        let can = self.is_agent() || self.name == "shell";
+        can && self.status == "completed" && self.metadata["status"] == "running"
+    }
 }
 
 /// A path as a phone can open it.
@@ -88,7 +104,7 @@ fn title(tool: &Tool) -> (String, String) {
         "grep" => with("Search for", field("pattern")),
         "webfetch" => with("Open", field("url")),
         "websearch" => with("Search the web for", field("query")),
-        "subagent" | "task" => with("Helper:", field("description")),
+        "subagent" | "task" => with("Subagent:", field("description")),
         "skill" => with("Use the skill", field("name")),
         // Its own little programs, which call the tools of connected servers and the browser.
         "execute" => {
@@ -143,13 +159,18 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
         _ => RunState::Running,
     };
     let said = said(tool);
-    let (output, more) = end_of(&said, BYTES, LINES);
+    let words = tool.is_agent() && tool.status != "error";
+    let (output, more) = match words {
+        true => first_of(&said, WORDS),
+        false => end_of(&said, BYTES, LINES),
+    };
     let output = output.to_owned();
+    let took = took.filter(|_| !tool.left_running());
     let icon = icon(tool.name).to_owned();
     // Only where a command runs somewhere else than the conversation works.
     let at = tool.input["workdir"].as_str().filter(|_| tool.name == "shell");
     let folder = at.map(|at| path::here().resolved(at, folder)).filter(|at| at != folder);
-    let ran = Ran { title, detail, state, output, more, exit, took, folder, icon, words: false };
+    let ran = Ran { title, detail, state, output, more, exit, took, folder, icon, words };
     vec![(tool.id.to_owned(), What::Ran(ran))]
 }
 
@@ -157,13 +178,20 @@ pub fn tool(tool: &Tool, folder: &str, took: Option<u64>) -> Vec<Shown> {
 pub fn said(tool: &Tool) -> String {
     let mut said = match tool.status {
         "error" => tool.error["message"].as_str().unwrap_or_default().to_owned(),
+        // What it is told to do, until it has a report.
+        _ if tool.is_agent() && (tool.status != "completed" || tool.left_running()) => {
+            tool.input["prompt"].as_str().unwrap_or_default().to_owned()
+        }
+        // Only how its model is to wait for it.
+        _ if tool.left_running() => String::new(),
         _ => words(tool.content),
     };
     // OpenCode tells the model how a command ended. The item says it in its own way.
-    if let Some(at) = said.rfind("Command exited with code ") {
+    let ends = said.rfind("Command exited with code ").filter(|_| tool.name == "shell");
+    if let Some(at) = ends {
         said.truncate(at);
     }
-    if said.trim() == "(no output)" {
+    if said.trim() == "(no output)" && !tool.is_agent() {
         said.clear();
     }
     // What a tool only read or found is the model's business, not news.
@@ -289,12 +317,12 @@ pub fn message(message: &Value, folder: &str) -> Vec<Shown> {
             };
             let (title, output) = (line(command, 120), output.to_owned());
             let (detail, icon) = (String::new(), "command".to_owned());
-            let (took, folder) = (None, None);
-            let ran =
-                Ran { title, detail, state, output, more, exit, took, folder, icon, words: false };
+            let (took, folder, words) = (None, None, false);
+            let ran = Ran { title, detail, state, output, more, exit, took, folder, icon, words };
             vec![(id.to_owned(), What::Ran(ran))]
         }
         "assistant" => assistant(id, message, folder),
+        "synthetic" => reports::row(message).map(|row| (id.to_owned(), row)).into_iter().collect(),
         "compaction" if message["status"] == "completed" => vec![summarised(id)],
         _ => Vec::new(),
     }
@@ -354,8 +382,12 @@ pub fn came(message: &Value, row: &str) -> u64 {
         .unwrap_or_else(now)
 }
 
-/// The whole output of a row: of one of the calls of this message, or of the command that it is.
+/// The whole output of a row: of one of the calls of this message, or of the command or the report
+/// that it is.
 pub fn whole(message: &Value, row: &str) -> Option<String> {
+    if message["type"] == "synthetic" {
+        return Some(reports::said(message));
+    }
     if !row.contains(':') {
         return message["output"]["output"].as_str().map(|text| shown(text).into_owned());
     }

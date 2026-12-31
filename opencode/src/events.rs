@@ -8,6 +8,7 @@ use crate::follow::Follow;
 use crate::history::model_of;
 use crate::items;
 use crate::queue;
+use crate::reports;
 use kr_plugin::api::talk::What;
 use kr_plugin::spawn;
 use kr_plugin::text::closing_line;
@@ -102,14 +103,13 @@ impl Follow {
                 }
                 self.publish();
             }
-            "session.inbox.enqueued" if data["item"]["type"] == "user" => {
-                let id = data["inboxID"].as_str().unwrap_or_default();
-                let item = &data["item"];
-                self.said(session, id, &item["payload"], item["delivery"] == "queue");
+            "session.inbox.enqueued" => {
+                self.enqueued(session, data["inboxID"].as_str().unwrap_or_default(), &data["item"]);
             }
             "session.inbox.delivered" => self.delivered(data),
             "session.inbox.cancelled" => {
                 let id = data["inboxID"].as_str().unwrap_or_default();
+                self.reports.remove(id);
                 let ours = self.shared.state().taking.contains_key(id);
                 if ours {
                     queue::confirmed(&self.shared, id);
@@ -180,9 +180,23 @@ impl Follow {
         }
     }
 
+    /// Something waits in OpenCode's queue, from the person or from itself.
+    pub fn enqueued(&mut self, session: &str, id: &str, item: &Value) {
+        match item["type"].as_str() {
+            Some("user") => self.said(session, id, &item["payload"], item["delivery"] == "queue"),
+            Some("synthetic") => {
+                self.reports.extend(reports::row(&item["payload"]).map(|row| (id.to_owned(), row)));
+            }
+            _ => {}
+        }
+    }
+
     /// OpenCode took something out of a queue to answer it.
-    fn delivered(&self, data: &Value) {
+    fn delivered(&mut self, data: &Value) {
         let id = data["inboxID"].as_str().unwrap_or_default();
+        if let Some(row) = self.reports.remove(id) {
+            self.cx.put(id, row);
+        }
         self.shared.state().taking.remove(id);
         // Its row says it as it was written.
         if self.cx.waiting(id).is_some() {

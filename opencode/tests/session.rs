@@ -4,7 +4,9 @@
 
 mod server;
 
-use kr_plugin::api::talk::{Answer, AskWhat, Does, QuestionReply, RunState, SessionState, What};
+use kr_plugin::api::talk::{
+    Answer, AskWhat, Does, QuestionReply, Ran, RunState, SessionState, What,
+};
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
@@ -808,4 +810,77 @@ fn offers_in_each_state_what_the_file_says() {
         std::fs::write(file, &text).unwrap();
     }
     assert_eq!(text, std::fs::read_to_string(file).unwrap_or_default());
+}
+
+fn ran<'a>(kr: &'a Kr, id: &str) -> &'a Ran {
+    match kr.items.iter().find(|(item, _)| item == id) {
+        Some((_, What::Ran(ran))) => ran,
+        other => panic!("{id}: {other:?}"),
+    }
+}
+
+/// OpenCode 2.7 runs each subagent in the background, and puts its report into its own queue.
+#[test]
+fn a_subagent_shows_its_order_and_then_its_report() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    event(&mut kr, "session.execution.started", json!({}));
+    let call = |more: Value| {
+        let mut data = json!({ "assistantMessageID": "msg_9", "id": "call_1", "name": "subagent" });
+        data.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        data
+    };
+    let order = json!({ "description": "Review the shop", "prompt": "Find **Command exited with code 3**." });
+    event(&mut kr, "session.tool.input.started", call(json!({})));
+    event(&mut kr, "session.tool.called", call(json!({ "input": order })));
+    let content = json!([{ "type": "text", "text": "The subagent is working in the background." }]);
+    let about = json!({ "sessionID": "ses_2", "status": "running" });
+    let done = json!({ "content": content, "metadata": about });
+    event(&mut kr, "session.tool.success", call(done));
+    let row = ran(&kr, "msg_9:call_1");
+    assert_eq!(row.title, "Subagent: Review the shop");
+    assert_eq!((row.output.as_str(), row.words), ("Find **Command exited with code 3**.", true));
+
+    let text = "<background-result kind=\"subagent\" sessionID=\"ses_2\" state=\"completed\" \
+        description=\"Review the shop\">\nThree orders wait.\n</background-result>";
+    let about = json!({ "source": "subagent", "childID": "ses_2", "state": "completed" });
+    let mut report = json!({ "text": text, "description": "Review the shop", "metadata": about });
+    let item = json!({ "type": "synthetic", "payload": report });
+    let before = kr.items.len();
+    event(&mut kr, "session.inbox.enqueued", json!({ "inboxID": "msg_r", "item": item }));
+    assert_eq!(kr.items.len(), before, "it comes where OpenCode takes it");
+    event(&mut kr, "session.inbox.delivered", json!({ "inboxID": "msg_r" }));
+    let row = ran(&kr, "msg_r");
+    assert_eq!(row.title, "Subagent finished: Review the shop");
+    assert_eq!((row.output.as_str(), row.words), ("Three orders wait.", true));
+
+    // All of it, for an old row of which `kr` keeps little.
+    report["id"] = "msg_r".into();
+    report["type"] = "synthetic".into();
+    server.borrow_mut().has.insert("/api/session/ses_1/message/msg_r".to_owned(), report);
+    let wish = kr.wish(Wish::Output { item: "msg_r".to_owned() });
+    let did = kr.did(wish);
+    assert!(matches!(did, Some(Did::Text { text }) if text == "Three orders wait."), "{did:?}");
+}
+
+/// The same from the history, where `kr` began in the middle.
+#[test]
+fn a_report_that_came_before_kr_looked_is_there_too() {
+    let server = server::new();
+    let text = "<background-result kind=\"subagent\" sessionID=\"ses_2\" state=\"error\" \
+        description=\"Review the shop\">\nNo model.\n</background-result>";
+    let about = json!({ "source": "subagent", "childID": "ses_2", "state": "error" });
+    let payload = json!({ "text": text, "description": "Review the shop", "metadata": about });
+    let mut taken = payload.clone();
+    (taken["id"], taken["type"]) = ("msg_5".into(), "synthetic".into());
+    let first =
+        json!({ "id": "msg_1", "type": "user", "text": "Start it", "time": { "created": 1 } });
+    server.borrow_mut().has.insert("/api/session/ses_1/message".to_owned(), json!([taken, first]));
+    let waits = json!({ "id": "msg_6", "type": "synthetic", "payload": payload });
+    server.borrow_mut().inbox.push(waits);
+    let mut kr = opened(&server);
+    assert_eq!(ran(&kr, "msg_5").title, "Subagent failed: Review the shop");
+    assert!(!kr.items.iter().any(|(id, _)| id == "msg_6"));
+    event(&mut kr, "session.inbox.delivered", json!({ "inboxID": "msg_6" }));
+    assert_eq!(ran(&kr, "msg_6").output, "No model.");
 }

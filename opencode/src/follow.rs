@@ -81,6 +81,8 @@ pub struct Follow {
     /// The thinking of those messages, by the id of its item. Some models' servers end it only
     /// after the answer, and its row belongs above that.
     pub thoughts: HashMap<String, String>,
+    /// The rows of what OpenCode has put into its queue itself, until it takes them.
+    pub reports: HashMap<String, What>,
     pub dirty: HashSet<String>,
     pub flush: Option<Instant>,
     pub calls: HashMap<String, Call>,
@@ -207,6 +209,7 @@ impl Follow {
             words: String::new(),
             texts: HashMap::new(),
             thoughts: HashMap::new(),
+            reports: HashMap::new(),
             dirty: HashSet::new(),
             flush: None,
             calls: HashMap::new(),

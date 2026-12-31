@@ -24,6 +24,7 @@ mod palette;
 mod plain;
 mod prepare;
 mod queue;
+mod reports;
 mod requests;
 mod run;
 mod runs;

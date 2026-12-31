@@ -75,6 +75,7 @@ impl Follow {
         self.directory = info["location"]["directory"].as_str().unwrap_or_default().to_owned();
         self.texts.clear();
         self.thoughts.clear();
+        self.reports.clear();
         self.dirty.clear();
         self.calls.clear();
         self.making = None;
@@ -201,10 +202,10 @@ impl Follow {
     fn queue(&mut self, session: &str, inbox: &[Value], mut waits: Vec<String>) {
         let still = self.cx.queued(session);
         waits.retain(|id| still.contains(id));
-        for waiting in inbox.iter().filter(|waiting| waiting["type"] == "user") {
+        for waiting in inbox {
             if let Some(id) = waiting["id"].as_str() {
                 waits.retain(|one| one != id);
-                self.said(session, id, &waiting["payload"], waiting["delivery"] == "queue");
+                self.enqueued(session, id, waiting);
             }
         }
         waits.retain(|id| !self.shared.state().flying.contains_key(id));

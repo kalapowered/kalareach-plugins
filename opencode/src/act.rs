@@ -521,7 +521,7 @@ impl Act<'_> {
         let message = row.split_once(':').map_or(row, |(message, _)| message);
         // It says nothing of which conversation it is from.
         for session in sessions.iter().rev() {
-            let found = api.get(&format!("/api/session/{session}/message/{message}")).await;
+            let found = api.whole(&format!("/api/session/{session}/message/{message}")).await;
             if let Some(text) = found.ok().and_then(|message| items::whole(&message, row)) {
                 return Did::Text { text };
             }

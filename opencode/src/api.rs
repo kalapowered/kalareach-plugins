@@ -125,6 +125,11 @@ impl Api {
         self.send(Ask::new("GET", path), None).await
     }
 
+    /// The same with every string as long as it is.
+    pub async fn whole(&self, path: &str) -> Result<Value, Refused> {
+        self.send(Ask { cut: false, ..Ask::new("GET", path) }, None).await
+    }
+
     /// The same for what is per folder.
     pub async fn get_here(&self, path: &str) -> Result<Value, Refused> {
         self.send(Ask { here: true, ..Ask::new("GET", path) }, None).await
