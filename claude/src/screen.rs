@@ -788,13 +788,13 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
     Some(Agents { opened, cursor: cursor.or_else(|| marked(rows, opened)) })
 }
 
-/// The row that says what a key does. A person's status line stands between it and the prompt, and a
-/// low window has room for neither.
+/// The row that says what a key does. A person's status line stands between it and the prompt, and can
+/// begin with the same signs, so it is the last such row. A low window has room for neither.
 fn hint_at(rows: &[String]) -> Option<usize> {
     let (_, bottom) = box_of(rows)?;
     let says = ["⏸", "⏵", SELECT, VIEW];
     let is = |at: &usize| says.iter().any(|words| rows[*at].trim_start().starts_with(words));
-    (bottom + 1..agents_from(rows).unwrap_or(rows.len())).find(is)
+    (bottom + 1..agents_from(rows).unwrap_or(rows.len())).rfind(is)
 }
 
 fn hint(rows: &[String]) -> &str {
@@ -865,7 +865,7 @@ pub fn lists_tasks(rows: &[String]) -> bool {
 /// other end of that row.
 pub fn last_hint(rows: &[String]) -> &str {
     let mut below = footer(rows).iter();
-    let row = below.find(|row| row.trim_start().starts_with(['⏸', '⏵']));
+    let row = below.rfind(|row| row.trim_start().starts_with(['⏸', '⏵']));
     let left = row.and_then(|row| row.trim_start().split("  ").next());
     left.and_then(|left| left.rsplit('·').next()).map_or("", str::trim)
 }

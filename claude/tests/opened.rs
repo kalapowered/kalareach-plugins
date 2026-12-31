@@ -33,6 +33,8 @@ struct Desk {
     low: Option<usize>,
     /// The person has a status line of their own.
     status: bool,
+    /// It shows what plays, with a sign that Claude Code has for the mode.
+    song: bool,
     /// The prompt takes a command of the shell's.
     shell: bool,
     /// The list of the tasks stands in place of the prompt.
@@ -67,6 +69,7 @@ impl Default for Desk {
             narrow: false,
             low: None,
             status: false,
+            song: false,
             shell: false,
             listed: false,
             hides: false,
@@ -145,7 +148,11 @@ impl Desk {
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
         let stashed = if self.aside.is_empty() { "" } else { "   draft stashed" };
-        let status = if self.status { "  shop on main · 12% used\n" } else { "" };
+        let status = match self.song {
+            true => "  ⏸ A song · Somebody\n",
+            false if self.status => "  shop on main · 12% used\n",
+            false => "",
+        };
         let mut text =
             format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{status}{below}{stashed}\n");
         if self.shell {
@@ -307,6 +314,24 @@ fn a_message_that_begins_like_an_opened_subagent_is_none() {
     let stop = kr.stop();
     kr.pass(Duration::from_secs(3));
     assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+#[test]
+fn a_status_line_that_begins_like_the_hint_is_not_the_hint() {
+    let desk = || Desk { subagents: 6, song: true, ..Desk::default() };
+    for cursor in [None, Some(0), Some(2)] {
+        let held = "A half line".to_owned();
+        let (mut kr, desk) = at_the_desk(Desk { opened: 2, cursor, held, low: Some(2), ..desk() });
+        kr.say("Say hello.");
+        kr.pass(Duration::from_secs(5));
+        assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{cursor:?}");
+        assert!(desk.borrow().stopped.is_empty());
+    }
+    let (mut kr, desk) = at_the_desk(Desk { tasks: true, on_tasks: true, ..desk() });
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.stop();
+    kr.pass(Duration::from_secs(3));
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
