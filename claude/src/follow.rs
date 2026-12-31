@@ -90,7 +90,8 @@ const NOT_READY: Duration = Duration::from_secs(20);
 /// How long nothing may be asked before what waited for an answer is typed: the next question often
 /// follows at once.
 const CALM: Duration = Duration::from_millis(600);
-/// Milliseconds. What `kr` takes for a short turn, and for somebody at the desk.
+/// Milliseconds. What `kr` takes for a short turn, and for somebody at the desk (`LONG_TURN` and
+/// `WATCHING` in its `push`). It looks at that for an end, and not for a notification.
 const SHORT: u64 = 30_000;
 const THERE: u64 = 120_000;
 /// The rows of what waits for that begin like this. The rows of Claude Code's own queue don't.

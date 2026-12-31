@@ -285,11 +285,14 @@ impl Reading {
                 // "Another Claude session sent a message:", which begins a turn here.
                 if record["origin"]["kind"] == "peer" {
                     self.was_next(None, at, &mut out);
-                    if !self.turn {
+                    let begins = !self.turn;
+                    if begins {
                         self.begins_unasked();
-                        // What a subagent of its own reports is work for the person.
-                        self.by_agent = record["origin"]["handback"] != true;
                     }
+                    // What a subagent of its own reports is work for the person, also in the middle
+                    // of a turn that another one began.
+                    self.by_agent =
+                        (begins || self.by_agent) && record["origin"]["handback"] != true;
                     self.heard = None;
                     let content = &record["message"]["content"];
                     let text = content.as_str().or_else(|| content[0]["text"].as_str());
@@ -554,7 +557,7 @@ impl Reading {
         // Only a line of what runs on says nothing of how that has ended.
         let runs = numbers(text);
         match runs.is_empty() || text.contains("<status>") {
-            true => self.heard = None,
+            true => (self.heard, self.by_agent) = (None, false),
             false => self.heard.iter_mut().for_each(|heard| heard.extend(runs.iter().cloned())),
         }
     }

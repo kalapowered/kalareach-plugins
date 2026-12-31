@@ -335,10 +335,16 @@ fn only_the_words_of_another_session_end_without_a_ring() {
     let mut shop = Shop::open();
     shop.says("Hello.");
     shop.replies("Hello!");
+    shop.rings("Hello!");
     shop.hears("shop-2", "I use the till now.", false);
     shop.replies("Noted.");
     shop.is("idle");
-    assert_eq!(shop.state(), SessionState::Idle);
+    shop.rests();
+    // Unless Claude then asks the person something.
+    shop.hears("shop-2", "The till is empty.", false);
+    shop.replies("Shall I fill it?");
+    shop.is("idle");
+    shop.rings("Shall I fill it?");
     shop.is("busy");
     shop.hook("UserPromptSubmit", json!({ "prompt": "/magic" }));
     let command = "<command-message>magic</command-message>\n<command-name>/magic</command-name>";
@@ -707,6 +713,38 @@ fn an_answer_beside_a_subagent_rings_also_after_a_start() {
         shop.starts_again(Kr::restart_without_hooks);
         shop.kr.pass(Duration::from_secs(10));
         shop.rings("Four.");
+    }
+}
+
+/// Another Claude Code has said something, and that alone is no news for the person. The end of the
+/// last subagent, which comes into the same turn, is.
+#[test]
+fn the_last_subagent_rings_also_from_a_turn_that_another_session_began() {
+    let report = "<agent-message from=\"a2\">\nThe door is shut.\n</agent-message>";
+    let end = "<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>\n\
+               <summary>Agent \"Look at the door\" finished</summary>\n</task-notification>";
+    for handback in [true, false] {
+        let mut shop = Shop::with_one_left();
+        // After a question to the person nothing waits for the subagents any more.
+        shop.ends("a2");
+        shop.agents = vec![("a2", "Look at the door")];
+        shop.says("Go on.");
+        shop.replies("Shall I look at the window too?");
+        shop.rings("Shall I look at the window too?");
+        shop.hears("shop-2", "I use the till now.", false);
+        shop.agents.clear();
+        match handback {
+            true => {
+                let origin = json!({ "kind": "peer", "from": "a2", "handback": true });
+                let content = format!("Another Claude session sent a message:\n{report}");
+                shop.writes(json!({ "type": "user", "isMeta": true, "origin": origin,
+                                    "message": { "role": "user", "content": content } }));
+            }
+            false => shop.gets(end),
+        }
+        shop.is("idle");
+        shop.replies("All is right.");
+        shop.rings("All is right.");
     }
 }
 
