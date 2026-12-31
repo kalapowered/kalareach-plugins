@@ -324,7 +324,8 @@ impl Turn {
             // `kr` lets no Enter through for a message before its words, and only Esc for a Stop
             // that nobody waits for.
             let is_bound = matches!(self.on, On::Message { .. } | On::Stop);
-            if seen.opened && is_bound {
+            // Nothing below the prompt tells there what a key has done.
+            if seen.opened && (is_bound || screen::hint(&rows).is_empty()) {
                 return false;
             }
             let leaves: &[u8] = if self.on == On::Stop { b"\x1b" } else { b"\x1b[A" };
@@ -335,6 +336,8 @@ impl Turn {
             }
             let (key, most): (&[u8], _) = match (seen.opened, seen.cursor) {
                 (false, None) if on_tasks => (leaves, say::DRAW),
+                // Nobody sees how far Up would go there, and Esc goes to the prompt at once.
+                (_, Some(screen::BELOW)) => (b"\x1b", say::DRAW),
                 (false, None) => {
                     // An agent that was opened just now shows its name a moment before the list.
                     let called = screen::named(&rows).filter(|_| screen::agents(&rows).is_none());
@@ -342,6 +345,10 @@ impl Turn {
                         name.is_none() && self.main.borrow().as_deref() != Some(*called)
                     };
                     if let Some(called) = called.filter(new) {
+                        // An agent, or the conversation: nothing says which.
+                        if screen::hint(&rows).is_empty() {
+                            return false;
+                        }
                         if begun.elapsed() < LISTS {
                             sleep(PICTURE).await;
                             continue;
@@ -374,7 +381,7 @@ impl Turn {
             let same = |rows: &[String]| at(rows) == Some((seen, on_tasks));
             // The list also moves by itself, when an agent ends. One key more than it takes would
             // be in the prompt, where Enter sends a draft: so not before the picture rests.
-            let last = seen.cursor == Some(0) || on_tasks;
+            let last = matches!(seen.cursor, Some(0 | screen::BELOW)) || on_tasks;
             if last && self.on != On::Stop {
                 if typed_within(self.cx.desk(), QUIET_DESK) {
                     sleep(PICTURE).await;

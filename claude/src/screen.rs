@@ -338,9 +338,11 @@ pub fn box_of(rows: &[String]) -> Option<(usize, usize)> {
 /// cursor of what is in front of it and the last ones that are drawn. None of them counts seconds.
 pub fn takes_keys(rows: &[String]) -> Vec<usize> {
     if let Some((top, bottom)) = box_of(rows).filter(|_| input(rows)) {
-        // Or the row of the conversation itself in the list of its agents.
+        // Or the row of the conversation itself in the list of its agents, or one out of view.
         let main = agents_from(rows).filter(|&at| rows[at].trim_start().starts_with('❯'));
-        return (top..=bottom).chain(main).collect();
+        let unseen = main.is_none() && marked(rows, true).is_some();
+        let hint = unseen.then_some(bottom + 1);
+        return (top..=bottom).chain(main).chain(hint).collect();
     }
     let drawn = |at: &usize| !rows[*at].trim().is_empty();
     let mut at: Vec<usize> = (0..rows.len()).rev().filter(drawn).take(2).collect();
@@ -740,8 +742,21 @@ pub struct Agents {
     pub cursor: Option<usize>,
 }
 
+/// The cursor is in a row that the window has no room for.
+pub const BELOW: usize = usize::MAX;
+
+/// Also in a window that is too low for the list: what stands in the prompt and below it still tells
+/// that somebody looks into one of them, or has the cursor there.
 pub fn agents(rows: &[String]) -> Option<Agents> {
-    let list = rows[agents_from(rows)?..].iter().map(|row| row.trim_start());
+    let Some(from) = agents_from(rows) else {
+        let told = prompt(rows).is_some_and(|held| held.starts_with("❯message@"));
+        let stops = || hint(rows).split('·').any(|part| part.trim().starts_with("esc to s"));
+        let is_out = marked(rows, true).is_some();
+        let opened = told || stops() || is_out && named(rows).is_some();
+        let cursor = marked(rows, opened);
+        return (opened || is_out).then_some(Agents { opened, cursor });
+    };
+    let list = rows[from..].iter().map(|row| row.trim_start());
     let mut list = list.take_while(|row| !row.is_empty()).peekable();
     let first = *list.peek()?;
     let opened = first.trim_start_matches(['❯', ' ']).starts_with(['◯', '○']);
@@ -749,7 +764,27 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
     let above = first.split_once('↑').and_then(|(_, rest)| rest.split_whitespace().next());
     let above = above.and_then(|count| count.parse().ok()).unwrap_or(0);
     let cursor = list.position(|row| row.starts_with('❯'));
-    Some(Agents { opened, cursor: cursor.map(|at| if at == 0 { 0 } else { at + above }) })
+    let cursor = cursor.map(|at| if at == 0 { 0 } else { at + above });
+    Some(Agents { opened, cursor: cursor.or_else(|| marked(rows, opened)) })
+}
+
+/// The first row below the prompt. It is empty where the window has no room for it.
+pub fn hint(rows: &[String]) -> &str {
+    let below = box_of(rows).and_then(|(_, bottom)| rows.get(bottom + 1));
+    below.map_or("", |row| row.trim())
+}
+
+/// Where the cursor is in the list as that row has it: "↑/↓ to select" on what is on the screen,
+/// "↑/↓ to select · enter to view" on the conversation itself while an agent is, and "enter to view ·
+/// x to stop" on another agent.
+fn marked(rows: &[String], opened: bool) -> Option<usize> {
+    let hint = hint(rows);
+    let views = hint.contains("enter to view");
+    match hint.starts_with("↑/↓ to select") {
+        true if views == opened => Some(0),
+        true => Some(BELOW),
+        false => hint.starts_with("enter to view").then_some(BELOW),
+    }
 }
 
 /// The cursor is on "3 background tasks · enter to view tasks", between the prompt and the list of

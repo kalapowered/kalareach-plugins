@@ -29,6 +29,8 @@ struct Desk {
     aside: String,
     /// The terminal is so narrow that no words say where the cursor is, or that a turn runs.
     narrow: bool,
+    /// The window has so many rows below the prompt.
+    low: Option<usize>,
     /// The list of the tasks stands in place of the prompt.
     listed: bool,
     /// The terminal's own cursor is never shown.
@@ -59,6 +61,7 @@ impl Default for Desk {
             row: 0,
             aside: String::new(),
             narrow: false,
+            low: None,
             listed: false,
             hides: false,
             stays: false,
@@ -128,7 +131,11 @@ impl Desk {
             }
             (None, 0) => format!("  ⏸ manual mode on{works} · ↓ to manage"),
             (None, _) => "  ⏸ manual mode on · esc to stop · ↓ to manage".to_owned(),
+            (Some(0), 0) => "  ↑/↓ to select".to_owned(),
             (Some(0), _) => "  ↑/↓ to select · enter to view".to_owned(),
+            (Some(at), opened) if at == opened => {
+                "  ↑/↓ to select · ctrl+x ctrl+k to stop all agents".to_owned()
+            }
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
         let stashed = if self.aside.is_empty() { "" } else { "   draft stashed" };
@@ -155,6 +162,11 @@ impl Desk {
             let hint =
                 "↑/↓ to navigate · x to stop · f to foreground · enter to view · esc to close";
             text = format!("● STARTED\n  Shells\n  ❯ ● sleep 280   running\n\n  {hint}");
+        }
+        if let Some(low) = self.low {
+            let (all, below) = text.rsplit_once(&format!("\n{rule}\n")).unwrap();
+            let below: Vec<&str> = below.lines().take(low).collect();
+            text = format!("{all}\n{rule}\n{}", below.join("\n"));
         }
         if self.half && self.entered {
             text.truncate(text.find("\n\n").unwrap());
@@ -224,6 +236,55 @@ fn a_draft_at_the_desk_stays_when_the_phone_leads_back() {
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
     assert_eq!(desk.borrow().held, held);
+}
+
+/// As in the terminal of a phone: with room for the hint below the prompt, and for none or some of
+/// the list.
+#[test]
+fn the_way_back_is_found_in_a_low_window() {
+    for (low, cursor) in [(1, 2), (1, 5), (1, 0), (3, 2), (4, 5)] {
+        for (tasks, held) in [(false, ""), (true, ""), (false, "A half line")] {
+            for message in [true, false] {
+                let cursor = Some(cursor);
+                let at =
+                    Desk { subagents: 6, opened: 2, cursor, low: Some(low), ..Desk::default() };
+                let (mut kr, desk) = at_the_desk(Desk { tasks, held: held.to_owned(), ..at });
+                if message {
+                    kr.say("Say hello.");
+                    kr.pass(Duration::from_secs(8));
+                    assert_eq!(
+                        desk.borrow().told,
+                        [(0, "Say hello.".to_owned())],
+                        "{low} {cursor:?}"
+                    );
+                    assert!(desk.borrow().stopped.is_empty());
+                } else {
+                    kr.hook_tells(
+                        "UserPromptSubmit",
+                        &json!({ "cwd": "/work", "prompt": "Make it" }),
+                    );
+                    kr.stop();
+                    kr.pass(Duration::from_secs(8));
+                    assert_eq!(desk.borrow().stopped, [0], "{low} {cursor:?} {tasks} {held}");
+                }
+                assert_eq!(desk.borrow().held, held);
+            }
+        }
+    }
+}
+
+/// Without that row nobody knows where a key goes.
+#[test]
+fn nothing_is_typed_where_a_low_window_hides_whose_prompt_it_is() {
+    for held in ["", "A half line"] {
+        let desk =
+            Desk { opened: 2, cursor: Some(2), low: Some(0), stays: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(Desk { held: held.to_owned(), ..desk });
+        let wish = kr.say("Say hello.");
+        kr.pass(Duration::from_secs(20));
+        assert!(matches!(kr.did(wish), Some(Did::No { .. })), "{:?}", kr.did(wish));
+        assert!(desk.borrow().told.is_empty() && desk.borrow().stopped.is_empty());
+    }
 }
 
 #[test]
