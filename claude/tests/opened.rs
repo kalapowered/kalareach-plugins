@@ -3,7 +3,8 @@
 //! Somebody at the desk looks into one of Claude Code's subagents, walks away and goes on from the
 //! phone. What the phone sends is for Claude, and its Stop ends no subagent.
 
-use kr_plugin::api::{Did, Row, Screen};
+use kr_plugin::api::talk::Answer;
+use kr_plugin::api::{Did, Phones, Row, Screen, Stands};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::json;
@@ -26,8 +27,10 @@ struct Desk {
     held: String,
     row: usize,
     aside: String,
-    /// The terminal is so narrow that nothing says where the cursor is, or that a turn runs.
+    /// The terminal is so narrow that no words say where the cursor is, or that a turn runs.
     narrow: bool,
+    /// The terminal's own cursor is always shown.
+    blinks: bool,
     /// It doesn't follow the keys that lead back.
     stays: bool,
     /// It follows Enter late, and until then the list is gone from the screen.
@@ -50,6 +53,7 @@ impl Default for Desk {
             row: 0,
             aside: String::new(),
             narrow: false,
+            blinks: false,
             stays: false,
             half: false,
             entered: false,
@@ -73,6 +77,7 @@ impl Desk {
             (b"\x1b[A", Some(0)) if self.tasks => (self.cursor, self.on_tasks) = (None, true),
             (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(self.subagents)),
             (b"\x1b[A", Some(at)) => self.cursor = at.checked_sub(1),
+            (b"\x1b[A", None) => panic!("an older message was recalled"),
             (b"\r", Some(_)) if self.half => self.entered = true,
             (b"\r", Some(at)) => self.opened = at,
             (b"\r", None) if self.on_tasks => panic!("the tasks were opened"),
@@ -135,6 +140,9 @@ impl Desk {
         let row = |(at, text): (u16, &str)| (at, Row { text: text.to_owned(), ..Row::default() });
         screen.rows = (0..).zip(text.lines()).map(row).collect();
         screen.paste = true;
+        let in_prompt = self.cursor.is_none() && !self.on_tasks;
+        screen.cursor_shown = in_prompt || self.blinks;
+        screen.cursor = (if in_prompt { 2 + self.row as u16 } else { 0 }, 2);
     }
 }
 
@@ -151,6 +159,7 @@ fn at_the_desk(desk: Desk) -> (Kr, Rc<RefCell<Desk>>) {
     let first = desk.clone();
     kr.change(|screen| first.borrow().draw(screen));
     let path = "/home/me/.claude/projects/-work/s.jsonl";
+    kr.files.insert(path.to_owned(), Vec::new());
     let begins = json!({ "cwd": "/work", "source": "startup", "transcript_path": path });
     kr.hook_tells("SessionStart", &begins);
     kr.pass(Duration::from_secs(1));
@@ -222,11 +231,22 @@ fn the_tasks_above_the_list_are_on_the_way_too() {
     }
 }
 
+#[test]
+fn the_terminal_s_own_cursor_tells_where_the_words_are_cut() {
+    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
+    let (mut kr, desk) = at_the_desk(desk);
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(3));
+    assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
 /// Then the first Esc only leaves the tasks. The phone doesn't hear that it is done, and the next Stop
 /// ends that.
 #[test]
 fn a_stop_is_not_done_while_claude_goes_on_in_a_narrow_terminal() {
-    let desk = Desk { on_tasks: true, tasks: true, narrow: true, ..Desk::default() };
+    let desk = Desk { on_tasks: true, tasks: true, narrow: true, blinks: true, ..Desk::default() };
     let (mut kr, desk) = at_the_desk(desk);
     let path = "/home/me/.claude/sessions/4242.json".to_owned();
     kr.files.insert(path, br#"{ "name": "Shop", "status": "busy" }"#.to_vec());
@@ -325,4 +345,111 @@ fn enter_goes_in_only_once_the_list_rests() {
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
     assert_eq!(desk.borrow().held, held);
+}
+
+/// `kr` lets no Enter through for a message before its words, so that one can't open the
+/// conversation. A person who taps "Send" can.
+#[test]
+fn a_message_that_waited_for_an_answer_is_held_while_a_subagent_is_open() {
+    let (mut kr, desk) = at_the_desk(Desk { opened: 1, ..Desk::default() });
+    kr.phones(Phones { look: true, show_held: true });
+    let asks = json!({
+        "cwd": "/work", "tool_name": "Bash", "tool_input": { "command": "touch it" },
+        "transcript_path": "/home/me/.claude/projects/-work/s.jsonl", "tool_use_id": "t1",
+    });
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.hook_tells("PreToolUse", &asks);
+    kr.hook("PermissionRequest", &asks);
+    kr.pass(Duration::from_secs(45));
+    kr.say("Say hello.");
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.waits.len(), 1, "{:?} {:?}", desk.borrow().told, kr.items);
+    let ask = kr.asks[0].id.clone();
+    kr.answer(&ask, Answer::Allow { always: None });
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(kr.waits[0].stands, Stands::Held);
+    assert!(desk.borrow().told.is_empty() && desk.borrow().cursor.is_none());
+    let item = kr.waits[0].item.clone();
+    let wish = kr.send_held(&item);
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{:?}", kr.did(wish));
+}
+
+/// `kr` presses Esc itself where the plugin leaves that to it, and there it would stop the subagent.
+#[test]
+fn a_subagent_opened_just_before_the_esc_of_a_stop_goes_on() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let opens = desk.clone();
+    kr.before_typed(move |screen| {
+        opens.borrow_mut().opened = 1;
+        opens.borrow().draw(screen);
+    });
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(5));
+    assert!(!matches!(kr.did(stop), Some(Did::Plain)));
+    assert_eq!(desk.borrow().stopped, [0], "{:?}", kr.did(stop));
+}
+
+/// Down goes through each row of it first, and the terminal's own cursor shows that.
+#[test]
+fn the_way_back_through_a_long_draft_takes_no_time() {
+    let held = ["one", "two", "three", "four", "five", "six", "seven", "eight"].join("\n");
+    let (mut kr, desk) = at_the_desk(Desk { opened: 1, held: held.clone(), ..Desk::default() });
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(2));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    let stop = kr.stop();
+    kr.pass(Duration::from_millis(1500));
+    assert_eq!(desk.borrow().stopped, [0], "{:?}", kr.did(stop));
+    assert_eq!(desk.borrow().held, held);
+}
+
+/// The list follows a moment after the name of the subagent.
+#[test]
+fn a_subagent_that_is_just_being_opened_gets_no_message() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    (desk.borrow_mut().opened, desk.borrow_mut().half, desk.borrow_mut().entered) = (1, true, true);
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.say("Say hello.");
+    kr.pass(Duration::from_millis(150));
+    desk.borrow_mut().half = false;
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(4));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+}
+
+/// Their Up is on its way when the screen still shows the cursor on the conversation. Enter would
+/// send their half line to the subagent.
+#[test]
+fn enter_waits_for_a_key_of_the_desk_that_is_drawn_late() {
+    let held = "A half line".to_owned();
+    let on = Desk { opened: 1, held: held.clone(), cursor: Some(0), ..Desk::default() };
+    let (mut kr, desk) = at_the_desk(on);
+    kr.typed_at_the_desk();
+    desk.borrow_mut().cursor = None;
+    kr.say("Say hello.");
+    kr.pass(Duration::from_millis(700));
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+    assert_eq!(desk.borrow().held, held);
+}
+
+/// A turn that begins by itself after a Stop ends too. Only Esc may go in for that, and in the list
+/// it leaves that first.
+#[test]
+fn a_turn_after_a_stop_ends_also_with_the_cursor_in_the_list() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.stop();
+    kr.pass(Duration::from_secs(3));
+    assert_eq!(desk.borrow().stopped, [0]);
+    (desk.borrow_mut().cursor, desk.borrow_mut().stopped) = (Some(1), Vec::new());
+    kr.change(|screen| desk.borrow().draw(screen));
+    let news = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+                <summary>Background command \"Wait\" completed</summary>\n</task-notification>";
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": news }));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().stopped, [0]);
 }

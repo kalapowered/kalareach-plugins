@@ -35,6 +35,10 @@ const ERASE: [u8; 40] = {
 /// Words of the dialogs that can open while a message is typed: the rest of it would answer them.
 const DIALOG: [&str; 4] = ["Esc to cancel", "Enter to confirm", "Enter to select", "\u{276f} 1. "];
 
+/// The same of the list of the agents, where somebody at the desk can go meanwhile: an "x" there
+/// stops one.
+const AGENTS: [&str; 2] = ["↑/↓ to select", "enter to view"];
+
 /// What became of a message.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Said {
@@ -165,7 +169,7 @@ pub async fn message(
     if files.is_empty() && added() {
         return Said::Desk;
     }
-    let unless = DIALOG.iter().filter(|dialog| !words.contains(*dialog));
+    let unless = DIALOG.iter().chain(&AGENTS).filter(|dialog| !words.contains(*dialog));
     let unless = unless.map(|dialog| (*dialog).to_owned()).collect();
     // A line break is Ctrl+J, which starts a new line and sends nothing.
     match screen.write(&words, unless, ready).await {
@@ -555,13 +559,18 @@ pub fn turns(rows: &[String]) -> bool {
 }
 
 /// Whether the footer can't say that a turn runs: with somebody's words in the prompt, with the
-/// cursor on the tasks, and where a narrow terminal has cut it before that place.
+/// cursor on the tasks or an agent opened, and where a narrow terminal has cut it.
 pub fn is_silent(rows: &[String]) -> bool {
-    let is_cut = screen::last_hint(rows).strip_suffix('…').is_some_and(|cut| {
-        matches!(cut, "" | "e") || cut.starts_with(|c: char| c == '/' || c.is_ascii_digit())
-    });
     let held = screen::prompt(rows).is_some_and(|held| !empty(&held));
-    held || is_cut || screen::on_tasks(rows)
+    let opened = || screen::agents(rows).is_some_and(|agents| agents.opened);
+    held || is_cut(rows) || screen::on_tasks(rows) || opened()
+}
+
+/// A narrow terminal has cut the footer before the place where it says that a turn runs. That
+/// stands before "← for agents", "↓ to manage" and "? for shortcuts".
+pub fn is_cut(rows: &[String]) -> bool {
+    let cut = screen::last_hint(rows).strip_suffix('…');
+    cut.is_some_and(|cut| !cut.starts_with(['←', '↓', '?']) && !cut.starts_with("es"))
 }
 
 /// The text as keys that only write it.
@@ -629,6 +638,31 @@ fn undragged(text: &str, os: Os) -> Option<(String, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_footer_that_is_cut_does_not_say_that_nothing_runs() {
+        let cut = |footer: &str| {
+            let rule = "─".repeat(44);
+            is_cut(&[rule.clone(), "❯".into(), rule, footer.into()])
+        };
+        for footer in [
+            "  ⏵⏵ bypass permissions on (shift+tab to cy…",
+            "  ⏵⏵ bypass permissions on · 5 background ta…",
+            "  ⏵⏵ bypass permissions on · 5 background tasks · …",
+            "  ⏸ manual mode on · 5 background tasks · /tasks to s…",
+        ] {
+            assert!(cut(footer), "{footer}");
+        }
+        for footer in [
+            "  ⏵⏵ bypass permissions on · 3 shells · ↓ to m…",
+            "  ⏸ manual mode on · 3 shells · esc to interrup…",
+            "  ⏸ manual mode on · ? for short…",
+            "  ⏸ manual mode on · ← for ag…",
+            "  ⏸ manual mode on · ↓ to manage",
+        ] {
+            assert!(!cut(footer), "{footer}");
+        }
+    }
 
     #[test]
     fn a_message_is_typed_so_that_it_is_only_words() {

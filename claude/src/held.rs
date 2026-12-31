@@ -261,6 +261,9 @@ async fn has_work(screen: &Screen, me: &Follower, by: By, first: bool) -> bool {
     }
 }
 
+const IN_AGENT: &str =
+    "Claude wasn't stopped: a subagent is open in Terminal. Choose \"main\" there first.";
+
 /// What an Esc came to.
 enum After {
     Rests,
@@ -382,6 +385,14 @@ async fn stop_all(
             let list = screen::list(&rows);
             match screen.press_on(ESC, |rows| screen::list(rows) == list && !waits(rows)).await {
                 Ok(()) => after_esc(screen, me, over, &now, was.as_deref()).await,
+                // Somebody at the desk went there just now. `kr` mustn't press it either.
+                Err(_) if screen.is_in_agents() => {
+                    most -= 1;
+                    if most > 0 && screen.leaves_agents().await {
+                        continue;
+                    }
+                    break Stopped::Elsewhere(IN_AGENT);
+                }
                 // The turn is over, and an Esc would only end the wait for the limit.
                 Err(_) if waits(&screen.rows()) => After::Rests,
                 Err(Not::Screen | Not::Late) if first => break Stopped::Unpressed,
@@ -450,9 +461,7 @@ impl Follow {
             };
             let turn = turn.map(Turn::at_once);
             let stopped = match turn {
-                None if screen.is_in_agent() => Stopped::Elsewhere(
-                    "Claude wasn't stopped: a subagent is open in Terminal. Choose \"main\" there first.",
-                ),
+                None if screen.is_in_agent() => Stopped::Elsewhere(IN_AGENT),
                 None => Stopped::Gone,
                 // The person sees what it closes, maybe before we do.
                 Some(screen) if closes => match screen.press_on(ESC, |_| true).await {
@@ -535,7 +544,8 @@ impl Follow {
                     let row = Row { id: id.clone(), later: true };
                     claimed(&cx, &screen, &me, row, stops).await.is_ok()
                 }
-                None => false,
+                // It goes on waiting, unless the way to Claude is only for a person to go.
+                None => !screen.is_in_agent(),
             };
             // Nobody waits to hear of it: one that can't be sent has a held message's buttons.
             if !sent {
