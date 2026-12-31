@@ -69,6 +69,14 @@ fn a_dialog_beside_the_pane_has_its_card() {
     let says: Vec<_> = kr.card.iter().flat_map(|card| &card.says).map(|row| row.trim()).collect();
     assert_eq!(says, shown);
     assert!(shown.iter().any(|row| row.ends_with("1. Yes")), "{shown:?}");
+    // The lock screen has only this line.
+    let text = |kr: &Kr| kr.card.as_ref().unwrap().text.clone();
+    assert_eq!(text(&kr), "A subagent wants to run: touch fs-back.txt");
+    let edit = DIALOG
+        .replace("Bash command", "Edit file   ")
+        .replace("Create fs-back.txt in project directory", &format!("{:39}", "a.sh"));
+    draws(&mut kr, &edit);
+    assert_eq!(text(&kr), "A subagent asks: Edit file, a.sh");
     assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
 }
 

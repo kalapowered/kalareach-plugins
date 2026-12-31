@@ -92,13 +92,14 @@ impl Dialog {
         let mut types = BTreeMap::new();
         let read = || texts.iter().map(|row| (*row).to_owned()).collect();
         let over = if says.is_empty() { read() } else { says.clone() };
+        let of_helper = || helper_asks(&over).unwrap_or_default();
+        let text = if text.is_empty() { of_helper() } else { text.to_owned() };
         if let Some((over, can_go)) = over_draft(over) {
             says = over;
             keys.retain(|key| key == "esc" || key == "enter" && can_go);
             types.extend(can_go.then(|| ("enter".to_owned(), vec!["ctrl+s".to_owned()])));
         }
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
-        let text = text.to_owned();
         let (only_back, page) = (cut, None);
         cx.card(Some(Card { picture, rows, says, text, keys, types, only_back, page }));
         self.told = Some(new);
@@ -112,6 +113,23 @@ impl Dialog {
             cx.card(None);
         }
     }
+}
+
+/// What a subagent asks for in its dialog, in a line for the lock screen: the title says that it is a
+/// subagent's.
+fn helper_asks(rows: &[String]) -> Option<String> {
+    let at = rows.iter().position(|row| row.contains(" · from the "))?;
+    let title = rows[at].split(" · from the ").next()?.trim();
+    let mut below = rows[at + 1..].iter().map(|row| row.trim()).filter(|row| !row.is_empty());
+    let is_rule = |row: &&str| row.starts_with('╌');
+    if !title.ends_with("command") {
+        return Some(format!("A subagent asks: {title}, {}", below.find(|row| !is_rule(row))?));
+    }
+    // The command stands between two rules, below what the model says that it does.
+    let mut command = below.skip_while(|row| !is_rule(row)).skip(1).take_while(|row| !is_rule(row));
+    let first = command.next()?;
+    let more = if command.next().is_some() { " …" } else { "" };
+    Some(format!("A subagent wants to run: {first}{more}"))
 }
 
 /// A dialog over a message that somebody has half typed at the desk. Claude Code adds every key to that
