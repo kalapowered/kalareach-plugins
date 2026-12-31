@@ -9,6 +9,13 @@ use serde_json::Value;
 
 /// More than this is no list to pick from on a phone.
 const MODELS: usize = 100;
+/// So many of the person's and the project's own commands are buttons, and so many of their skills.
+/// The message box takes "/name" for all of them.
+const OWN: usize = 200;
+/// The most of what one of them says about itself.
+const ABOUT: usize = 200;
+/// The commands of OpenCode itself that are buttons, with a name in words.
+const COMES_WITH_IT: [&str; 4] = ["review", "init", "goal", "automation"];
 
 /// What there is to pick from, as the server listed it.
 #[derive(Default)]
@@ -38,9 +45,13 @@ fn choice(id: &str, name: &str, detail: &str) -> Choice {
     Choice { id: id.into(), name: name.into(), detail: detail.into() }
 }
 
-/// Before the first message nothing says what OpenCode will use, unless a phone has picked it.
-fn chosen(mut command: PaletteCommand, value: Option<String>) -> PaletteCommand {
-    if let Does::Pick { now, .. } = &mut command.does {
+/// With what holds now in its name, as `called` it. Before the first message nothing says what
+/// OpenCode will use, unless a phone has picked it.
+fn chosen(mut command: PaletteCommand, called: &str, value: Option<String>) -> PaletteCommand {
+    if let Does::Pick { choices, now } = &mut command.does {
+        if let Some(held) = choices.iter().find(|choice| Some(&choice.id) == value.as_ref()) {
+            command.name = format!("{called}: {}", held.name);
+        }
         *now = value;
     }
     command
@@ -110,10 +121,14 @@ pub fn commands(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
     if now.quits {
         all.push(button("quit", "Quit", "/quit", "exit"));
     }
+    // `kr` leaves out what is too much, from the end. A project can bring thousands.
+    if !now.working {
+        all.extend(own(catalog));
+    }
     numbered(all)
 }
 
-/// What there is to do now, but for leaving.
+/// What there is to do now, but for leaving and for what the person or the project has added.
 fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
     let mut all = Vec::new();
     if now.working {
@@ -135,12 +150,13 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
     let choices = models(catalog, now.model);
     if !choices.is_empty() {
         let using = now.model.map(|(provider, id)| format!("{provider}/{id}"));
-        all.push(chosen(pick("model", "Model", "/models", "model", choices), using));
+        all.push(chosen(pick("model", "Model", "/models", "model", choices), "Model", using));
     }
     let choices = agents(catalog);
     if choices.len() > 1 {
         let using = Some(now.agent.to_owned()).filter(|agent| !agent.is_empty());
-        all.push(chosen(pick("agent", "Plan or build", "/agents", "plan", choices), using));
+        let command = pick("agent", "Plan or build", "/agents", "plan", choices);
+        all.push(chosen(command, "Mode", using));
     }
     if now.working {
         return all;
@@ -159,23 +175,31 @@ fn fitting(catalog: &Catalog, now: &Now) -> Vec<PaletteCommand> {
             "automation" => {
                 fill(&id, "Set an automation", &hint, "run", "What to do and when, or list")
             }
-            name => fill(&id, name, &hint, "run", command["description"].as_str().unwrap_or(name)),
+            _ => continue,
         });
     }
-    for skill in &catalog.skills {
+    all
+}
+
+/// The person's and the project's commands and skills.
+fn own(catalog: &Catalog) -> Vec<PaletteCommand> {
+    let commands = catalog.commands.iter().filter_map(|command| {
+        let name = command["name"].as_str().filter(|name| !COMES_WITH_IT.contains(name))?;
+        let about = line(command["description"].as_str().unwrap_or(name), ABOUT);
+        Some(fill(&format!("command/{name}"), name, &format!("/{name}"), "run", &about))
+    });
+    let mut all: Vec<PaletteCommand> = commands.take(OWN).collect();
+    let skills = catalog.skills.iter().filter_map(|skill| {
         // OpenCode's own are for the model to reach for, not for a person.
         let built_in = skill["path"].as_str().is_some_and(|path| {
             // Since OpenCode 2.7 they have an address of their own.
             ["/builtin/", "skill://"].iter().any(|start| path.starts_with(start))
         });
-        if let (false, Some(id), Some(name)) =
-            (built_in, skill["id"].as_str(), skill["name"].as_str())
-        {
-            let id = format!("skill/{id}");
-            let about = line(skill["description"].as_str().unwrap_or_default(), 80);
-            all.push(fill(&id, name, &about, "run", "What should it do?"));
-        }
-    }
+        let (id, name) = (skill["id"].as_str().filter(|_| !built_in)?, skill["name"].as_str()?);
+        let about = line(skill["description"].as_str().unwrap_or_default(), 80);
+        Some(fill(&format!("skill/{id}"), name, &about, "run", "What should it do?"))
+    });
+    all.extend(skills.take(OWN));
     all
 }
 
@@ -221,20 +245,22 @@ mod tests {
                 "compact",
                 "command/review",
                 "command/goal",
-                "command/ship",
-                "quit"
+                "quit",
+                "command/ship"
             ]
         );
         // What OpenCode comes with has a name in words; a person's own command has theirs.
         let all = commands(&catalog, &now);
         let called: Vec<&str> = all.iter().map(|command| command.name.as_str()).collect();
-        for name in ["Review changes", "Set a goal", "ship"] {
+        for name in ["Review changes", "Set a goal", "ship", "Model: M", "Mode: Plan"] {
             assert!(called.contains(&name), "{name}");
         }
         now.working = true;
         assert_eq!(ids(&now), ["stop", "model", "agent", "quit"]);
         // Before the first message.
-        (now.working, now.session) = (false, None);
+        (now.working, now.session, now.agent, now.model) = (false, None, "", None);
         assert_eq!(ids(&now)[..4], ["resume", "model", "agent", "command/review"]);
+        let all = commands(&catalog, &now);
+        assert_eq!((all[1].name.as_str(), all[2].name.as_str()), ("Model", "Plan or build"));
     }
 }
