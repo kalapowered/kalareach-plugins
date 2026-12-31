@@ -181,12 +181,9 @@ if not set -q __kr_marks
         set -l line (commandline)
         set -l at (commandline -C)
         # What stood there before a Stop may not be back yet.
-        if set -q __kr_wiping
-            set -e __kr_wiping
-            if test -n "$__kr_stood"
-                set line $__kr_stood
-                set at $__kr_stood_at
-            end
+        if set -q __kr_wiping; and test -n "$__kr_stood"
+            set line $__kr_stood
+            set at $__kr_stood_at
         end
         if test -n "$line"
             set -g __kr_saved $line
@@ -195,6 +192,13 @@ if not set -q __kr_marks
         __kr_away $line
         # Only vi keys type in a mode of that name.
         bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
+        # fish drops what it prints when a signal comes at that moment. The one after a Stop would hit
+        # the marks of the line that kr types now, so it comes first and says this.
+        if test "$__kr_wiping" = W
+            set __kr_wiping S
+            return
+        end
+        set -e __kr_wiping
         printf '\e]133;S;aid=%s\a' "$KR_SESSION"
     end
 
@@ -205,17 +209,24 @@ if not set -q __kr_marks
         __kr_away $__kr_stood
         bind -M insert '' >/dev/null 2>&1; and set fish_bind_mode insert
         # A Ctrl+C that came while fish was busy waits in it until the next signal. It would then drop
-        # what the person types by then, so that signal comes now. This one does nothing else.
-        set -g __kr_wiping 1
+        # what the person types by then, so that signal comes now. This one does nothing else. One is
+        # enough for all of these keys that came while fish was busy.
+        if set -q __kr_wiping
+            set __kr_wiping W
+            return
+        end
+        set -g __kr_wiping W
         command sh -c '(sleep 0.02; kill -URG $1) >/dev/null 2>&1 &' sh $fish_pid
     end
 
-    # That Ctrl+C can't take the line any more, and kr hears that the prompt is clean.
+    # That Ctrl+C can't take the line any more, and kr hears that the prompt is clean: `W`, or `S` where
+    # a line of its own comes next.
     function __kr_wiped --on-signal URG
         set -q __kr_wiping; or return 0
+        set -l says $__kr_wiping
         set -e __kr_wiping
-        test -z "$__kr_stood"; or __kr_back
-        printf '\e]133;W;aid=%s\a' "$KR_SESSION"
+        test "$says" = S; or test -z "$__kr_stood"; or __kr_back
+        printf '\e]133;%s;aid=%s\a' $says "$KR_SESSION"
     end
 
     for mode in default insert visual replace replace_one operator
