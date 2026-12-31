@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a tool is given, which is JSON, as lines that a person can read.
+//! What a tool is given or gives back, which is JSON, as lines that a person can read.
 
 use serde_json::Value;
 
@@ -11,6 +11,13 @@ pub fn lines(value: &Value) -> String {
     write(&mut out, value, 0);
     out.truncate(out.trim_end().len());
     out
+}
+
+/// The same for what a tool has printed, if that is JSON with fields.
+pub fn printed(text: &str) -> Option<String> {
+    let text = text.trim();
+    let value: Value = text.starts_with(['{', '[']).then(|| serde_json::from_str(text).ok())??;
+    Some(lines(&value))
 }
 
 fn write(out: &mut String, value: &Value, depth: usize) {
@@ -59,5 +66,8 @@ mod tests {
         let shown = "note: (empty)\noptions:\n  -\n    id: 1\n    name: Yes\n  - No\n\
                      question: Shall I?\n    folder: /safe\ntags: (empty)\nwait: true";
         assert_eq!(lines(&input), shown);
+        assert_eq!(printed("{\"success\":true}\n").as_deref(), Some("success: true"));
+        assert_eq!(printed("{ not JSON"), None);
+        assert_eq!(printed("All is well."), None);
     }
 }

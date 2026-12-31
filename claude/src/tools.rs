@@ -2,6 +2,7 @@
 
 //! Claude Code's tools in a person's words: a line for each, a diff for an edit.
 
+use crate::fields;
 use crate::text::file_name;
 use kr_plugin::api::diff;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, What};
@@ -75,6 +76,30 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
             Some((server, tool)) => (format!("{server}: {tool}"), String::new()),
             None => (in_words(name), String::new()),
         },
+    }
+}
+
+/// What opens with a tap on its row, where what the tool has printed is meant for Claude Code and
+/// not for a person.
+pub fn behind(name: &str, input: &Value, printed: &str) -> Option<String> {
+    let result = || fields::printed(printed);
+    match name {
+        // That it was sent is no news, that it wasn't is.
+        "SendMessage" => {
+            let message = input["message"].as_str().unwrap_or_default().to_owned();
+            let result: Option<Value> = serde_json::from_str(printed).ok();
+            Some(match result {
+                Some(result) if result["success"] == true => message,
+                _ => format!("{message}\n\n{printed}"),
+            })
+        }
+        "Monitor" => printed.starts_with("Monitor started").then(String::new),
+        _ if mcp(name).is_some() => {
+            let result = result().unwrap_or_else(|| printed.to_owned());
+            Some(format!("{}\n\n{result}", fields::lines(input)).trim().to_owned())
+        }
+        "Bash" | "PowerShell" | "Read" | "Grep" | "Glob" | "WebFetch" => None,
+        _ => result(),
     }
 }
 
@@ -229,10 +254,14 @@ mod tests {
         }
         let input = json!({ "to": "reviewer", "message": "All 12.\nGo on." });
         assert_eq!(title("SendMessage", &input).0, "Message to reviewer: All 12.");
+        let sent = r#"{"success":true,"message":"Message queued for delivery."}"#;
+        assert_eq!(behind("SendMessage", &input, sent).as_deref(), Some("All 12.\nGo on."));
+        let failed = behind("SendMessage", &input, "No agent is named reviewer.").unwrap();
+        assert_eq!(failed, "All 12.\nGo on.\n\nNo agent is named reviewer.");
     }
 
     #[test]
-    fn a_tool_is_shown_in_words() {
+    fn a_tool_is_shown_in_words_and_never_as_json() {
         let row = |name: &str, input: Value| title(name, &input).0;
         let stop = json!({ "task_id": "bfipgc4ty" });
         assert_eq!(row("TaskStop", stop), "Stop what runs in the background");
@@ -248,6 +277,18 @@ mod tests {
         assert_eq!(row("Workflow", json!({ "script": script })), "Workflow: find-flaky");
         let path = json!({ "scriptPath": "/w/audit.js" });
         assert_eq!(row("Workflow", path), "Workflow: audit.js");
+
+        let input = json!({ "status": "open" });
+        let shown = behind("mcp__shop__list_orders", &input, r#"{"orders":[{"id":7}]}"#);
+        assert_eq!(shown.as_deref(), Some("status: open\n\norders:\n  -\n    id: 7"));
+        let shown = behind("mcp__shop__list_orders", &json!({}), "None.");
+        assert_eq!(shown.as_deref(), Some("None."));
+        let stopped = behind("TaskStop", &json!({}), r#"{"message":"Stopped: sleep 102"}"#);
+        assert_eq!(stopped.as_deref(), Some("message: Stopped: sleep 102"));
+        let watches = "Monitor started (task b1, expires in 1m).";
+        assert_eq!(behind("Monitor", &json!({}), watches).as_deref(), Some(""));
+        assert_eq!(behind("Bash", &json!({}), "{\"a\":1}"), None);
+        assert_eq!(behind("Skill", &json!({}), "Launching skill: notes"), None);
     }
 
     #[test]
