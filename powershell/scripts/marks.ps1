@@ -3,6 +3,8 @@
 # shell is in (OSC 7), so that the phone can follow. Nothing that you see changes.
 
 if ($global:__kr) { return }
+# Windows PowerShell doesn't get into a folder with [ ] in its name when it starts, and is in its own.
+if ("$PWD" -eq $PSHOME) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }
 if (-not $function:PSConsoleHostReadLine) { Import-Module PSReadLine -ErrorAction Ignore }
 if (-not $function:PSConsoleHostReadLine) { return }
 

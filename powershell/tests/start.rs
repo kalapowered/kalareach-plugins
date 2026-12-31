@@ -8,10 +8,17 @@ use std::process::Command;
 
 /// What each PowerShell on this computer says to a script. Nothing of it may be an error.
 fn said(script: &str) -> Vec<String> {
+    said_in(Path::new("."), script)
+}
+
+fn said_in(folder: &Path, script: &str) -> Vec<String> {
     let mut all = Vec::new();
     for shell in ["pwsh", "powershell"] {
         let options = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"];
-        let Ok(ran) = Command::new(shell).args(options).arg(script).output() else { continue };
+        let Ok(ran) = Command::new(shell).args(options).arg(script).current_dir(folder).output()
+        else {
+            continue;
+        };
         let errors = String::from_utf8_lossy(&ran.stderr);
         assert!(errors.is_empty(), "{shell} says {errors} to {script}");
         all.push(String::from_utf8_lossy(&ran.stdout).trim().replace("\r\n", "\n"));
@@ -40,15 +47,21 @@ fn line(root: &str) -> String {
     }
 }
 
+/// One of our scripts, with something in place of its placeholders.
+fn filled(script: &str, into: &Path) -> PathBuf {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("scripts/{script}.ps1"));
+    let text = fs::read_to_string(file).unwrap();
+    let text = text.replace("{root}", "'a'").replace("{kr}", "'a'").replace("{bin}", "'a'");
+    let filled = into.join(format!("{script}.ps1"));
+    fs::write(&filled, text.replace("{hides}", "'a' 'B=c'")).unwrap();
+    filled
+}
+
 /// The placeholders are words, so a script with others in their place reads alike.
 #[test]
 fn powershell_can_read_our_scripts() {
     for script in ["join", "marks", "start", "window"] {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("scripts/{script}.ps1"));
-        let text = fs::read_to_string(file).unwrap();
-        let text = text.replace("{root}", "'a'").replace("{kr}", "'a'").replace("{bin}", "'a'");
-        let filled = folder("reads").join(format!("{script}.ps1"));
-        fs::write(&filled, text.replace("{hides}", "'a' 'B=c'")).unwrap();
+        let filled = filled(script, &folder("reads"));
         let read = format!(
             "$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, \
              [ref]$e); $e",
@@ -57,6 +70,18 @@ fn powershell_can_read_our_scripts() {
         assert!(said(&read).iter().all(String::is_empty), "{script}: {:?}", said(&read));
     }
     fs::remove_dir_all(folder("reads")).unwrap();
+}
+
+#[test]
+fn a_session_starts_in_a_folder_with_brackets() {
+    let folder = folder("starts [1]");
+    let marks = filled("marks", &folder);
+    let script = format!(". '{}'; $PWD.ProviderPath", marks.display());
+    for said in said_in(&folder, &script) {
+        // Windows may give one folder a short name and a long one.
+        assert_eq!(fs::canonicalize(&said).ok(), fs::canonicalize(&folder).ok(), "{said}");
+    }
+    fs::remove_dir_all(&folder).unwrap();
 }
 
 const FORBIDDEN: &str = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'";
