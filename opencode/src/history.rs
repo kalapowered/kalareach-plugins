@@ -137,11 +137,14 @@ impl Follow {
         let mut running = HashSet::new();
         let mut listed = Vec::new();
         for message in messages.iter().rev() {
-            let at = message["time"]["created"].as_u64().unwrap_or_else(now);
             if message["type"] == "assistant" && message["time"]["completed"].is_null() {
                 self.going_on(message, &mut running);
             }
-            listed.extend(items::message(message, &folder).into_iter().map(|shown| (shown, at)));
+            let rows = items::message(message, &folder).into_iter();
+            listed.extend(rows.map(|shown| {
+                let at = items::came(message, &shown.0);
+                (shown, at)
+            }));
         }
         let older = listed.len().saturating_sub(ROWS);
         listed.drain(..older);
@@ -153,7 +156,9 @@ impl Follow {
         let newest = newest_held(&listed, &held);
         if more && newest.is_none() {
             let text = "Older messages are only in Terminal.".to_owned();
-            self.cx.put(format!("older:{session}"), What::Note { text, bad: false });
+            // It stands above them, so it is no newer than the first.
+            let at = listed.first().map_or_else(now, |(_, at)| *at);
+            self.cx.put_at(format!("older:{session}"), What::Note { text, bad: false }, at);
         }
         for (number, ((id, what), at)) in listed.into_iter().enumerate() {
             if let What::Wrote { text, .. } = &what {

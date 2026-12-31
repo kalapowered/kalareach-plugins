@@ -5,6 +5,7 @@
 use crate::runs::deletes;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, What};
 use kr_plugin::text::{end_of, line, shown, start_of};
+use kr_plugin::time::now;
 use kr_plugin::{file_ref, path};
 use serde_json::Value;
 
@@ -327,21 +328,36 @@ fn call<'a>(row: &'a str, content: &'a Value) -> Tool<'a> {
     }
 }
 
-/// The whole output of a row: of one of the calls of this message, or of the command that it is.
-pub fn whole(message: &Value, row: &str) -> Option<String> {
-    let Some((_, id)) = row.split_once(':') else {
-        return message["output"]["output"].as_str().map(|text| shown(text).into_owned());
-    };
+/// The call of this message that a row shows, and which of its files.
+fn called<'a>(message: &'a Value, row: &str) -> Option<(&'a Value, usize)> {
+    let (_, id) = row.split_once(':')?;
     let calls = message["content"].as_array()?;
     let called = |id: &str| calls.iter().find(|one| one["type"] == "tool" && one["id"] == id);
     // The files of one call after the first have their number behind its id.
-    let (content, number) = match called(id) {
-        Some(content) => (content, 0),
-        None => {
-            let (id, number) = id.rsplit_once(':')?;
-            (called(id)?, number.parse().ok()?)
-        }
-    };
+    called(id).map(|content| (content, 0)).or_else(|| {
+        let (id, number) = id.rsplit_once(':')?;
+        Some((called(id)?, number.parse().ok()?))
+    })
+}
+
+/// When a row of a message that is read came to be as it is: a call and a command when they ended,
+/// one that still runs when it began, and anything else with its message.
+pub fn came(message: &Value, row: &str) -> u64 {
+    let time = &message["time"];
+    let call = called(message, row).map(|(content, _)| &content["time"]);
+    let ends = call.or_else(|| (message["type"] == "shell").then_some(time));
+    ends.and_then(|time| time["completed"].as_u64())
+        .or_else(|| call.and_then(|time| time["ran"].as_u64().or_else(|| time["created"].as_u64())))
+        .or_else(|| time["created"].as_u64())
+        .unwrap_or_else(now)
+}
+
+/// The whole output of a row: of one of the calls of this message, or of the command that it is.
+pub fn whole(message: &Value, row: &str) -> Option<String> {
+    if !row.contains(':') {
+        return message["output"]["output"].as_str().map(|text| shown(text).into_owned());
+    }
+    let (content, number) = called(message, row)?;
     let call = call(row, content);
     let file = &call.metadata["files"][number];
     let text = match call.status == "completed" && file["status"] == "deleted" {
@@ -395,6 +411,25 @@ fn assistant(id: &str, message: &Value, folder: &str) -> Vec<Shown> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_row_that_is_read_back_has_the_time_of_what_it_shows() {
+        let _kr = crate::begun();
+        let call = |id: &str, time: Value| json!({ "type": "tool", "id": id, "name": "shell", "time": time });
+        let message = json!({ "id": "msg_1", "type": "assistant", "time": { "created": 5, "completed": 90 },
+            "content": [
+                { "type": "text", "text": "I look." },
+                call("ended", json!({ "created": 10, "ran": 20, "completed": 40 })),
+                call("runs", json!({ "created": 50, "ran": 60 })),
+                call("bare", Value::Null),
+            ] });
+        let came = |row: &str| came(&message, row);
+        assert_eq!([came("msg_1:t0"), came("msg_1:ended"), came("msg_1:ended:1")], [5, 40, 40]);
+        assert_eq!([came("msg_1:runs"), came("msg_1:bare")], [60, 5]);
+        let typed =
+            json!({ "id": "msg_2", "type": "shell", "time": { "created": 5, "completed": 9 } });
+        assert_eq!(super::came(&typed, "msg_2"), 9);
+    }
 
     /// The shapes that OpenCode 2.0.11 gave for a command, an edit and a reply.
     #[test]
