@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Builds the plugins that are code, each as <folder>/<id>.wasm.
 #
-#   plugins/build.sh <folder>
+#   ./build.sh <folder>
 #
 # On computers of one kind the same sources give the same bytes, wherever they lie and whoever builds
 # them. So anybody can check that a module which KalaReach downloads was built from these.
 set -eu
 [ $# = 1 ] || {
-    echo "usage: plugins/build.sh <folder>" >&2
+    echo "usage: ./build.sh <folder>" >&2
     exit 2
 }
 mkdir -p "$1"

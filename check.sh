@@ -3,7 +3,7 @@
 # What a change of the plugins has to pass: the format, the lints, what a module can't have
 # (clippy.toml), and the tests.
 #
-#   plugins/check.sh
+#   ./check.sh
 set -eu
 cd "$(dirname "$0")"
 cargo fmt --all --check
