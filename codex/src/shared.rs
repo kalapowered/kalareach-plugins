@@ -17,7 +17,7 @@ const ANSWER: Duration = Duration::from_secs(15);
 /// How long the screen may take to open another conversation when it was asked to.
 const SWITCH: Duration = Duration::from_secs(10);
 /// How many long outputs are kept for a phone that asks for the whole of one.
-const OUTPUTS: usize = 100;
+pub const OUTPUTS: usize = 100;
 
 pub struct Shared {
     pub cx: Cx,

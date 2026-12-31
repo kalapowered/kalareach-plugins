@@ -7,7 +7,7 @@ use crate::files;
 use crate::follow::{Follow, News};
 use crate::items;
 use crate::queue;
-use crate::shared::{Refused, Shared};
+use crate::shared::{OUTPUTS, Refused, Shared};
 use kr_plugin::api::Made;
 use kr_plugin::api::talk::What;
 use kr_plugin::file_ref;
@@ -20,12 +20,15 @@ use std::ops::Range;
 const HISTORY: usize = 1000;
 /// How many rows they may be: one can be a row for each of many files, and `kr` takes some thousand.
 const ROWS: usize = 800;
-/// How long the reading of them may take. What has come by then is shown.
+/// How long the server may take to give the last of them.
 const READING: Duration = Duration::from_secs(10);
+/// No older ones are asked for after this. All that the server says in the meantime waits, and it can
+/// be a question to the person.
+const ENOUGH: Duration = Duration::from_secs(4);
 /// The most items that the server gives at once.
 pub const PAGE: usize = 100;
 /// How long the files of old turns may be looked for.
-const LOOKING: Duration = Duration::from_secs(5);
+const LOOKING: Duration = Duration::from_secs(2);
 
 /// What was read of a conversation.
 pub struct History {
@@ -50,6 +53,8 @@ pub struct Listed {
     /// When the item itself began. An older conversation keeps only the times of its turns.
     began: Option<u64>,
     pub item: Value,
+    /// What the conversation shows of it, once it is drawn.
+    rows: Vec<(String, What)>,
 }
 
 impl Listed {
@@ -60,6 +65,7 @@ impl Listed {
             till: entry["completedAtMs"].as_u64(),
             began: entry["startedAtMs"].as_u64(),
             item: entry["item"].take(),
+            rows: Vec::new(),
         }
     }
 }
@@ -87,7 +93,7 @@ impl Follow {
             let queue =
                 queue.map(|queue| (ours, queue.into_iter().map(|(message, _)| message).collect()));
             // A conversation that nothing was said in yet has no history to give.
-            let read = history(&shared, &thread).await;
+            let read = history(&shared, &thread, &folder).await;
             // Not knowing what is in it, nobody can say of a message that it isn't.
             let queue = queue.filter(|_| read.is_ok());
             let silent = matches!(read, Err(Refused::Unheard));
@@ -103,7 +109,7 @@ impl Follow {
         if self.thread.as_deref() != Some(&thread) {
             return;
         }
-        let first = self.first_that_fits(&listed);
+        let first = first_that_fits(&listed);
         if first > 0 {
             more = true;
             listed.drain(..first);
@@ -113,7 +119,8 @@ impl Follow {
             }
         }
         let oldest = listed.iter().find_map(|listed| listed.at);
-        let items: Vec<Value> = listed.into_iter().map(|listed| listed.item).collect();
+        let (items, mut rows): (Vec<Value>, Vec<_>) =
+            listed.into_iter().map(|listed| (listed.item, listed.rows)).unzip();
         if !items.is_empty() {
             self.goes_on();
         }
@@ -135,7 +142,8 @@ impl Follow {
         }
         // The files of turns that the conversation doesn't hold yet. Those it holds keep the ones
         // that were listed when they happened.
-        let held: Vec<bool> = items.iter().map(|item| self.holds(item)).collect();
+        let both = items.iter().zip(&rows);
+        let held: Vec<bool> = both.map(|(item, rows)| self.holds(item, rows)).collect();
         // The conversation may be there already, or its newest part: from before a restart or an
         // update. What is older than that and isn't there would be added after the newest, so it
         // stays out.
@@ -159,9 +167,8 @@ impl Follow {
         for (at, item) in items.iter().enumerate() {
             if held[at] || !older(at) {
                 self.catches_up(item, held[at]);
-                let done = item["status"] != "inProgress";
-                self.show(item, done);
-                if !done {
+                self.puts(item, std::mem::take(&mut rows[at]));
+                if !done(item) {
                     self.keep_going(item.clone());
                 }
             } else {
@@ -186,18 +193,6 @@ impl Follow {
         self.publish();
     }
 
-    /// From which item on they all have room: one can be a row for each of many files.
-    fn first_that_fits(&self, listed: &[Listed]) -> usize {
-        let mut room = ROWS;
-        let too_many = |listed: &Listed| {
-            let rows = items::shown(&listed.item, true, &self.folder).len();
-            let full = rows > room;
-            room = room.saturating_sub(rows);
-            full
-        };
-        listed.iter().rposition(too_many).map_or(0, |at| at + 1)
-    }
-
     /// Something that was said while we were away can answer what still waits on the phones, and a
     /// plan that the turn has made is asked about at its end. `held`: the conversation had it, so it
     /// was said before what waits.
@@ -218,15 +213,42 @@ impl Follow {
     }
 
     /// Whether the conversation has this item of Codex's.
-    fn holds(&self, item: &Value) -> bool {
+    fn holds(&self, item: &Value, rows: &[(String, What)]) -> bool {
         match item["clientId"].as_str().filter(|id| id.starts_with("kr-")) {
             Some(ours) => self.cx.has(ours),
-            None => {
-                let shown = items::shown(item, true, &self.folder);
-                shown.iter().any(|(id, _)| self.cx.has(id))
+            None => rows.iter().any(|(id, _)| self.cx.has(id)),
+        }
+    }
+}
+
+fn done(item: &Value) -> bool {
+    item["status"] != "inProgress"
+}
+
+/// Makes the rows of items, and lets go of the outputs that nobody could ask for afterwards: all of
+/// a long conversation's would fill our memory. `outputs`: how many more are kept.
+fn draw<'a>(newest_first: impl Iterator<Item = &'a mut Listed>, folder: &str, outputs: &mut usize) {
+    for Listed { item, rows, .. } in newest_first {
+        let done = done(item);
+        *rows = items::shown(item, done, folder);
+        if done && item["aggregatedOutput"].is_string() {
+            match outputs.checked_sub(1) {
+                Some(left) => *outputs = left,
+                None => item["aggregatedOutput"] = Value::Null,
             }
         }
     }
+}
+
+/// From which item on they all have room: one can be a row for each of many files.
+fn first_that_fits(listed: &[Listed]) -> usize {
+    let mut room = ROWS;
+    let too_many = |listed: &Listed| {
+        let full = listed.rows.len() > room;
+        room = room.saturating_sub(listed.rows.len());
+        full
+    };
+    listed.iter().rposition(too_many).map_or(0, |at| at + 1)
 }
 
 /// What was done in one turn, oldest first.
@@ -247,12 +269,18 @@ fn made_of(items: &[Listed], folder: &str) -> Made {
 
 /// The last items of a conversation, oldest first, and whether there are more before them. Or why
 /// none could be read.
-async fn history(shared: &Shared, thread: &str) -> Result<(Vec<Listed>, bool), Refused> {
-    let until = Instant::now() + READING;
+async fn history(
+    shared: &Shared,
+    thread: &str,
+    folder: &str,
+) -> Result<(Vec<Listed>, bool), Refused> {
+    let began = Instant::now();
+    let until = began + READING;
     let read = async |method: &str, params: Value| {
         let read = timeout_at(until, shared.read(method, params)).await;
         read.unwrap_or(Err(Refused::Unheard))
     };
+    let mut outputs = OUTPUTS;
     let mut items = Vec::new();
     let mut cursor = Value::Null;
     let mut none = None;
@@ -271,9 +299,11 @@ async fn history(shared: &Shared, thread: &str) -> Result<(Vec<Listed>, bool), R
             }
         };
         let page = listed["data"].as_array_mut().into_iter().flatten();
-        items.extend(page.map(Listed::of));
+        let mut page: Vec<Listed> = page.map(Listed::of).collect();
+        draw(page.iter_mut(), folder, &mut outputs);
+        items.append(&mut page);
         cursor = listed["nextCursor"].take();
-        if cursor.is_null() {
+        if cursor.is_null() || began.elapsed() > ENOUGH {
             break;
         }
     }
@@ -293,6 +323,7 @@ async fn history(shared: &Shared, thread: &str) -> Result<(Vec<Listed>, bool), R
                 items = of_turns(turns.unwrap_or_default());
                 more = items.len() > HISTORY;
                 items.drain(..items.len().saturating_sub(HISTORY));
+                draw(items.iter_mut().rev(), folder, &mut outputs);
                 none = None;
             }
             Err(Refused::Unheard) => none = Some(Refused::Unheard),
@@ -318,7 +349,8 @@ fn of_turns(mut turns: Vec<Value>) -> Vec<Listed> {
         let at = turn["startedAt"].as_u64().map(|seconds| seconds * 1000);
         let till = turn["completedAt"].as_u64().map(|seconds| seconds * 1000);
         let list = turn["items"].as_array_mut().into_iter().flat_map(std::mem::take);
-        items.extend(list.map(|item| Listed { turn: id.clone(), at, till, began: None, item }));
+        let listed = |item| Listed { turn: id.clone(), at, till, began: None, item, rows: vec![] };
+        items.extend(list.map(listed));
     }
     items
 }

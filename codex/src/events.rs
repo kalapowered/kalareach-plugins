@@ -184,12 +184,18 @@ impl Follow {
     }
 
     pub fn show(&mut self, item: &Value, done: bool) {
+        let rows = items::shown(item, done, &self.folder);
+        self.puts(item, rows);
+    }
+
+    /// The same with its rows, which are much work for a long output.
+    pub fn puts(&mut self, item: &Value, rows: Vec<(String, What)>) {
         self.reviews(item);
         // What the reviewer was told to do, which the person didn't say.
         if self.reviewing && item["type"] == "userMessage" || self.takes(item) {
             return;
         }
-        for (id, what) in items::shown(item, done, &self.folder) {
+        for (id, what) in rows {
             // A message of ours keeps the id that it had while it waited in the queue.
             let id = ours(item).map_or(id, str::to_owned);
             if let What::Ran(Ran { more: true, .. }) = what

@@ -8,20 +8,32 @@ use kr_plugin::text::end_of;
 /// How much of an output a row carries. The rest is one tap away.
 const LINES: usize = 40;
 const BYTES: usize = 6000;
-/// So much of the end is looked at. All of an output is up to 256 KB, and this is asked for again
-/// each time that more of it comes.
-const LOOKED_AT: usize = 32 * 1024;
+/// So much of the end is looked at, the second only where the first gives too little: a line can be
+/// written over many times. All of an output is up to 256 KB, this is asked for again each time that
+/// more of it comes, and an old conversation has hundreds of them.
+const LOOKED_AT: [usize; 2] = [8 * 1024, 32 * 1024];
 
 /// The last lines of an output, and whether there is more before them.
 pub fn end(raw: &str) -> (String, bool) {
-    let mut from = raw.ceil_char_boundary(raw.len().saturating_sub(LOOKED_AT));
+    let [first, most] = LOOKED_AT;
+    let (output, more, full) = end_within(raw, first);
+    if full || raw.len() <= first {
+        return (output, more);
+    }
+    let (output, more, _) = end_within(raw, most);
+    (output, more)
+}
+
+/// The same from so many bytes of it, and whether they gave as much as a row carries.
+fn end_within(raw: &str, bytes: usize) -> (String, bool, bool) {
+    let mut from = raw.ceil_char_boundary(raw.len().saturating_sub(bytes));
     if from > 0 {
         // From where something begins at the left.
         from += raw[from..].find(['\n', '\r']).map_or(0, |at| at + 1);
     }
     let settled = settled(&raw[from..]);
-    let (end, more) = end_of(&settled, BYTES, LINES);
-    (end.to_owned(), more || from > 0)
+    let (end, full) = end_of(&settled, BYTES, LINES);
+    (end.to_owned(), full || from > 0, full)
 }
 
 /// No line that a person reads is longer, and a cursor sent far to the right would fill our memory.
@@ -87,6 +99,8 @@ impl Look {
 
 /// Codex takes output from pipes, where a new line begins at the left without being told.
 fn settled(raw: &str) -> String {
+    // Most of what comes from a terminal has nothing but its line ends.
+    let raw = &*raw.replace("\r\n", "\n");
     if !raw.contains(['\r', '\x1b', '\x08']) {
         return raw.to_owned();
     }
