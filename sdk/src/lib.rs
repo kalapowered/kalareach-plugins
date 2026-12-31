@@ -35,6 +35,7 @@ pub mod log;
 pub mod module;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
+pub mod page;
 pub mod path;
 mod plugin;
 pub mod process;

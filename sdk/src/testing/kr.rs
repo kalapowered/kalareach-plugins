@@ -1268,7 +1268,13 @@ impl Kr {
             }
             Want::Card { card } => {
                 if let Some(card) = &card {
-                    assert!(card.says.len() <= card.rows.len(), "more words than rows: {card:?}");
+                    let shows = ["esc", "left", "right", "pageup", "pagedown"];
+                    let page = card.page.is_some();
+                    assert!(page || card.says.len() <= card.rows.len(), "too many words: {card:?}");
+                    assert!(
+                        !page || card.keys.iter().all(|key| shows.contains(&key.as_str())),
+                        "a page takes no such key: {card:?}"
+                    );
                     self.card_rows = self.rows(&card.rows);
                 }
                 self.card = card;
