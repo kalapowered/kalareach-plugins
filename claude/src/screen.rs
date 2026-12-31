@@ -195,9 +195,9 @@ fn packed_each(rows: &[&String]) -> String {
 /// The rows below the question about a folder or a repository: first those with its path, and then
 /// all others.
 fn trusted(rows: &[String]) -> Option<(Vec<&str>, Vec<&str>)> {
-    let asks = |row: &String| {
-        ["trustthisfolder?", "trustthisrepository?"].contains(&packed_each(&[row]).as_str())
-    };
+    // In older versions the path comes before the question itself.
+    let begins = ["trustthisfolder?", "trustthisrepository?", "accessingworkspace:"];
+    let asks = |row: &String| begins.contains(&packed_each(&[row]).as_str());
     // A path that is broken over two rows has a bar in front of each.
     let below = rows[rows.iter().rposition(asks)? + 1..].iter();
     let below = below.map(|row| row.trim().trim_start_matches(['│', ' ']));
@@ -212,10 +212,21 @@ fn trusted(rows: &[String]) -> Option<(Vec<&str>, Vec<&str>)> {
 pub fn trust_facts(rows: &[String]) -> String {
     let Some((_, rows)) = trusted(rows) else { return String::new() };
     let parts = rows.split(|row| row.is_empty()).filter(|part| !part.is_empty());
-    let parts = parts.take_while(|part| !part[0].trim_start_matches(['❯', ' ']).starts_with("No,"));
+    // "❯ No, exit", and in older versions "❯ 1. Yes, I trust this folder".
+    let answer = |row: &str| {
+        let row = row.trim_start_matches(|c: char| "❯ .".contains(c) || c.is_ascii_digit());
+        row.starts_with("No,") || row.starts_with("Yes,")
+    };
+    let parts = parts.take_while(|part| !answer(part[0]));
     let said = parts.map(|part| part.join(" "));
     said.fold(String::new(), |all, part| {
         let part = part.split(" Learn more").next().unwrap_or_default();
+        let part = part.split("Security guide").next().unwrap_or_default().trim();
+        // The question once more, in many words.
+        if part.is_empty() || part.starts_with("Quick safety check:") {
+            return all;
+        }
+        let part = part.trim_start_matches("⚠ ").replace(" ⚠ ", ". ");
         let end = if part.ends_with('.') { "" } else { "." };
         format!("{all} {part}{end}")
     })
@@ -972,6 +983,31 @@ mod tests {
              without asking."
         );
         assert_eq!(trust_facts(&rows("Trust this folder?\n\n/tmp/x\n\n\u{276f} No, exit")), "");
+        // As 2.1.352 asks it, and 2.1.200.
+        let before = |facts: &str, answers: &str| {
+            rows(&format!(
+                "{}\n Accessing workspace:\n\n /tmp/x\n\n Quick safety check: Is this a project you \
+                 created or one you trust?\n If not, take a moment to review it first.\n\n Claude \
+                 Code'll be able to read files here.\n\n{facts}\n\n{answers}\n\n Enter to confirm \u{b7} \
+                 Esc to cancel",
+                "─".repeat(100),
+            ))
+        };
+        let warns = before(
+            " \u{26a0} This folder configures hooks, declared in\n .claude/settings.json\n \u{26a0} This \
+             folder adds skills or plugins\n\n Files here can run code and change settings without \
+             asking.\n Security guide: https://x.y",
+            " \u{276f} No, exit\n   Yes, I trust this folder",
+        );
+        assert_eq!(
+            trust_facts(&warns),
+            " Claude Code'll be able to read files here. This folder configures hooks, declared in \
+             .claude/settings.json. This folder adds skills or plugins. Files here can run code and \
+             change settings without asking."
+        );
+        let older =
+            before(" Security guide", " \u{276f} 1. Yes, I trust this folder\n   2. No, exit");
+        assert_eq!(trust_facts(&older), " Claude Code'll be able to read files here.");
         let all = rows(
             " Trust this repository?\n\n /home/sam/projects/sh\n op\n\n Files here can run code without \
              asking. Learn more\n\n \u{276f} No, exit\n   Yes, I trust this repository\n\n \
