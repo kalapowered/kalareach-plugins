@@ -877,7 +877,11 @@ impl Reading {
         if agent.is_some_and(|(_, how)| how.contains("waiting on its own")) {
             return;
         }
+        // The Claude Code before this one ended with it. It didn't fail, and nobody knows when that
+        // was. There is one word for several of them, which has only their numbers.
+        let left = summary.contains("didn't finish before the previous session ended");
         let (state, how) = match between(text, "<status>", "</status>") {
+            Some(_) if left => (RunState::Stopped, "stopped"),
             Some("completed") => (RunState::Good, "finished"),
             Some("failed") => (RunState::Failed, "failed"),
             Some("killed" | "stopped") => (RunState::Stopped, "stopped"),
@@ -885,7 +889,8 @@ impl Reading {
         };
         // Its report may have come as a message just before.
         let handed_back = self.handed_back.remove(number);
-        if let Some((task, _)) = agent.filter(|_| !handed_back || state != RunState::Good) {
+        let told = left || handed_back && state == RunState::Good;
+        if let Some((task, _)) = agent.filter(|_| !told) {
             let result = text.split_once("<result>").and_then(|(_, rest)| {
                 rest.rsplit_once("</result>").map(|(result, _)| without_notice(result.trim()))
             });
@@ -899,10 +904,28 @@ impl Reading {
             }
             out.push(entry(id, at, what));
         }
-        let Some(id) = between(text, "<tool-use-id>", "</tool-use-id>") else { return };
+        let calls: Vec<String> = match between(text, "<tool-use-id>", "</tool-use-id>") {
+            Some(id) => vec![id.to_owned()],
+            None => {
+                let head = text.split("<summary>").next().unwrap_or_default();
+                let numbers = head.split("<task-id>").skip(1);
+                let numbers = numbers.filter_map(|rest| rest.split("</task-id>").next());
+                let has = |number: &str| {
+                    let is_it = |(_, call): &(&String, &Call)| call.number == number;
+                    self.background.iter().find(is_it).map(|(id, _)| id.clone())
+                };
+                numbers.filter_map(has).collect()
+            }
+        };
         let code = summary.rsplit_once("(exit code ").and_then(|(_, rest)| rest.split_once(')'));
         let exit = code.and_then(|(code, _)| code.parse().ok());
-        out.extend(self.over(id, at, state, exit));
+        for id in calls {
+            let mut row = self.over(&id, at, state, exit);
+            if let Some(Entry { what: What::Ran(ran), .. }) = row.as_mut().filter(|_| left) {
+                ran.took = None;
+            }
+            out.extend(row);
+        }
     }
 
     /// The row of a call whose work in the background has come to its end.
@@ -1291,6 +1314,74 @@ mod tests {
         let again = "<task-notification>\n<summary>Agent \"Review the shop\" is working again: \
                      another agent sent it a message</summary>\n</task-notification>";
         assert!(shown(given(again.to_owned())).is_empty());
+    }
+
+    /// Somebody ends Claude Code and all that works in it, and comes back to the conversation.
+    #[test]
+    fn what_worked_when_claude_code_ended_does_not_run_on_after_a_resume() {
+        let mut reading = Reading::default();
+        let mut shown = |record: Value| {
+            let entries = reading.line(0, &record.to_string());
+            let rows = entries.into_iter().map(|entry| match entry.what {
+                What::Ran(ran) => (entry.id, ran.title, ran.state, ran.took),
+                other => panic!("{other:?}"),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let mut begins = |id: &str, number: &str, name: &str, input: Value| {
+            let uses = json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+            shown(json!({ "type": "assistant", "uuid": "c", "message": { "content": [uses] } }));
+            let given = json!({ "type": "tool_result", "tool_use_id": id, "content": "Started." });
+            let key = if name == "Agent" { "agentId" } else { "backgroundTaskId" };
+            let mut started = json!({ "type": "user", "uuid": "r",
+                "message": { "content": [given] }, "toolUseResult": { "stdout": "" } });
+            if name == "Agent" {
+                started["toolUseResult"]["status"] = "async_launched".into();
+            }
+            started["toolUseResult"][key] = number.into();
+            shown(started)
+        };
+        let agent = |task: &str| json!({ "description": task, "prompt": task });
+        for (id, number, task) in [
+            ("t1", "a1", "Pine"),
+            ("t2", "a2", "Larch"),
+            ("t3", "a3", "Cedar"),
+            ("t5", "a5", "Oak"),
+        ] {
+            let row = begins(id, number, "Agent", agent(task));
+            assert_eq!(row[0].2, RunState::Running, "{row:?}");
+        }
+        let watches = json!({ "command": "tail -f log", "description": "Watch the log" });
+        assert_eq!(begins("t4", "b1", "Bash", watches)[0].2, RunState::Running);
+        let note = |ids: &[&str], status: &str, call: &str, summary: &str| {
+            let ids: String = ids.iter().map(|id| format!("<task-id>{id}</task-id>\n")).collect();
+            json!({ "type": "user", "uuid": "n", "queueTranscriptOnly": true,
+                "origin": { "kind": "task-notification" }, "message": { "content": format!(
+                    "<task-notification>\n{ids}{call}<status>{status}</status>\n\
+                     <summary>{summary}</summary>\n</task-notification>") } })
+        };
+        let mut ends = |ids: &[&str], status: &str, call: &str, summary: &str| {
+            let rows = shown(note(ids, status, call, summary)).into_iter();
+            rows.map(|(id, _, state, took)| (id, state, took.is_some())).collect::<Vec<_>>()
+        };
+        let row = |id: &str, state: RunState, took: bool| (id.to_owned(), state, took);
+        // Two have ended before, and one of them told nobody.
+        let (good, stopped) = (RunState::Good, RunState::Stopped);
+        let call = "<tool-use-id>t2</tool-use-id>\n";
+        let done = ends(&["a2"], "completed", call, "Agent \"Larch\" finished");
+        assert_eq!(done, [row("n", good, false), row("t2", good, true)]);
+        let late = "Agent \"Oak\" finished before the previous session ended, but its result was \
+                    never reported";
+        let done = ends(&["a5"], "completed", "", late);
+        assert_eq!(done, [row("n", good, false), row("t5", good, true)]);
+        // One word for several, and one for each of the others.
+        let summary = "3 tasks didn't finish before the previous session ended: \"Pine\" (a1), \
+                       \"Larch\" (a2), \"Watch the log\" (b1).";
+        let all = [row("t1", stopped, false), row("t4", stopped, false)];
+        assert_eq!(ends(&["a1", "a2", "b1", "a9"], "failed", "", summary), all);
+        assert_eq!(ends(&["a1", "a2", "b1", "a9"], "stopped", "", summary), []);
+        let summary = "Agent \"Cedar\" didn't finish before the previous session ended";
+        assert_eq!(ends(&["a3"], "failed", "", summary), [row("t3", stopped, false)]);
     }
 
     #[test]
