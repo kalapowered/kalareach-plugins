@@ -5,9 +5,10 @@
 mod support;
 
 use kr_plugin::api::talk::{Answer, AskWhat, SessionState, What};
-use kr_plugin::api::Did;
+use kr_plugin::api::{Did, Row};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
+use serde_json::json;
 use support::Scene;
 
 fn card(scene: &Scene) -> String {
@@ -112,4 +113,31 @@ fn one_without_hooks_is_said_to_be_so_within_half_a_minute() {
         matches!(told[..], [one] if one.starts_with("This Claude Code shows only")),
         "{told:?}"
     );
+}
+
+/// Its screen stays as it was until it has ended, and that may take a while.
+#[test]
+fn leaving_slowly_counts_as_sent() {
+    let rule = "─".repeat(100);
+    let shows = |words: &str| format!("{rule}\n❯ {words}\n{rule}\n");
+    let typed = format!("{}  ❯ /exit      Exit the CLI", shows("/exit"));
+    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+        .on_run(|_, _| (Vec::new(), 1))
+        .on_type(move |screen, bytes| {
+            if bytes != b"\r" {
+                let rows = (0..).zip(typed.lines());
+                let row = |text: &str| Row { text: text.to_owned(), ..Row::default() };
+                screen.rows = rows.map(|(at, text)| (at, row(text))).collect();
+            }
+        })
+        .start();
+    kr.draw(&format!("{}  ⏸ manual mode on", shows("")));
+    kr.hook_tells("SessionStart", &json!({ "cwd": "/work", "source": "startup" }));
+    kr.pass(Duration::from_secs(2));
+    let wish = kr.say("/exit");
+    kr.pass(Duration::from_secs(9));
+    assert!(kr.did(wish).is_none(), "{:?}", kr.did(wish));
+    assert_eq!(kr.all_typed().matches('\r').count(), 1, "{:?}", kr.all_typed());
+    kr.end();
+    assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
 }
