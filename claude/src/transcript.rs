@@ -783,7 +783,7 @@ impl Reading {
     }
 
     /// What a tool does, with what an agent or a command is for in place of its number.
-    fn title(&self, name: &str, input: &Value) -> (String, String) {
+    pub fn title(&self, name: &str, input: &Value) -> (String, String) {
         let key = match name {
             "SendMessage" => "to",
             "TaskStop" => "task_id",

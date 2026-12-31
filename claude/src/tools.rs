@@ -94,6 +94,11 @@ pub fn behind(name: &str, input: &Value, printed: &str) -> Option<String> {
             })
         }
         "Monitor" => printed.starts_with("Monitor started").then(String::new),
+        // Its number and its kind say nothing to a person, and its message has the number too.
+        "TaskStop" => {
+            let result: Value = serde_json::from_str(printed).ok()?;
+            Some(format!("Stopped: {}", result["command"].as_str()?))
+        }
         _ if mcp(name).is_some() => {
             let result = result().unwrap_or_else(|| printed.to_owned());
             Some(format!("{}\n\n{result}", fields::lines(input)).trim().to_owned())
@@ -260,6 +265,9 @@ mod tests {
         assert_eq!(failed, "All 12.\nGo on.\n\nNo agent is named reviewer.");
     }
 
+    /// What Claude Code 2.1.358 gives back.
+    const STOPPED: &str = r#"{"message":"Successfully stopped task: bfipgc4ty (sleep 102)","task_id":"bfipgc4ty","task_type":"local_bash","command":"sleep 102"}"#;
+
     #[test]
     fn a_tool_is_shown_in_words_and_never_as_json() {
         let row = |name: &str, input: Value| title(name, &input).0;
@@ -283,8 +291,8 @@ mod tests {
         assert_eq!(shown.as_deref(), Some("status: open\n\norders:\n  -\n    id: 7"));
         let shown = behind("mcp__shop__list_orders", &json!({}), "None.");
         assert_eq!(shown.as_deref(), Some("None."));
-        let stopped = behind("TaskStop", &json!({}), r#"{"message":"Stopped: sleep 102"}"#);
-        assert_eq!(stopped.as_deref(), Some("message: Stopped: sleep 102"));
+        let stopped = behind("TaskStop", &json!({}), STOPPED);
+        assert_eq!(stopped.as_deref(), Some("Stopped: sleep 102"));
         let watches = "Monitor started (task b1, expires in 1m).";
         assert_eq!(behind("Monitor", &json!({}), watches).as_deref(), Some(""));
         assert_eq!(behind("Bash", &json!({}), "{\"a\":1}"), None);

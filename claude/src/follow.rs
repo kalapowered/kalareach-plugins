@@ -939,7 +939,7 @@ impl Follow {
                     self.began.insert(call.to_owned(), hook.about.since);
                 }
                 if self.working.is_some() && !tools::hidden(&tool) {
-                    self.cx.line(tools::title(&tool, &event["tool_input"]).0);
+                    self.cx.line(self.reading.title(&tool, &event["tool_input"]).0);
                 }
             }
             "PostToolUse" | "PostToolUseFailure" => {
