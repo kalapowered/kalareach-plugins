@@ -1151,7 +1151,9 @@ impl Follow {
 
     /// The turn is over, and its files get their cards.
     fn puts_cards(&mut self) {
-        if let Some(made) = self.made.take() {
+        if let Some(mut made) = self.made.take() {
+            let printed = printed_in_background(&made);
+            made.shown.extend(printed);
             let cx = self.cx.clone();
             self.cards = Some(spawn(async move { cx.made(made).await }));
             self.over = now();
@@ -2242,6 +2244,17 @@ fn files_of_turn(event: &Value, since: u64) -> Made {
     Made { folder, since, ..Made::default() }
 }
 
+/// The files that Claude Code itself keeps of what commands in the background print. Claude reads and
+/// names them, and nobody else wants to open them.
+fn printed_in_background(made: &Made) -> Vec<String> {
+    let texts = made.ran.iter().map(|ran| ran.command.as_str()).chain([made.reply.as_str()]);
+    let apart = |sign: char| sign.is_whitespace() || "`'\"()[]<>|;&=,".contains(sign);
+    let is_one = |word: &&str| {
+        word.ends_with(".output") && ["claude", "tasks"].iter().all(|part| word.contains(part))
+    };
+    texts.flat_map(|text| text.split(apart)).filter(is_one).map(str::to_owned).collect()
+}
+
 /// What a call that has run says about the question before it.
 pub fn how_it_ended(tool: &str, event: &Value) -> String {
     match tool {
@@ -2257,6 +2270,18 @@ pub fn how_it_ended(tool: &str, event: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_command_in_the_background_printed_is_no_work_of_a_turn() {
+        let own = "/tmp/claude-1001/-home-me-shop/4feb6f2e/tasks/b1ji2b8tv.output";
+        let run = |command: String| Command { command, ..Command::default() };
+        let made = Made {
+            reply: format!("Look at:\n- `{own}`\n- `/home/me/shop/tasks.output`"),
+            ran: vec![run(format!("tail -n 5 \"{own}\"; cat notes.md"))],
+            ..Made::default()
+        };
+        assert_eq!(printed_in_background(&made), [own, own]);
+    }
 
     #[test]
     fn what_an_old_version_kept_is_read_where_it_knew_nothing_yet() {
