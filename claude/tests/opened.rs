@@ -4,7 +4,7 @@
 //! phone. What the phone sends is for Claude, and its Stop ends no subagent.
 
 use kr_plugin::api::talk::Answer;
-use kr_plugin::api::{Did, Phones, Row, Screen, Stands};
+use kr_plugin::api::{Did, Not, Phones, Row, Screen, Stands, Typed, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::json;
@@ -38,6 +38,10 @@ struct Desk {
     /// It follows Enter late, and until then the list is gone from the screen.
     half: bool,
     entered: bool,
+    /// It draws only when the test says so.
+    late: bool,
+    /// The conversation has a name, which stands where a subagent's would.
+    named: bool,
     /// What each of them was told, and which was stopped.
     told: Vec<(usize, String)>,
     stopped: Vec<usize>,
@@ -60,6 +64,8 @@ impl Default for Desk {
             stays: false,
             half: false,
             entered: false,
+            late: false,
+            named: false,
             told: Vec::new(),
             stopped: Vec::new(),
         }
@@ -105,6 +111,7 @@ impl Desk {
     fn draw(&self, screen: &mut Screen) {
         let rule = "─".repeat(60);
         let above = match self.opened {
+            0 if self.named => format!("{rule} Shop ─"),
             0 => rule.clone(),
             _ => format!("{rule} Look at the till ─"),
         };
@@ -124,7 +131,8 @@ impl Desk {
             (Some(0), _) => "  ↑/↓ to select · enter to view".to_owned(),
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
-        let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}\n");
+        let stashed = if self.aside.is_empty() { "" } else { "   draft stashed" };
+        let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}{stashed}\n");
         let above = self.cursor.unwrap_or(0).saturating_sub(SHOWN);
         let last = (above + SHOWN).min(self.subagents);
         for at in std::iter::once(0).chain(above + 1..=last) {
@@ -136,6 +144,9 @@ impl Desk {
                 _ => "general-purpose  Sleeping via Bash    1m 1s · ↓ 10.0k tokens".to_owned(),
             };
             text += &format!("\n{cursor} {sign} {name}");
+        }
+        if self.subagents == 0 {
+            text.truncate(text.find("\n\n").unwrap());
         }
         if last < self.subagents {
             text += &format!("\n  ↓ {} more", self.subagents - last);
@@ -164,7 +175,9 @@ fn at_the_desk(desk: Desk) -> (Kr, Rc<RefCell<Desk>>) {
         .on_run(|_, _| (b"{}".to_vec(), 0))
         .on_type(move |screen, bytes| {
             typed.borrow_mut().key(bytes);
-            typed.borrow().draw(screen);
+            if !typed.borrow().late {
+                typed.borrow().draw(screen);
+            }
         })
         .start();
     let first = desk.clone();
@@ -381,9 +394,13 @@ fn a_message_that_waited_for_an_answer_is_held_while_a_subagent_is_open() {
     assert_eq!(kr.waits[0].stands, Stands::Held);
     assert!(desk.borrow().told.is_empty() && desk.borrow().cursor.is_none());
     let item = kr.waits[0].item.clone();
+    // On its way back it waits until nobody types, and doesn't go in by itself meanwhile.
+    kr.typed_at_the_desk();
     let wish = kr.send_held(&item);
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{:?}", kr.did(wish));
+    assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
+    assert!(kr.waits.is_empty() || kr.waits[0].stands != Stands::Held);
 }
 
 /// `kr` presses Esc itself where the plugin leaves that to it, and there it would stop the subagent.
@@ -465,20 +482,156 @@ fn a_turn_after_a_stop_ends_also_with_the_cursor_in_the_list() {
     assert_eq!(desk.borrow().stopped, [0]);
 }
 
-/// Then it opens the tasks, and the words stay in the prompt behind them.
+/// The same with somebody who was in the prompt a moment ago: their keys aren't on the screen yet,
+/// and Enter would open the subagent that they are on.
 #[test]
-fn a_message_is_not_sent_when_the_desk_goes_to_the_tasks_just_before_enter() {
-    let (mut kr, desk) = at_the_desk(Desk { tasks: true, ..Desk::default() });
-    let wish = kr.say("Say hello.");
-    for _ in 0..100 {
-        kr.pass(Duration::from_millis(10));
+fn enter_waits_for_the_keys_of_somebody_who_leaves_the_prompt() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.say("Say hello.");
+    for _ in 0..200 {
+        kr.pass(Duration::from_millis(5));
         if !desk.borrow().held.is_empty() {
             break;
         }
     }
-    let goes = desk.clone();
-    kr.before_typed(move |_| goes.borrow_mut().on_tasks = true);
-    kr.pass(Duration::from_secs(20));
-    assert!(desk.borrow().listed && desk.borrow().told.is_empty());
-    assert!(matches!(kr.did(wish), Some(Did::No { .. })), "{:?}", kr.did(wish));
+    desk.borrow_mut().cursor = Some(2);
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_millis(700));
+    assert_eq!(desk.borrow().opened, 0);
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+}
+
+/// Their Up comes in the moment in which the plugin only looks whether the list rests.
+#[test]
+fn enter_waits_for_a_key_that_comes_while_the_list_rests() {
+    let held = "A half line".to_owned();
+    let on = Desk { opened: 1, held: held.clone(), cursor: Some(0), ..Desk::default() };
+    let (mut kr, desk) = at_the_desk(on);
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(2));
+    kr.say("Say hello.");
+    kr.pass(Duration::from_millis(80));
+    kr.typed_at_the_desk();
+    desk.borrow_mut().cursor = None;
+    kr.pass(Duration::from_millis(700));
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+    assert_eq!(desk.borrow().held, held);
+}
+
+/// The key of the message isn't drawn yet when the Stop goes on with the way back. The same once more
+/// would be in the prompt, and Enter would send the half line to the subagent.
+#[test]
+fn a_stop_waits_for_the_key_of_a_message_on_its_way_back() {
+    let held = "A half line".to_owned();
+    let on = Desk { opened: 1, held: held.clone(), cursor: Some(1), ..Desk::default() };
+    let (mut kr, desk) = at_the_desk(on);
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(2));
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    desk.borrow_mut().late = true;
+    kr.say("Say hello.");
+    kr.pass(Duration::from_millis(100));
+    assert_eq!(desk.borrow().cursor, Some(0));
+    kr.stop();
+    kr.pass(Duration::from_millis(500));
+    let first = Desk { opened: 1, held: held.clone(), cursor: Some(0), ..Desk::default() };
+    kr.change(|screen| first.draw(screen));
+    kr.pass(Duration::from_millis(400));
+    desk.borrow_mut().late = false;
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert!(desk.borrow().told.is_empty(), "{:?}", desk.borrow().told);
+    assert_eq!((desk.borrow().stopped.as_slice(), desk.borrow().held.as_str()), (&[0][..], &*held));
+}
+
+/// On the full screen the person sees where the key goes, and nothing leads them away from there.
+#[test]
+fn esc_on_the_full_screen_stays_a_key_in_the_list_and_in_a_subagent() {
+    for (opened, cursor) in [(0, Some(1)), (1, None)] {
+        let (mut kr, desk) = at_the_desk(Desk { opened, cursor, ..Desk::default() });
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        let key = kr.wish(Wish::Keys { keys: vec!["esc".to_owned()] });
+        kr.pass(Duration::from_secs(3));
+        assert!(matches!(kr.did(key), Some(Did::Plain)), "{:?}", kr.did(key));
+        assert_eq!((desk.borrow().opened, desk.borrow().cursor), (opened, cursor));
+        assert!(desk.borrow().stopped.is_empty());
+    }
+}
+
+/// The Enter at the desk that opens it is on its way when the phone's Stop comes.
+#[test]
+fn a_stop_waits_a_moment_for_somebody_who_opens_a_subagent() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    desk.borrow_mut().opened = 1;
+    kr.typed_at_the_desk();
+    kr.stop();
+    kr.pass(Duration::from_millis(150));
+    assert!(desk.borrow().stopped.is_empty());
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(4));
+    assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// `kr` presses it without a look where the plugin leaves that to it.
+#[test]
+fn an_esc_that_is_refused_beside_the_list_is_not_left_to_kr() {
+    let (mut kr, desk) = at_the_desk(Desk::default());
+    kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+    kr.next_typed(Typed::No { why: Not::Late });
+    let stop = kr.stop();
+    kr.pass(Duration::from_secs(5));
+    let Some(Did::No { text, .. }) = kr.did(stop) else { panic!("{:?}", kr.did(stop)) };
+    assert_eq!(text, "Claude Code still works. Tap Stop again.");
+    assert!(desk.borrow().stopped.is_empty());
+}
+
+/// The first piece of it stands in the prompt when `kr` looks for the words of a dialog.
+#[test]
+fn a_long_message_can_have_the_words_of_the_list_in_it() {
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
+    let words = format!("Enter to view it, ESC to cancel. {}", "And so on, please. ".repeat(20));
+    kr.say(&words);
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, words.trim().to_owned())]);
+}
+
+/// Its name stands where a subagent's would. That it is none has to be found out only once.
+#[test]
+fn a_conversation_with_a_name_takes_messages_without_a_pause() {
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, named: true, ..Desk::default() });
+    kr.say("Say hello.");
+    kr.pass(Duration::from_secs(4));
+    kr.say("And once more.");
+    kr.pass(Duration::from_millis(700));
+    assert_eq!(desk.borrow().told.len(), 2);
+}
+
+/// Then it opens the tasks, and the words stay in the prompt behind them.
+#[test]
+fn a_message_is_not_sent_when_the_desk_goes_to_the_tasks_just_before_enter() {
+    for (words, theirs) in [("Say hello.", ""), ("/review", ""), ("Say hello.", "A half line")] {
+        let on = Desk { tasks: true, held: theirs.to_owned(), ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(on);
+        let wish = kr.say(words);
+        for _ in 0..100 {
+            kr.pass(Duration::from_millis(10));
+            if desk.borrow().held == words {
+                break;
+            }
+        }
+        let goes = desk.clone();
+        kr.before_typed(move |_| goes.borrow_mut().on_tasks = true);
+        kr.pass(Duration::from_secs(20));
+        assert!(desk.borrow().listed && desk.borrow().told.is_empty());
+        assert!(
+            matches!(kr.did(wish), Some(Did::No { .. })),
+            "{words} {theirs} {:?}",
+            kr.did(wish)
+        );
+    }
 }
