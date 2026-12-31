@@ -1433,7 +1433,7 @@ impl Follow {
         if let Some(why) = self.elsewhere().await {
             Some(why)
         } else if self.card.up() {
-            Some("Claude Code asks something in Terminal. Answer that first.")
+            Some(self.card.why())
         } else if !self.asks.is_empty()
             // The desk may have answered since the last look.
             || self.asks_without_hook() && {

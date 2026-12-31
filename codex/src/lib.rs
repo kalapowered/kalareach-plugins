@@ -18,6 +18,7 @@ mod items;
 mod link;
 mod menus;
 mod output;
+mod page;
 mod palette;
 mod plain;
 mod queue;

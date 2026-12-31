@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Something on the screen that waits for a key, and no hook says what. `kr` shows a phone that
-//! piece of the screen once it has stood still, and types the key that a person presses on it.
+//! Something on the screen that waits for a key, and no hook says what, or a page that the person
+//! opened. `kr` shows a phone that piece of the screen once it has stood still, and types the key that
+//! a person presses on it.
 
+use crate::page::Page;
 use crate::{first_start, screen};
 use kr_plugin::Cx;
 use kr_plugin::api::Card;
@@ -17,6 +19,8 @@ pub struct Dialog {
     since: Option<Instant>,
     /// What `kr` has of it: the picture, its rows and words, and whether only Esc is offered.
     told: Option<(u64, String, bool)>,
+    /// The name of the page that it is, where nothing waits.
+    page: Option<&'static str>,
 }
 
 impl Dialog {
@@ -35,9 +39,40 @@ impl Dialog {
         self.waits() && !self.up()
     }
 
+    /// Why nothing else can be typed while it is there.
+    pub fn why(&self) -> &'static str {
+        if self.page.is_some() {
+            "A page of Claude Code is open. Close it first."
+        } else {
+            "Claude Code asks something in Terminal. Answer that first."
+        }
+    }
+
+    pub fn page(&self) -> Option<&'static str> {
+        self.page
+    }
+
+    /// A phone has the page of this picture.
+    pub fn reads_on(&self, picture: u64) -> bool {
+        self.page.is_some() && self.told.as_ref().is_some_and(|(told, ..)| *told == picture)
+    }
+
+    /// The person reads a page.
+    pub fn reads(&mut self, cx: &Cx, picture: u64, page: Page) {
+        self.since.get_or_insert_with(Instant::now);
+        self.page = Some(page.name);
+        let new = (picture, page.name.to_owned(), false);
+        if self.told.as_ref() != Some(&new) {
+            let Page { name, rows, lines, more } = page;
+            cx.card(Some(kr_plugin::page::card(picture, name, rows, lines, &more)));
+            self.told = Some(new);
+        }
+    }
+
     /// `cut`: the top of what waits has left the screen, so nothing may be said yes to.
     pub fn look(&mut self, cx: &Cx, picture: u64, rows: &[String], text: &str, cut: bool) {
         self.since.get_or_insert_with(Instant::now);
+        self.page = None;
         let new = (picture, text.to_owned(), cut);
         if self.told.as_ref() == Some(&new) {
             return;
@@ -53,13 +88,15 @@ impl Dialog {
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
         let text = text.to_owned();
         let (says, types) = Default::default();
-        cx.card(Some(Card { picture, rows, says, text, keys, types, only_back: cut, page: None }));
+        let (only_back, page) = (cut, None);
+        cx.card(Some(Card { picture, rows, says, text, keys, types, only_back, page }));
         self.told = Some(new);
     }
 
     /// Nothing waits any more.
     pub fn close(&mut self, cx: &Cx) {
         self.since = None;
+        self.page = None;
         if self.told.take().is_some() {
             cx.card(None);
         }

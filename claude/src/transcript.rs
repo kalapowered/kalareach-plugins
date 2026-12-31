@@ -3,7 +3,7 @@
 //! Claude Code's transcript, one JSON record a line, as items of a conversation.
 
 use crate::text::file_name;
-use crate::{limit, tools};
+use crate::{limit, page, tools};
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
 use kr_plugin::text::{end_of, first_words, millis, plain, short, start_of};
@@ -77,8 +77,8 @@ fn readable(text: &str) -> String {
     text[..text.floor_char_boundary(PRINTED)].trim().to_owned()
 }
 
-fn with_output(title: String, text: String) -> What {
-    let mut what = tools::ran("command", title, String::new(), RunState::Good);
+fn with_output(title: String, detail: String, text: String) -> What {
+    let mut what = tools::ran("command", title, detail, RunState::Good);
     if let What::Ran(ran) = &mut what {
         ran.output = text;
     }
@@ -634,7 +634,8 @@ impl Reading {
         let what = if one {
             What::Note { text, bad: false }
         } else {
-            with_output(self.command.clone(), text)
+            let (detail, text) = page::context(&text).unwrap_or((String::new(), text));
+            with_output(self.command.clone(), detail, text)
         };
         out.push(entry(id, at, what));
     }
@@ -646,7 +647,7 @@ impl Reading {
         let stderr = between(content, "<bash-stderr>", "</bash-stderr>").unwrap_or_default();
         let text = readable(&[stdout, stderr].join("\n"));
         if !text.is_empty() {
-            out.push(entry(&id, at, with_output(title, text)));
+            out.push(entry(&id, at, with_output(title, String::new(), text)));
         }
     }
 

@@ -576,7 +576,7 @@
   ┃  Build · asks test
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   /home/sam/w :master                                                      shift+tab agents  ctrl+p commands
-== status 100: no list
+== status 100: Status page: No MCP servers
    The conversation so far, in s   /help                           The conversation so far, in s +
      Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
      Sun. Where both pull along one line the water stands higher, and where they pull across each
@@ -814,3 +814,85 @@
   ┃  Build · asks test
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   /…/l…  shift+tab agents  ctrl+p commands
+== usage 100: Usage page: Sign in to OpenCode Console with /connect to see your workspace's usage limits.
+
+
+
+
+
+
+
+
+
+
+                       Usage                                              esc
+
+                       Sign in to OpenCode Console with /connect to see your
+                       workspace's usage limits.
+
+                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+             ┃
+             ┃  Ask anything… "Fix a TODO in the codebase"
+             ┃
+             ┃  Build · Big Pickle OpenCode
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+             ~/work:master                             shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+
+                                                                                             2.7.0
+== usage 44: Usage page: Sign in to OpenCode Console with /connect to see your workspace's usage limits.
+   Context diff        + New session
+
+
+
+
+
+
+
+
+    Usage                            esc
+
+    Sign in to OpenCode Console with /
+    connect to see your workspace's
+    usage limits.
+
+
+  ┃
+  ┃  Ask anything… "Fix a TODO in the co
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/wo…  shift+tab agents  ctrl+p commands
+== help 44: Help page: Press ctrl+p to see all available actions and commands in any context.
+   Context diff        + New session
+
+
+
+
+
+
+
+
+    Help                       esc/enter
+
+    Press ctrl+p to see all available
+    actions and commands in any context.
+
+
+                                ok enter
+
+  ┃  Ask anything… "Fix a TODO in the co
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/wo…  shift+tab agents  ctrl+p commands

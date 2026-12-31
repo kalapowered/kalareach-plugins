@@ -54,9 +54,9 @@ pub fn dialog(cx: &Cx) -> Option<Card> {
         text: "Answer this one in Terminal.".to_owned(),
         keys: vec!["esc".to_owned()],
         only_back: true,
+        page: None,
         says: Vec::new(),
         types: BTreeMap::new(),
-        page: None,
     })
 }
 

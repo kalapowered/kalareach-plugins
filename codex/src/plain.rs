@@ -4,7 +4,7 @@
 //! up. The phones have its screen, a card for each menu, and can type a message into its box while
 //! it rests.
 
-use crate::{args, menus, palette};
+use crate::{args, menus, page, palette};
 use kr_plugin::api::talk::{FileRef, What, Why};
 use kr_plugin::api::{Did, Not, On, Program, Shown, Type, Typed, Wish};
 use kr_plugin::sync::watch;
@@ -25,6 +25,8 @@ const SHOWS: Duration = Duration::from_secs(2);
 enum Now {
     /// Starting, or something other than its box for a message is up.
     Asks,
+    /// A page that the person opened is up.
+    Reads,
     Updates,
     Works,
     /// Something is typed in its box.
@@ -39,6 +41,7 @@ impl Now {
             Now::Asks => {
                 Some("Codex is starting or asks something. Look in Terminal, then send this again.")
             }
+            Now::Reads => Some("A page of Codex is open. Close it first."),
             Now::Works => Some("Codex is working. Send this when it is done."),
             Now::Holds => Some(
                 "Something is typed in Codex's box already. Send or clear it in Terminal, then \
@@ -124,15 +127,17 @@ impl Plain {
             });
         }
         state.up |= menus::is_up(&rows, cursor_row(&view));
-        let waits = menus::asks(&rows, view.cursor_shown());
+        let page = page::card(&view);
+        let asks = || menus::asks(&rows, view.cursor_shown());
+        let waits = page.as_ref().map(|_| "").or_else(asks);
         // Words for it needn't wait any longer, if only to be refused.
         if state.up || waits.is_some() || menus::updating(&rows) {
             cx.ready(true);
         }
-        let card = waits.map(|waits| (view.picture(), waits));
-        if card != state.card {
-            state.card = card;
-            cx.card(waits.and_then(|waits| menus::card(&view, waits)));
+        let waits = waits.map(|waits| (view.picture(), waits));
+        if waits != state.card {
+            state.card = waits;
+            cx.card(page.or_else(|| menus::card(&view, waits?.1)));
         }
     }
 
@@ -141,6 +146,8 @@ impl Plain {
         let (rows, cursor) = (view.text_rows(), cursor_row(view));
         if menus::updating(&rows) {
             Now::Updates
+        } else if page::card(view).is_some() {
+            Now::Reads
         } else if !self.state.borrow().up || !menus::takes_words(&rows, cursor) {
             Now::Asks
         } else if menus::works(&rows, cursor, view.title()) {
@@ -268,7 +275,9 @@ impl Plain {
         }
         match self.now(&self.cx.screen()) {
             // A key now would answer whatever stands in the box's place.
-            Now::Asks | Now::Updates => self.state.borrow_mut().left = Some((words, desk)),
+            Now::Asks | Now::Reads | Now::Updates => {
+                self.state.borrow_mut().left = Some((words, desk))
+            }
             _ => self.erase(&on, &words, desk).await,
         }
         no(Why::NotNow, "Not sent: Codex showed something else before Enter. Send it again.")

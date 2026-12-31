@@ -552,7 +552,7 @@ fn a_dialog_of_the_server_never_gets_enter() {
 }
 
 /// Screens of the real OpenCode 2.7.0. Behind each name stands what Enter took there, or "-" where
-/// it isn't said which row that is, or "no list".
+/// it isn't said which row that is, or "no list". A page has its name and its words instead.
 const LISTS: &str = include_str!("lists.txt");
 
 #[test]
@@ -570,6 +570,16 @@ fn a_list_shows_which_row_enter_takes() {
         });
         kr.draw(rows);
         let card = kr.card.as_ref().unwrap_or_else(|| panic!("no card for {name}"));
+        seen += 1;
+        if let Some((page, says)) = takes.split_once(" page: ") {
+            assert_eq!(card.page.as_deref(), Some(page), "{name}: {card:?}");
+            assert_eq!(
+                (card.says.join(" "), &card.keys[..]),
+                (says.to_owned(), &["esc".to_owned()][..])
+            );
+            continue;
+        }
+        assert_eq!(card.page, None, "{name}");
         assert_eq!(card.only_back, takes == "-", "{name}: {card:?}");
         let marked: Vec<&String> = card.says.iter().filter(|row| row.starts_with("› ")).collect();
         match takes {
@@ -584,9 +594,22 @@ fn a_list_shows_which_row_enter_takes() {
                 assert!(card.says[0].ends_with(" esc") && !card.says[0].contains("The Moon"));
             }
         }
-        seen += 1;
     }
-    assert!(seen >= 16, "{seen}");
+    assert!(seen >= 19, "{seen}");
+    // The last one is a page, which stays while OpenCode works. A list doesn't.
+    event(&mut kr, "session.execution.started", json!({}));
+    let page = |kr: &Kr| kr.card.as_ref().and_then(|card| card.page.clone());
+    assert_eq!(page(&kr).as_deref(), Some("Help"));
+    let list = LISTS.split("\n== ").next().unwrap().split_once('\n').unwrap().1;
+    kr.change(|screen| screen.cols = 100);
+    kr.draw(list);
+    assert!(kr.card.is_none(), "{:?}", kr.card);
+    // What reads like a page in the conversation hides none, and is none.
+    event(&mut kr, "session.execution.succeeded", json!({}));
+    let said = format!("{:23}Usage{:46}esc", "", "");
+    kr.draw(&list.replacen("\n\n\n", &format!("\n\n{said}\n"), 1));
+    let card = kr.card.as_ref().expect("the list");
+    assert!(card.page.is_none() && card.says[0].starts_with("  Connect"), "{card:?}");
 }
 
 #[test]

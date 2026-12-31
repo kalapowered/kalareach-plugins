@@ -755,6 +755,22 @@ fn what_nobody_of_ours_can_answer_is_a_card_with_the_screen() {
 }
 
 #[test]
+fn a_page_is_read_also_while_codex_works() {
+    let mut codex = Codex::opened();
+    codex.starts("t1");
+    let page = "  >_ Session status             v0.180.0\n\n   Overview   Configuration   \
+                Session\n\n  Model:   GPT-6 Astra\n\n  ←/→ tabs · esc close";
+    codex.kr.draw(page);
+    codex.kr.change(|screen| screen.cursor_shown = false);
+    let card = codex.kr.card.clone().expect("a page");
+    assert_eq!(card.page.as_deref(), Some("Status"));
+    assert_eq!(card.says, ["Model: GPT-6 Astra"]);
+    codex.kr.draw("• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything");
+    codex.kr.change(|screen| screen.cursor_shown = true);
+    assert!(codex.kr.card.is_none(), "it is closed");
+}
+
+#[test]
 fn a_dev_server_s_first_address_is_told_whole_and_at_each_mention() {
     let mut codex = Codex::opened();
     codex.starts("t1");

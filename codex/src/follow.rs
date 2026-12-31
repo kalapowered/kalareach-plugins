@@ -12,7 +12,7 @@ use crate::requests::PLAN;
 use crate::sandbox::{self, Missing};
 use crate::shared::Shared;
 use crate::waiting::{Answered, For};
-use crate::{menus, plain};
+use crate::{menus, page, plain};
 use kr_plugin::api::talk::{AskWhat, SessionState, What};
 use kr_plugin::api::{Program, Stands};
 use kr_plugin::sync::mpsc;
@@ -77,8 +77,11 @@ pub struct Follow {
     pub flush: Option<Instant>,
     /// Requests that only the screen at the desk can answer, by their ids, and what each asks.
     pub desk: BTreeMap<String, String>,
-    /// What of the screen was looked at last for a card, and what to call that.
-    looked: Option<(u64, Option<String>)>,
+    /// What of the screen was looked at last for a card, whether that can be a page, and what to
+    /// call it otherwise.
+    looked: Option<(u64, bool, Option<String>)>,
+    /// A phone has a card of the screen.
+    has_card: bool,
     /// The server's messages that wait until the history is in.
     pub loading: Option<Vec<Value>>,
     catalog: Catalog,
@@ -191,6 +194,7 @@ impl Follow {
             flush: None,
             desk: BTreeMap::new(),
             looked: None,
+            has_card: false,
             loading: None,
             catalog: Catalog::default(),
             links: HashMap::new(),
@@ -436,23 +440,27 @@ impl Follow {
             (None, false) => Vec::new(),
             _ => view.text_rows(),
         };
+        // A page can also be open while Codex works.
+        let reads = !asks && asked.is_none();
         let waits = asked.or_else(|| {
             let name = quiet.then(|| menus::name(&rows)).flatten();
             name.map(str::to_owned)
         });
-        let looked = Some((view.picture(), waits));
+        let looked = Some((view.picture(), reads, waits));
         if looked == self.looked {
             return false;
         }
-        let had = self.looked.take().is_some_and(|(_, waits)| waits.is_some());
-        let card = looked.as_ref().and_then(|(_, waits)| menus::card(&view, waits.as_deref()?));
+        let page = reads.then(|| page::card(&view)).flatten();
+        let name = looked.as_ref().and_then(|(_, _, waits)| waits.as_deref());
+        let card = page.or_else(|| menus::card(&view, name?));
         self.looked = looked;
-        self.shared.state().asking = card.is_some();
+        self.shared.state().asking = card.as_ref().is_some_and(|card| card.page.is_none());
         if card.is_some() {
             // What a person says now gets the answer that something has to be done first.
             self.cx.ready(true);
         }
-        if had || card.is_some() {
+        let has_card = card.is_some();
+        if std::mem::replace(&mut self.has_card, has_card) || has_card {
             self.cx.card(card);
         }
         if !menus::updating(&view.text_rows()) {

@@ -4,7 +4,7 @@
 
 use crate::follow::{Follow, Msg};
 use crate::held::By;
-use crate::{first_start, limit, screen, version};
+use crate::{first_start, limit, page, screen, version};
 use kr_plugin::api::talk::{SessionState, What};
 use kr_plugin::time::{Duration, Instant, now};
 use kr_plugin::{random, spawn};
@@ -244,9 +244,16 @@ impl Follow {
             return;
         }
         let rows = self.screen.rows();
-        match self.waits(&rows) {
-            None => self.card.close(&self.cx),
-            Some(text) => {
+        let waits = self.waits(&rows);
+        if waits.is_some() && self.card.reads_on(self.screen.picture()) {
+            return;
+        }
+        let last = self.card.page();
+        let page = waits.and_then(|_| page::open(&rows, self.screen.cols(), last));
+        match (waits, page) {
+            (None, _) => self.card.close(&self.cx),
+            (_, Some(page)) => self.card.reads(&self.cx, self.screen.picture(), page),
+            (Some(text), None) => {
                 // Before the first conversation, all that is asked stands below the greeting, also
                 // where the shell's rows are still above it.
                 let first = self.connected.is_none() && first_start::greets(&rows);

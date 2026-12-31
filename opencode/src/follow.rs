@@ -20,7 +20,7 @@ use kr_plugin::sync::mpsc;
 use kr_plugin::task::{AbortHandle, AbortOnDropHandle, JoinSet};
 use kr_plugin::text::dialog_keys;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until};
-use kr_plugin::{Cx, Event, Started, spawn};
+use kr_plugin::{Cx, Event, Started, page, spawn};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -89,6 +89,8 @@ pub struct Follow {
     /// The picture whose card a phone has: whatever in the terminal waits for a key and no ask of
     /// ours says.
     card: Option<u64>,
+    /// The screen when it last took a message, which goes on below a page.
+    behind: Vec<String>,
     /// Events of the conversation that wait until its history is in.
     pub loading: Option<Vec<Value>>,
     /// Counts the reads of a history, so that only the last one counts.
@@ -210,6 +212,7 @@ impl Follow {
             calls: HashMap::new(),
             making: None,
             card: None,
+            behind: Vec::new(),
             loading: None,
             loads: 0,
             catalog: Catalog::default(),
@@ -320,22 +323,38 @@ impl Follow {
     }
 
     /// Puts on the phone whatever stands where the message box should, while nothing goes on: a
-    /// sign-in, a list to pick from, a notice.
+    /// sign-in, a list to pick from, a notice. A page can also be open while something does.
     fn look_for_a_dialog(&mut self) {
         // Until the server has said what it waits for, a dialog can be a permission, and then Enter
         // takes what no card says.
-        let quiet = self.turns.known() && !self.turns.asking() && !self.shared.state().working();
+        let known = self.turns.known() && !self.turns.asking();
+        let works = self.shared.state().working();
         let view = self.cx.screen();
-        if !quiet || !view.full_screen() {
+        if !known || !view.full_screen() {
             self.show_card(None);
             return;
         }
-        if self.card == Some(view.picture()) {
+        if self.card == Some(view.picture()) && !works {
             return;
         }
         let rows = view.text_rows();
         let (row, column) = view.cursor();
         let cursor = view.cursor_shown().then_some((row.into(), column.into()));
+        if screen::takes_a_message(&rows, cursor) {
+            self.behind.clone_from(&rows);
+        } else if let Some(page) = lists::page(&view, &self.behind) {
+            let lines = page::lines(&page.says, page.cols);
+            return self.show_card(Some(page::card(
+                view.picture(),
+                page.name,
+                page.rows,
+                lines,
+                &[],
+            )));
+        }
+        if works {
+            return self.show_card(None);
+        }
         let waits = !screen::is_an_offer(&rows) && !screen::takes_a_message(&rows, cursor);
         // One of the server's questions, which has a card of its own or is over already.
         let own = plain::dialog(&self.cx);

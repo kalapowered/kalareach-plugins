@@ -329,11 +329,21 @@ fn conversations_begin_come_back_and_are_summarised() {
     worked(&scene, wish);
     let Some((_, What::Ran(ran))) = scene.kr.items.last() else { panic!("{:?}", scene.kr.items) };
     assert_eq!(ran.title, "/context");
-    assert!(ran.output.contains("19.8k/400k tokens (5%)"), "{}", ran.output);
+    assert_eq!(ran.detail, "19.8k/400k tokens (5%)");
+    assert!(!ran.output.contains(['⛁', '⛶']), "{}", ran.output);
     let wish = run(&mut scene, "usage", None);
     scene.until_keys("\u{1b}");
     worked(&scene, wish);
-    assert!(scene.kr.card.is_some());
+    let page = scene.kr.card.clone().expect("a page");
+    assert_eq!(page.page.as_deref(), Some("Usage"));
+    // It is as wide as a terminal there, and a phone gets its lines whole and from the top.
+    assert_eq!(page.says[..2], ["Session", "Estimated cost: $0.0014"]);
+    let last = "1 request · 100% of input tokens from cache · no misses · warm (5m TTL, last activity 5s ago)";
+    assert_eq!(page.says.last().unwrap(), &format!("Prompt cache (main): {last}"));
+    assert!(page.keys.ends_with(&["esc".to_owned()]), "{:?}", page.keys);
+    // Nobody is asked anything, but what is typed now would go into the page.
+    let wish = scene.kr.say("hello");
+    assert!(matches!(scene.kr.did(wish), Some(Did::No { text, .. }) if text.contains("Close it")));
     scene.kr.press("esc");
     scene.to("/compact");
     let Some(Does::Pick { choices, .. }) = button(&scene, "compact").map(|button| button.does)
@@ -414,4 +424,22 @@ fn a_new_conversation_says_what_becomes_of_the_subagents_and_does_so_after_an_up
         scene.kr.pass(Duration::from_secs(3));
         assert_eq!(says_first(&scene), says);
     }
+}
+
+#[test]
+fn settings_that_somebody_opened_keep_their_keys_on_a_narrow_terminal() {
+    let mut scene = Scene::open("answers");
+    scene.to("ready");
+    // As Claude Code 2.1.358 draws /config on 40 columns: empty for a moment, and with no word about
+    // the keys, one of which changes a setting.
+    let empty =
+        format!("{}\n  Settings  Status   Config   Usage\n            Stats", "▔".repeat(40));
+    scene.kr.change(|screen| (screen.cols, screen.cursor_shown) = (40, false));
+    scene.kr.draw(&empty);
+    scene.kr.pass(Duration::from_millis(100));
+    let settings = "  ⌕ Search settings…\n\n  ❯ Auto-compact\n      on\n    ↓ 33 more";
+    scene.kr.draw(&format!("{empty}\n\n{settings}"));
+    scene.kr.pass(Duration::from_secs(2));
+    let card = scene.kr.card.as_ref().expect("the settings");
+    assert!(card.page.is_none() && card.keys.contains(&"down".to_owned()), "{card:?}");
 }

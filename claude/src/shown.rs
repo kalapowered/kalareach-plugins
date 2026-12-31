@@ -174,6 +174,10 @@ impl Screen {
         self.cx.screen().picture()
     }
 
+    pub fn cols(&self) -> usize {
+        self.cx.screen().cols()
+    }
+
     pub fn paste(&self) -> bool {
         self.cx.screen().bracketed_paste()
     }
