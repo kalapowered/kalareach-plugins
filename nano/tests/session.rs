@@ -9,6 +9,7 @@ use kr_plugin::api::talk::{FileRef, Why};
 use kr_plugin::api::{Did, Shown, Wish};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
+use std::fmt::Write as _;
 
 const SENT: &str = "/home/me/.kalareach/uploads/todo.txt";
 
@@ -361,4 +362,29 @@ fn a_nano_without_a_title_is_shown_as_it_is() {
     assert!(matches!(kr.shows.screen, Some(Shown::Plain)));
     let said = kr.say("more");
     assert!(matches!(kr.did(said), Some(Did::Plain)));
+}
+
+/// The buttons in each state, held against rows.txt, so that a change of any of them shows there. The
+/// demo of KalaReach's apps is made of that file. Run with `KR_BLESS=1` to write it again.
+#[test]
+fn offers_in_each_state_what_the_file_says() {
+    let mut text = String::new();
+    let mut kr = open(&Editor::nano("a.txt").shared(), None);
+    kr.pass(Duration::from_millis(500));
+    row(&mut text, "open", &kr);
+
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rows.txt");
+    if std::env::var_os("KR_BLESS").is_some() {
+        std::fs::write(file, &text).unwrap();
+    }
+    assert_eq!(text, std::fs::read_to_string(file).unwrap_or_default());
+}
+
+fn row(text: &mut String, state: &str, kr: &Kr) {
+    let mut buttons = kr.shows.commands.clone().unwrap();
+    buttons.sort_by_key(|button| button.order);
+    writeln!(text, "== {state}").unwrap();
+    for button in buttons {
+        writeln!(text, "{}", serde_json::to_string(&button).unwrap()).unwrap();
+    }
 }

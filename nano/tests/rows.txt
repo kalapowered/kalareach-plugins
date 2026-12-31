@@ -1,0 +1,20 @@
+== open
+{"id":"save","name":"Save","hint":"^O","icon":"save","does":{"is":"run"},"order":0}
+{"id":"exit","name":"Exit","hint":"^X","icon":"exit","does":{"is":"run"},"order":1}
+{"id":"find","name":"Find","hint":"^W","icon":"search","does":{"is":"fill","hint":"Text to find"},"order":2}
+{"id":"cut","name":"Cut line","hint":"^K","icon":"","does":{"is":"run"},"order":3}
+{"id":"paste","name":"Paste","hint":"^U","icon":"paste","does":{"is":"run"},"order":4}
+{"id":"page-up","name":"Page up","hint":"^Y","icon":"","does":{"is":"run"},"order":5}
+{"id":"page-down","name":"Page down","hint":"^V","icon":"","does":{"is":"run"},"order":6}
+{"id":"line","name":"Go to line","hint":"^_","icon":"","does":{"is":"fill","hint":"Line number"},"order":7}
+{"id":"justify","name":"Justify","hint":"^J","icon":"","does":{"is":"run"},"order":8}
+{"id":"insert","name":"Read file","hint":"^R","icon":"","does":{"is":"fill","hint":"File name"},"order":9}
+{"id":"position","name":"Cursor position","hint":"^C","icon":"","does":{"is":"run"},"order":10}
+{"id":"spell","name":"Check spelling","hint":"^T","icon":"","does":{"is":"run"},"order":11}
+{"id":"help","name":"Help","hint":"^G","icon":"help","does":{"is":"run"},"order":12}
+{"id":"up","name":"Up","hint":"↑","icon":"","does":{"is":"run"},"order":13}
+{"id":"down","name":"Down","hint":"↓","icon":"","does":{"is":"run"},"order":14}
+{"id":"left","name":"Left","hint":"←","icon":"","does":{"is":"run"},"order":15}
+{"id":"right","name":"Right","hint":"→","icon":"","does":{"is":"run"},"order":16}
+{"id":"word-left","name":"Word left","hint":"^←","icon":"","does":{"is":"run"},"order":17}
+{"id":"word-right","name":"Word right","hint":"^→","icon":"","does":{"is":"run"},"order":18}

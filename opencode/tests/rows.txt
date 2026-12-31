@@ -1,0 +1,25 @@
+== new
+{"id":"resume","name":"Resume","hint":"/sessions","icon":"resume","does":{"is":"pick","choices":[{"id":"ses_1","name":"Fix the build","detail":"just now"},{"id":"ses_2","name":"Write the notes","detail":"4 h ago"}],"now":null},"order":0}
+{"id":"model","name":"Model","hint":"/models","icon":"model","does":{"is":"pick","choices":[{"id":"opencode/crux-alpha","name":"Crux-Alpha Free","detail":"opencode"},{"id":"opencode/flint","name":"Flint 1.1 Free","detail":"opencode"}],"now":null},"order":1}
+{"id":"agent","name":"Plan or build","hint":"/agents","icon":"plan","does":{"is":"pick","choices":[{"id":"build","name":"Build","detail":""},{"id":"plan","name":"Plan","detail":""}],"now":null},"order":2}
+{"id":"command/init","name":"Set up AGENTS.md","hint":"/init","icon":"file","does":{"is":"run"},"order":3}
+{"id":"command/review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":4}
+{"id":"command/goal","name":"Set a goal","hint":"/goal","icon":"run","does":{"is":"fill","hint":"The goal, or pause, resume or clear"},"order":5}
+{"id":"command/automation","name":"Set an automation","hint":"/automation","icon":"run","does":{"is":"fill","hint":"What to do and when, or list"},"order":6}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":7}
+== rests
+{"id":"new","name":"New conversation","hint":"/new","icon":"new","does":{"is":"pick","choices":[{"id":"start","name":"Start a new conversation","detail":"Resume brings this one back."}],"now":null},"order":0}
+{"id":"resume","name":"Resume","hint":"/sessions","icon":"resume","does":{"is":"pick","choices":[{"id":"ses_2","name":"Write the notes","detail":"4 h ago"}],"now":null},"order":1}
+{"id":"model","name":"Model: Crux-Alpha Free","hint":"/models","icon":"model","does":{"is":"pick","choices":[{"id":"opencode/crux-alpha","name":"Crux-Alpha Free","detail":"opencode"},{"id":"opencode/flint","name":"Flint 1.1 Free","detail":"opencode"}],"now":"opencode/crux-alpha"},"order":2}
+{"id":"agent","name":"Mode: Build","hint":"/agents","icon":"plan","does":{"is":"pick","choices":[{"id":"build","name":"Build","detail":""},{"id":"plan","name":"Plan","detail":""}],"now":"build"},"order":3}
+{"id":"compact","name":"Summarise","hint":"/compact","icon":"compact","does":{"is":"pick","choices":[{"id":"start","name":"Summarise the conversation","detail":"OpenCode goes on with a summary only. You can still read everything here."}],"now":null},"order":4}
+{"id":"command/init","name":"Set up AGENTS.md","hint":"/init","icon":"file","does":{"is":"run"},"order":5}
+{"id":"command/review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":6}
+{"id":"command/goal","name":"Set a goal","hint":"/goal","icon":"run","does":{"is":"fill","hint":"The goal, or pause, resume or clear"},"order":7}
+{"id":"command/automation","name":"Set an automation","hint":"/automation","icon":"run","does":{"is":"fill","hint":"What to do and when, or list"},"order":8}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":9}
+== works
+{"id":"stop","name":"Stop","hint":"Esc","icon":"stop","does":{"is":"run"},"order":0}
+{"id":"model","name":"Model: Crux-Alpha Free","hint":"/models","icon":"model","does":{"is":"pick","choices":[{"id":"opencode/crux-alpha","name":"Crux-Alpha Free","detail":"opencode"},{"id":"opencode/flint","name":"Flint 1.1 Free","detail":"opencode"}],"now":"opencode/crux-alpha"},"order":1}
+{"id":"agent","name":"Mode: Build","hint":"/agents","icon":"plan","does":{"is":"pick","choices":[{"id":"build","name":"Build","detail":""},{"id":"plan","name":"Plan","detail":""}],"now":"build"},"order":2}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":3}

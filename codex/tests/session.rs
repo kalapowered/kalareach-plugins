@@ -8,8 +8,9 @@ use kr_plugin::api::talk::{
 use kr_plugin::api::{Did, Over, Phones, Shown, Stands, Taken, Want, Wish};
 use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
-use kr_plugin::time::Duration;
+use kr_plugin::time::{Duration, now};
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 
 /// The server and `kr codex` as far as the plugin sees them.
 struct Codex {
@@ -969,4 +970,75 @@ fn a_codex_that_was_quit_leaves_no_word_of_a_fault() {
     codex.kr.plain_takes_over();
     codex.kr.pass(Duration::from_secs(3));
     assert!(wrong(&codex.kr).is_empty());
+}
+
+fn row(text: &mut String, state: &str, kr: &Kr) {
+    let mut buttons = kr.shows.commands.clone().unwrap();
+    buttons.sort_by_key(|button| button.order);
+    writeln!(text, "== {state}").unwrap();
+    for button in buttons {
+        writeln!(text, "{}", serde_json::to_string(&button).unwrap()).unwrap();
+    }
+}
+
+/// The buttons in each state, held against rows.txt, so that a change of any of them shows there. The
+/// demo of KalaReach's apps is made of that file. Run with `KR_BLESS=1` to write it again.
+#[test]
+fn offers_in_each_state_what_the_file_says() {
+    let mut text = String::new();
+    let mut codex = Codex::new();
+    let settings = json!({ "cwd": "/w", "model": "gpt-6.3-astra", "effort": "medium",
+        "approvalPolicy": "on-request", "sandbox": { "type": "workspaceWrite" },
+        "collaborationMode": { "mode": "default" } });
+    let thread = json!({ "id": T, "settings": settings });
+    codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
+        "pending": [] }));
+    let effort = |id: &str, about: &str| json!({ "reasoningEffort": id, "description": about });
+    let model = |id: &str, name: &str, about: &str| {
+        json!({ "model": id, "displayName": name, "description": about, "supportedReasoningEfforts": [
+            effort("low", "Fast responses with lighter reasoning"),
+            effort("medium", "Balances speed and reasoning depth for everyday tasks"),
+            effort("high", "Greater reasoning depth for complex problems"),
+        ] })
+    };
+    // What it asks the server for comes one after the other.
+    for _ in 0..9 {
+        for down in codex.told().into_iter().filter(|down| down["kind"] == "call") {
+            let call = &down["message"];
+            let result = match call["method"].as_str().unwrap() {
+                "model/list" => json!({ "data": [
+                    model("gpt-6.3-astra", "GPT-6.3-Astra", "Our most capable and intuitive model."),
+                    model("gpt-6.2-sol", "GPT-6.2-Sol", "Fast, go-to model for coding and everyday work."),
+                ] }),
+                "thread/list" => json!({ "data": [
+                    { "id": T, "preview": "Make retries back off", "updatedAt": now() / 1000 },
+                    { "id": "th-0", "preview": "Why do the uploads time out?",
+                      "updatedAt": now() / 1000 - 3 * 3600 },
+                ] }),
+                "thread/read" => json!({ "thread": { "historyMode": "paginated" } }),
+                _ => json!({ "data": [] }),
+            };
+            codex.reply(&call["id"], result);
+        }
+        codex.kr.pass(Duration::from_millis(200));
+    }
+    row(&mut text, "new", &codex.kr);
+    codex.starts("t0");
+    codex.takes("t0", "u0", "Make retries back off");
+    codex.ends("t0", "completed");
+    row(&mut text, "rests", &codex.kr);
+    codex.starts("t1");
+    row(&mut text, "works", &codex.kr);
+    codex.item("item/started", "t1", runs("c1"));
+    let params = json!({ "threadId": T, "turnId": "t1", "itemId": "c1", "command": "npm run dev",
+        "cwd": "/w" });
+    codex.request(7, "item/commandExecution/requestApproval", params);
+    assert_eq!(codex.kr.asks.len(), 1);
+    row(&mut text, "asks", &codex.kr);
+
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rows.txt");
+    if std::env::var_os("KR_BLESS").is_some() {
+        std::fs::write(file, &text).unwrap();
+    }
+    assert_eq!(text, std::fs::read_to_string(file).unwrap_or_default());
 }

@@ -1,0 +1,32 @@
+== new
+{"id":"model","name":"Model: Opus","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"opus","name":"Opus","detail":"Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok"},{"id":"fable","name":"Fable","detail":"Fable 5.2 · For your toughest challenges · $8/$40 per Mtok"},{"id":"sonnet","name":"Sonnet","detail":"Sonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok"},{"id":"haiku","name":"Haiku","detail":"Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.5 …"}],"now":"opus"},"order":0}
+{"id":"mode","name":"Mode: Ask first","hint":"","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Ask first","detail":"Asks before it changes or runs something"},{"id":"acceptEdits","name":"Accept edits","detail":"Changes files itself, asks before commands"},{"id":"plan","name":"Plan","detail":"Only plans, changes nothing"},{"id":"auto","name":"Auto","detail":"Decides itself, asks rarely"}],"now":"default"},"order":1}
+{"id":"effort","name":"Effort: Medium","hint":"/effort","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":""},{"id":"medium","name":"Medium","detail":""},{"id":"high","name":"High","detail":""},{"id":"xhigh","name":"Very high","detail":""},{"id":"max","name":"Maximum","detail":""}],"now":"medium"},"order":2}
+{"id":"ultracode","name":"Turn on Ultracode","hint":"/effort ultracode, uses more tokens","icon":"boost","does":{"is":"run"},"order":3}
+{"id":"new","name":"New conversation","hint":"/clear","icon":"new","does":{"is":"run"},"order":4}
+{"id":"compact","name":"Summarise","hint":"/compact","icon":"compact","does":{"is":"run"},"order":5}
+{"id":"review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":6}
+{"id":"context","name":"Context","hint":"/context","icon":"context","does":{"is":"run"},"order":7}
+{"id":"usage","name":"Usage","hint":"/usage","icon":"usage","does":{"is":"run"},"order":8}
+{"id":"resume","name":"Resume","hint":"/resume","icon":"resume","does":{"is":"pick","choices":[{"id":"8d327278-924b-4bf8-973a-da0b93def152","name":"Say apple.","detail":"just now"}],"now":null},"order":9}
+{"id":"init","name":"Set up CLAUDE.md","hint":"/init","icon":"file","does":{"is":"run"},"order":10}
+{"id":"skill/sea:tides","name":"sea:tides","hint":"/sea:tides","icon":"run","does":{"is":"fill","hint":"[day]"},"order":20}
+== rests
+{"id":"model","name":"Model: Opus","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"opus","name":"Opus","detail":"Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok"},{"id":"fable","name":"Fable","detail":"Fable 5.2 · For your toughest challenges · $8/$40 per Mtok"},{"id":"sonnet","name":"Sonnet","detail":"Sonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok"},{"id":"haiku","name":"Haiku","detail":"Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.5 …"}],"now":"opus"},"order":0}
+{"id":"mode","name":"Mode: Ask first","hint":"","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Ask first","detail":"Asks before it changes or runs something"},{"id":"acceptEdits","name":"Accept edits","detail":"Changes files itself, asks before commands"},{"id":"plan","name":"Plan","detail":"Only plans, changes nothing"},{"id":"auto","name":"Auto","detail":"Decides itself, asks rarely"}],"now":"default"},"order":1}
+{"id":"effort","name":"Effort: Medium","hint":"/effort","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":""},{"id":"medium","name":"Medium","detail":""},{"id":"high","name":"High","detail":""},{"id":"xhigh","name":"Very high","detail":""},{"id":"max","name":"Maximum","detail":""}],"now":"medium"},"order":2}
+{"id":"ultracode","name":"Turn on Ultracode","hint":"/effort ultracode, uses more tokens","icon":"boost","does":{"is":"run"},"order":3}
+{"id":"new","name":"New conversation","hint":"/clear","icon":"new","does":{"is":"pick","choices":[{"id":"start","name":"Start a new conversation","detail":"Resume brings this one back."}],"now":null},"order":4}
+{"id":"compact","name":"Summarise","hint":"/compact","icon":"compact","does":{"is":"pick","choices":[{"id":"start","name":"Summarise the conversation","detail":"Claude goes on with a summary only. You can still read everything here."}],"now":null},"order":5}
+{"id":"review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":6}
+{"id":"context","name":"Context","hint":"/context","icon":"context","does":{"is":"run"},"order":7}
+{"id":"usage","name":"Usage","hint":"/usage","icon":"usage","does":{"is":"run"},"order":8}
+{"id":"resume","name":"Resume","hint":"/resume","icon":"resume","does":{"is":"pick","choices":[{"id":"8d327278-924b-4bf8-973a-da0b93def152","name":"Say apple.","detail":"just now"}],"now":null},"order":9}
+{"id":"init","name":"Set up CLAUDE.md","hint":"/init","icon":"file","does":{"is":"run"},"order":10}
+{"id":"skill/sea:tides","name":"sea:tides","hint":"/sea:tides","icon":"run","does":{"is":"fill","hint":"[day]"},"order":20}
+== works
+{"id":"stop","name":"Stop","hint":"Esc","icon":"stop","does":{"is":"run"},"order":0}
+{"id":"mode","name":"Mode: Ask first","hint":"","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Ask first","detail":"Asks before it changes or runs something"},{"id":"acceptEdits","name":"Accept edits","detail":"Changes files itself, asks before commands"},{"id":"plan","name":"Plan","detail":"Only plans, changes nothing"},{"id":"auto","name":"Auto","detail":"Decides itself, asks rarely"}],"now":"default"},"order":1}
+{"id":"ultracode","name":"Turn on Ultracode","hint":"/effort ultracode, uses more tokens","icon":"boost","does":{"is":"run"},"order":2}
+== asks
+{"id":"stop","name":"Stop","hint":"Esc","icon":"stop","does":{"is":"run"},"order":0}

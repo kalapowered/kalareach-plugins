@@ -8,9 +8,10 @@ use kr_plugin::api::talk::{Answer, AskWhat, Does, QuestionReply, RunState, Sessi
 use kr_plugin::api::{Did, Phones, Stands, Taken, Wish};
 use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
-use kr_plugin::time::Duration;
+use kr_plugin::time::{Duration, now};
 use serde_json::{Value, json};
 use server::{Shared, URL};
+use std::fmt::Write as _;
 
 /// OpenCode in front, with this server behind it.
 fn follows(server: &Shared) -> Kr {
@@ -713,4 +714,64 @@ fn a_phone_hears_that_plain_opencode_goes_on_after_a_fault_of_ours() {
         _ => None,
     });
     assert_eq!(ran, Some(RunState::Stopped));
+}
+
+fn row(text: &mut String, state: &str, kr: &Kr) {
+    let mut buttons = kr.shows.commands.clone().unwrap();
+    buttons.sort_by_key(|button| button.order);
+    writeln!(text, "== {state}").unwrap();
+    for button in buttons {
+        writeln!(text, "{}", serde_json::to_string(&button).unwrap()).unwrap();
+    }
+}
+
+/// The buttons in each state, held against rows.txt, so that a change of any of them shows there. The
+/// demo of KalaReach's apps is made of that file. Run with `KR_BLESS=1` to write it again.
+#[test]
+fn offers_in_each_state_what_the_file_says() {
+    let mut text = String::new();
+    let server = server::new();
+    let mut kr = follows(&server);
+    let model = |id: &str, name: &str| json!({ "providerID": "opencode", "id": id, "name": name, "enabled": true });
+    let agent = |id: &str| json!({ "id": id, "mode": "primary" });
+    let command = |name: &str| json!({ "name": name, "description": name });
+    let session = json!({ "id": "ses_1", "title": "Fix the build", "agent": "build",
+        "model": { "providerID": "opencode", "id": "crux-alpha" }, "location": { "directory": "/w" },
+        "time": { "updated": now() } });
+    let earlier = json!({ "id": "ses_2", "title": "Write the notes",
+        "time": { "updated": now() - 4 * 3_600_000 } });
+    let commands = ["init", "review", "goal", "automation"].map(command);
+    server.borrow_mut().has.extend([
+        (
+            "/api/model".to_owned(),
+            json!([model("crux-alpha", "Crux-Alpha Free"), model("flint", "Flint 1.1 Free")]),
+        ),
+        ("/api/agent".to_owned(), json!([agent("build"), agent("plan")])),
+        ("/api/command".to_owned(), json!(commands)),
+        ("/api/session".to_owned(), json!([session, earlier])),
+        ("/api/session/ses_1".to_owned(), session.clone()),
+    ]);
+    kr.phones(Phones { look: true, show_held: true });
+    let hello = json!({ "kind": "hello", "instance": "i1", "url": URL, "password": "front",
+        "folder": "/w", "quits": true });
+    up(&mut kr, &hello);
+    kr.pass(Duration::from_millis(500));
+    row(&mut text, "new", &kr);
+    up(&mut kr, &json!({ "kind": "screen", "session": "ses_1" }));
+    kr.pass(Duration::from_millis(500));
+    event(&mut kr, "session.execution.started", json!({}));
+    enqueued(&mut kr, &server, &json!({ "id": "msg_1", "text": "Fix the build" }));
+    event(&mut kr, "session.inbox.delivered", json!({ "inboxID": "msg_1" }));
+    event(&mut kr, "session.execution.succeeded", json!({}));
+    kr.pass(Duration::from_millis(500));
+    row(&mut text, "rests", &kr);
+    event(&mut kr, "session.execution.started", json!({}));
+    kr.pass(Duration::from_millis(500));
+    row(&mut text, "works", &kr);
+
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rows.txt");
+    if std::env::var_os("KR_BLESS").is_some() {
+        std::fs::write(file, &text).unwrap();
+    }
+    assert_eq!(text, std::fs::read_to_string(file).unwrap_or_default());
 }

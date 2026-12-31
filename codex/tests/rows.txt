@@ -1,0 +1,36 @@
+== new
+{"id":"new","name":"New conversation","hint":"/new","icon":"new","does":{"is":"run"},"order":0}
+{"id":"resume","name":"Resume","hint":"/resume","icon":"resume","does":{"is":"pick","choices":[{"id":"th-0","name":"Why do the uploads time out?","detail":"3 h ago"}],"now":null},"order":1}
+{"id":"model","name":"Model: GPT-6.3-Astra","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"gpt-6.3-astra","name":"GPT-6.3-Astra","detail":"Our most capable and intuitive model."},{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","detail":"Fast, go-to model for coding and everyday work."}],"now":"gpt-6.3-astra"},"order":2}
+{"id":"effort","name":"Effort: Medium","hint":"/model","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":"Fast responses with lighter reasoning"},{"id":"medium","name":"Medium","detail":"Balances speed and reasoning depth for everyday tasks"},{"id":"high","name":"High","detail":"Greater reasoning depth for complex problems"}],"now":"medium"},"order":3}
+{"id":"permissions","name":"Permissions: Ask for approval","hint":"/permissions","icon":"permissions","does":{"is":"pick","choices":[{"id":"read-only","name":"Read Only","detail":""},{"id":"default","name":"Ask for approval","detail":""},{"id":"auto-review","name":"Approve for me","detail":""},{"id":"full","name":"Full Access","detail":""}],"now":"default"},"order":4}
+{"id":"plan","name":"Plan mode: Off","hint":"/plan","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Off","detail":""},{"id":"plan","name":"On","detail":""}],"now":"default"},"order":5}
+{"id":"compact","name":"Summarise","hint":"/compact","icon":"compact","does":{"is":"run"},"order":6}
+{"id":"review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":7}
+{"id":"init","name":"Set up AGENTS.md","hint":"/init","icon":"file","does":{"is":"run"},"order":8}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":9}
+== rests
+{"id":"new","name":"New conversation","hint":"/new","icon":"new","does":{"is":"pick","choices":[{"id":"start","name":"Start a new conversation","detail":"Resume brings this one back."}],"now":null},"order":0}
+{"id":"resume","name":"Resume","hint":"/resume","icon":"resume","does":{"is":"pick","choices":[{"id":"th-0","name":"Why do the uploads time out?","detail":"3 h ago"}],"now":null},"order":1}
+{"id":"model","name":"Model: GPT-6.3-Astra","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"gpt-6.3-astra","name":"GPT-6.3-Astra","detail":"Our most capable and intuitive model."},{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","detail":"Fast, go-to model for coding and everyday work."}],"now":"gpt-6.3-astra"},"order":2}
+{"id":"effort","name":"Effort: Medium","hint":"/model","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":"Fast responses with lighter reasoning"},{"id":"medium","name":"Medium","detail":"Balances speed and reasoning depth for everyday tasks"},{"id":"high","name":"High","detail":"Greater reasoning depth for complex problems"}],"now":"medium"},"order":3}
+{"id":"permissions","name":"Permissions: Ask for approval","hint":"/permissions","icon":"permissions","does":{"is":"pick","choices":[{"id":"read-only","name":"Read Only","detail":""},{"id":"default","name":"Ask for approval","detail":""},{"id":"auto-review","name":"Approve for me","detail":""},{"id":"full","name":"Full Access","detail":""}],"now":"default"},"order":4}
+{"id":"plan","name":"Plan mode: Off","hint":"/plan","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Off","detail":""},{"id":"plan","name":"On","detail":""}],"now":"default"},"order":5}
+{"id":"compact","name":"Summarise","hint":"/compact","icon":"compact","does":{"is":"pick","choices":[{"id":"start","name":"Summarise the conversation","detail":"Codex goes on with a summary only. You can still read everything here."}],"now":null},"order":6}
+{"id":"review","name":"Review changes","hint":"/review","icon":"review","does":{"is":"run"},"order":7}
+{"id":"init","name":"Set up AGENTS.md","hint":"/init","icon":"file","does":{"is":"run"},"order":8}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":9}
+== works
+{"id":"stop","name":"Stop","hint":"Esc","icon":"stop","does":{"is":"run"},"order":0}
+{"id":"model","name":"Model: GPT-6.3-Astra","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"gpt-6.3-astra","name":"GPT-6.3-Astra","detail":"Our most capable and intuitive model."},{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","detail":"Fast, go-to model for coding and everyday work."}],"now":"gpt-6.3-astra"},"order":1}
+{"id":"effort","name":"Effort: Medium","hint":"/model","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":"Fast responses with lighter reasoning"},{"id":"medium","name":"Medium","detail":"Balances speed and reasoning depth for everyday tasks"},{"id":"high","name":"High","detail":"Greater reasoning depth for complex problems"}],"now":"medium"},"order":2}
+{"id":"permissions","name":"Permissions: Ask for approval","hint":"/permissions","icon":"permissions","does":{"is":"pick","choices":[{"id":"read-only","name":"Read Only","detail":""},{"id":"default","name":"Ask for approval","detail":""},{"id":"auto-review","name":"Approve for me","detail":""},{"id":"full","name":"Full Access","detail":""}],"now":"default"},"order":3}
+{"id":"plan","name":"Plan mode: Off","hint":"/plan","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Off","detail":""},{"id":"plan","name":"On","detail":""}],"now":"default"},"order":4}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":5}
+== asks
+{"id":"stop","name":"Stop","hint":"Esc","icon":"stop","does":{"is":"run"},"order":0}
+{"id":"model","name":"Model: GPT-6.3-Astra","hint":"/model","icon":"model","does":{"is":"pick","choices":[{"id":"gpt-6.3-astra","name":"GPT-6.3-Astra","detail":"Our most capable and intuitive model."},{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","detail":"Fast, go-to model for coding and everyday work."}],"now":"gpt-6.3-astra"},"order":1}
+{"id":"effort","name":"Effort: Medium","hint":"/model","icon":"effort","does":{"is":"pick","choices":[{"id":"low","name":"Low","detail":"Fast responses with lighter reasoning"},{"id":"medium","name":"Medium","detail":"Balances speed and reasoning depth for everyday tasks"},{"id":"high","name":"High","detail":"Greater reasoning depth for complex problems"}],"now":"medium"},"order":2}
+{"id":"permissions","name":"Permissions: Ask for approval","hint":"/permissions","icon":"permissions","does":{"is":"pick","choices":[{"id":"read-only","name":"Read Only","detail":""},{"id":"default","name":"Ask for approval","detail":""},{"id":"auto-review","name":"Approve for me","detail":""},{"id":"full","name":"Full Access","detail":""}],"now":"default"},"order":3}
+{"id":"plan","name":"Plan mode: Off","hint":"/plan","icon":"plan","does":{"is":"pick","choices":[{"id":"default","name":"Off","detail":""},{"id":"plan","name":"On","detail":""}],"now":"default"},"order":4}
+{"id":"quit","name":"Quit","hint":"/quit","icon":"exit","does":{"is":"run"},"order":5}
