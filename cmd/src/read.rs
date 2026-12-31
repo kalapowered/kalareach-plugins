@@ -156,9 +156,9 @@ mod tests {
     fn each_command_of_a_line_begins_with_a_word() {
         for (line, begins, sure) in [
             ("claude", "claude", true),
-            (r"cd /d C:\it's && clc --model opus", "cd clc", true),
+            (r"cd /d C:\it's && ai --model opus", "cd ai", true),
             (r#""C:\a b\c.exe" x 2>nul & @echo a>b.txt"#, r"C:\a b\c.exe echo", true),
-            ("(cd shop & call clc) > file", "cd clc", true),
+            ("(cd shop & call ai) > file", "cd ai", true),
             ("claude %1", "claude", false),
             ("if exist x claude", "", false),
         ] {

@@ -74,8 +74,8 @@ mod tests {
     fn an_alias_is_counted_in_any_letter_case() {
         let aliases = call(Call::Aliases {
             shell: "pwsh".to_owned(),
-            printed: "clc\0claude.exe --model opus @args\0gs\0\n  git status\n\0".to_owned(),
-            history: "CLC\ncd C:\\shop\\; clc -c\ngs\necho clc\n".to_owned(),
+            printed: "ai\0claude.exe --model opus @args\0gs\0\n  git status\n\0".to_owned(),
+            history: "AI\ncd C:\\shop\\; ai -c\ngs\necho ai\n".to_owned(),
         });
         let Answer::Aliases { mut aliases } = aliases else { panic!("{aliases:?}") };
         aliases.sort_by(|a, b| a.name.cmp(&b.name));

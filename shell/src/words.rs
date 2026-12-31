@@ -265,14 +265,14 @@ mod tests {
             let split = split(line, syntax);
             split.commands.iter().filter_map(Words::name).collect::<Vec<_>>().join(" ")
         };
-        assert_eq!(begins("clc", &POSIX), "clc");
-        assert_eq!(begins("cd ~/shop && FOO=1 clc --model opus; date", &POSIX), "cd clc date");
-        assert_eq!(begins("(cd ~/shop && clc)", &POSIX), "cd clc");
+        assert_eq!(begins("ai", &POSIX), "ai");
+        assert_eq!(begins("cd ~/shop && FOO=1 ai --model opus; date", &POSIX), "cd ai date");
+        assert_eq!(begins("(cd ~/shop && ai)", &POSIX), "cd ai");
         let asks = "claude 'Why does make && cc main.c fail?'; date";
         assert_eq!(begins(asks, &POSIX), "claude date");
-        assert_eq!(begins(r"cd ~/Sarah\'s\ shop && clc", &POSIX), "cd clc");
-        assert_eq!(begins("noglob exec -a x clc", &POSIX), "x");
-        assert_eq!(begins("command -v clc", &POSIX), "command");
+        assert_eq!(begins(r"cd ~/Sarah\'s\ shop && ai", &POSIX), "cd ai");
+        assert_eq!(begins("noglob exec -a x ai", &POSIX), "x");
+        assert_eq!(begins("command -v ai", &POSIX), "command");
     }
 
     #[test]

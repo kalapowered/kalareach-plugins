@@ -17,7 +17,7 @@ pub fn files(os: Os, here: &Here) -> Answer {
         Some(folder) => format!("{folder}/.zshrc"),
         None => home.clone(),
     };
-    // The line of an installation from before 31 December 2026, which has no note of where it is. Goes
+    // The line of an installation by 0.1.1968 or before, which has no note of where it is. Goes
     // when nobody has one of those any more.
     let before = if file == home { vec![] } else { vec![home] };
     Answer::StartFiles {

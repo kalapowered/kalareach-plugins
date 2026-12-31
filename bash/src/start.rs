@@ -31,7 +31,7 @@ pub fn files(shell: &str, os: Os, here: Here) -> Answer {
         // Terminal windows on a Mac start login shells too. Plain sh reads `.profile` as well, so they
         // load what suits both, which comes with the plugin of sh and leads back to `start.bash`.
         Os::Mac => vec![bashrc, start::file(login(), here.loads("start.sh"))],
-        // The lines of an installation from before 31 December 2026, which has no note of where they
+        // The lines of an installation by 0.1.1968 or before, which has no note of where they
         // are. Goes when nobody has one of those any more.
         _ => vec![StartFile { before: login(), ..bashrc }],
     };
