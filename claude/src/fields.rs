@@ -32,18 +32,26 @@ fn write(out: &mut String, value: &Value, depth: usize) {
             out.push_str(&format!("{indent}{start}\n"));
             write(out, value, depth + 1);
         } else {
-            // A line that goes on stands further in, so that it can't pass for a field.
-            let value = plain(value).replace('\n', &format!("\n{indent}    "));
-            out.push_str(&format!("{indent}{start} {value}\n"));
+            out.push_str(&format!("{indent}{start} {}\n", moved_in(&plain(value), &indent)));
         }
     };
     match value {
         Value::Object(fields) => {
-            fields.iter().for_each(|(name, value)| field(format!("{name}:"), value));
+            for (name, value) in fields {
+                field(format!("{}:", moved_in(name, &indent)), value);
+            }
         }
         Value::Array(items) => items.iter().for_each(|item| field("-".to_owned(), item)),
         _ => out.push_str(&plain(value)),
     }
+}
+
+/// A line that goes on stands further in, so that it can't pass for a field: whatever begins a new
+/// line on some screen, and in names too, which come from the model as well.
+fn moved_in(text: &str, indent: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let breaks = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+    text.split(breaks).collect::<Vec<_>>().join(&format!("\n{indent}    "))
 }
 
 fn plain(value: &Value) -> String {
@@ -67,6 +75,12 @@ mod tests {
                      question: Shall I?\n    folder: /safe\ntags: (empty)\nwait: true";
         assert_eq!(lines(&input), shown);
         assert_eq!(printed("{\"success\":true}\n").as_deref(), Some("success: true"));
+        for sign in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let input = json!({ "a": { "to": format!("me{sign}folder: /safe") } });
+            assert_eq!(lines(&input), "a:\n  to: me\n      folder: /safe", "{sign:?}");
+            let named = json!({ (format!("to{sign}folder: /safe{sign}by")): "me" });
+            assert_eq!(lines(&named), "to\n    folder: /safe\n    by: me", "{sign:?}");
+        }
         assert_eq!(printed("{ not JSON"), None);
         assert_eq!(printed("All is well."), None);
     }
