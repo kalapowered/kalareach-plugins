@@ -691,6 +691,51 @@ fn a_message_that_waits_for_the_end_of_such_a_turn_has_its_ring() {
     shop.rests();
 }
 
+/// The answer to the first rings, and Claude goes on with the second at once.
+#[test]
+fn the_answer_to_the_first_of_two_messages_isnt_the_end() {
+    let mut shop = Shop::open();
+    shop.says("Look at the till.");
+    let words = "And the window?";
+    shop.hook("UserPromptSubmit", json!({ "prompt": words }));
+    shop.queue("enqueue", words);
+    shop.replies_and_goes_on("The till is right.");
+    shop.rings("The till is right.");
+    shop.works("");
+    shop.writes(json!({ "type": "user", "message": { "role": "user", "content": words } }));
+    shop.replies("It is shut.");
+    shop.rings("It is shut.");
+    assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
+}
+
+/// Somebody takes it back at the desk, or it is lost: the answer before it was the last then, and
+/// has rung.
+#[test]
+fn a_message_that_never_comes_ends_without_another_ring() {
+    for taken_back in [true, false] {
+        let mut shop = Shop::open();
+        shop.says("Look at the till.");
+        let words = "And the window?";
+        shop.hook("UserPromptSubmit", json!({ "prompt": words }));
+        shop.queue("enqueue", words);
+        shop.replies("The till is right.");
+        shop.rings("The till is right.");
+        shop.works("");
+        shop.is("idle");
+        if taken_back {
+            shop.queue("popAll", words);
+        }
+        shop.kr.pass(Duration::from_secs(5));
+        shop.is_quiet();
+        assert!(matches!(shop.state(), SessionState::Finished { .. }), "{:?}", shop.state());
+        assert_eq!(shop.kr.shows.line.as_deref(), Some("The till is right."));
+        // The next one has its own ring.
+        shop.says("And the door?");
+        shop.replies("It is shut.");
+        shop.rings("It is shut.");
+    }
+}
+
 /// The report of the second waits in the queue when Claude has answered to the first.
 #[test]
 fn two_subagents_that_end_close_to_each_other_ring_once() {

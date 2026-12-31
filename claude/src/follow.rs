@@ -494,6 +494,8 @@ pub struct Follow {
     owes: bool,
     /// The last turn has ended silently only because another one was to follow.
     follows: bool,
+    /// Phones have heard of its reply already, and Claude has begun nothing since.
+    heard: bool,
     /// The last turn has ended while no instance was there, and nobody has said so yet.
     pub missed: bool,
     /// `kr` has heard from this instance that Claude Code works.
@@ -629,6 +631,7 @@ impl Follow {
             had_agents: false,
             owes: false,
             follows: false,
+            heard: false,
             missed: false,
             said_it_works: false,
             rang: None,
@@ -1285,9 +1288,13 @@ impl Follow {
     /// a question to them, and once work in the background is over: not each time that Claude has
     /// heard from one of several subagents, or from a command that runs on.
     pub fn finished(&mut self) {
-        let at = now();
         // Without a word about itself nothing would tell that nothing follows.
-        let follows = self.reading.has_queued() && self.status().is_some();
+        self.ends(self.reading.has_queued() && self.status().is_some());
+    }
+
+    /// `follows`: another turn begins by itself.
+    fn ends(&mut self, follows: bool) {
+        let at = now();
         let works = self.has_agents() && self.status() == Some(true);
         // Of a turn that began too far back for this instance nobody knows, so it counts as theirs.
         let asked = !self.reading.news || self.reading.asked || self.owes && !follows;
@@ -1295,18 +1302,10 @@ impl Follow {
         let asks = Reply::read(&self.said).asks().is_some();
         let theirs = self.reading.by_agent && !self.had_agents && self.cx.can_notify();
         let quiet = !asked && !asks && (theirs || self.heard_only_from_what_runs());
-        if follows && !works && !asked && !asks {
-            // What is worth a ring gets it at the end of all.
-            self.had_agents |= !quiet;
-            let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
-            self.turn_over(SessionState::Working { since });
-            self.follows = true;
-            return;
-        }
         // A `kr` that can't notify rings for a reply to the person only as for an end.
-        if works && !asks && (!asked || self.cx.can_notify()) {
-            self.had_agents = true;
-            let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
+        if (works || follows) && !asks && (!asked || self.cx.can_notify()) {
+            // What is worth a ring and has had none gets it at the end of all.
+            self.had_agents |= works || !asked && !quiet;
             if asked {
                 // As `kr` does for an end: whoever sits there has a short turn in front of them.
                 let short = self.working.is_some_and(|since| at.saturating_sub(since) <= SHORT);
@@ -1315,8 +1314,17 @@ impl Follow {
                     self.cx.notify_only(closing_line(&self.said), at);
                 }
                 self.owes = false;
+                if !works {
+                    // The next turn has a time of its own.
+                    self.says_first(SessionState::Idle);
+                    self.helped = Some(at);
+                }
             }
-            return self.turn_over(SessionState::Working { since });
+            let since = *self.helped.get_or_insert(self.working.unwrap_or(at));
+            self.turn_over(SessionState::Working { since });
+            self.follows = follows && !works;
+            self.heard = asked && !works;
+            return;
         }
         self.turn_over(match quiet {
             true => SessionState::Idle,
@@ -1331,7 +1339,7 @@ impl Follow {
     /// Claude Code has rested for a while, so nothing follows any more.
     pub fn finished_long_ago(&mut self) {
         self.reading.forget_news();
-        self.finished();
+        self.ends(false);
     }
 
     /// The newest turn was begun by a word of something in the background, such as a line of a log,
@@ -1438,11 +1446,13 @@ impl Follow {
         if !works {
             (self.helped, self.had_agents, self.owes) = (None, false, false);
         }
-        if let SessionState::Finished { at, .. } = state {
+        if let SessionState::Finished { at, failed } = state {
             // Phones ring only for what `kr` has seen at work. The turn may have begun where neither
             // a hook nor an instance told of it.
             let read = Some((self.reading.said, self.reading.unasked));
-            if !self.said_it_works && self.rang != read {
+            if std::mem::take(&mut self.heard) && !failed {
+                self.says_first(SessionState::Idle);
+            } else if !self.said_it_works && self.rang != read {
                 self.says_first(SessionState::Working { since: at });
             }
             self.rang = read;
@@ -2108,6 +2118,7 @@ impl Follow {
                 }
                 _ => {}
             }
+            self.heard &= !self.reading.turn;
             // It was only a note about what Claude has had already, and that begins no turn.
             if self.follows && !self.reading.has_queued() {
                 self.follows = false;
