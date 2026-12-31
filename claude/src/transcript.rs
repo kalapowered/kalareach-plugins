@@ -42,6 +42,9 @@ impl Entry {
     }
 }
 
+/// The item of a message in Claude Code's queue begins so, and then says since when it is there.
+pub const QUEUED: &str = "queued:";
+
 /// A message from a phone that was typed and that Claude Code hasn't written down yet.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Typed {
@@ -1132,7 +1135,7 @@ impl Reading {
                 let time = record["timestamp"].as_str().unwrap_or_default();
                 let typed = self.phone(&text, at);
                 let again = typed.as_ref().and_then(|typed| typed.id.clone());
-                let id = self.row(format!("queued:{time}"), again);
+                let id = self.row(format!("{QUEUED}{time}"), again);
                 if typed.is_some() {
                     self.ours.insert(id.clone());
                 }

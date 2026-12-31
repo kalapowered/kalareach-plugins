@@ -8,7 +8,7 @@ use super::cut;
 use super::streams::{From, MOST, Next, Stream};
 use crate::api::manifest::Manifest;
 use crate::api::stand_in::{Act, Happened, Side, StandIn};
-use crate::api::talk::{Answer, Ask, What, Why};
+use crate::api::talk::{Answer, Ask, Said, What, Why};
 use crate::api::{
     self, AtPrompt, Card, Desk, Did, Error, Event, FileInfo, Hook, Host, Http, INTERFACE, Made,
     Not, On, Only, Os, Over, Parcel, Phones, Process, Program, Reopens, Reply, Request, Role, Row,
@@ -1140,7 +1140,11 @@ impl Kr {
             }
             Want::Written { start } => {
                 let wrote = |(id, what): &(String, What)| match what {
-                    What::Wrote { text, .. } if id.starts_with(&start) => {
+                    What::Wrote { text, .. }
+                    | What::Note { text, .. }
+                    | What::Said(Said { text, .. })
+                        if id.starts_with(&start) =>
+                    {
                         Some((id.clone(), text.clone()))
                     }
                     _ => None,

@@ -11,7 +11,7 @@ use crate::live::{self, Live};
 use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
-use crate::transcript::{Entry, FROM_AGENTS, Reading, Round, STOPPED, Typed};
+use crate::transcript::{Entry, FROM_AGENTS, QUEUED, Reading, Round, STOPPED, Typed};
 use crate::{limit, past, say, screen, sessions, tools, whole};
 use kr_plugin::api::reply::Reply;
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
@@ -19,7 +19,7 @@ use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, 
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::task::JoinHandle;
-use kr_plugin::text::closing_line;
+use kr_plugin::text::{closing_line, millis};
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
@@ -237,6 +237,14 @@ struct Taking {
     begun: Vec<(Entry, bool)>,
     left: usize,
     halts: bool,
+}
+
+/// Since when a message waits, by the id of its row.
+fn waits_since(id: &str) -> Option<u64> {
+    match id.strip_prefix(LATER) {
+        Some(rest) => rest.split('-').next()?.parse().ok(),
+        None => millis(id.strip_prefix(QUEUED)?),
+    }
 }
 
 /// A message that waited comes again where it was taken, behind what was written meanwhile: it
@@ -1907,6 +1915,7 @@ impl Follow {
                 entry.id = id;
             }
         }
+        self.keep_rows(entries).await;
         // The hooks of the last turn may still be on their way.
         let turn = entries.iter().rposition(|entry| matches!(entry.what, What::Said(_)));
         for entry in &mut entries[turn.unwrap_or(0)..] {
@@ -1915,6 +1924,27 @@ impl Follow {
                 && !self.cx.has(&entry.id)
             {
                 entry.id = id;
+            }
+        }
+    }
+
+    /// A message that waited here before it was typed, or that a stop held, has kept its row. Which
+    /// record is which only the instance knew that sent it, so here it is by the words again.
+    async fn keep_rows(&self, entries: &mut [Entry]) {
+        let mut rows = self.cx.written(LATER).await;
+        let held = self.cx.written(QUEUED).await.into_iter();
+        rows.extend(held.filter(|(id, _)| self.reading.popped.contains(id)));
+        // One that still waits isn't written down anywhere.
+        let waiting = self.cx.all_waiting();
+        rows.retain(|(id, _)| waiting.iter().all(|one| one.item != *id));
+        for entry in entries.iter_mut().rev().filter(|entry| !self.cx.has(&entry.id)) {
+            let What::Said(said) = &entry.what else { continue };
+            // An older record with the same words is another message.
+            let before = |id: &str| waits_since(id).is_some_and(|at| at <= entry.at + 2000);
+            let (_, said) = say::files_first(&said.text, &self.uploads);
+            let same = |(id, words): &(String, String)| words == said && before(id);
+            if let Some(row) = rows.iter().rposition(same) {
+                entry.id = rows.remove(row).0;
             }
         }
     }
@@ -2386,8 +2416,8 @@ impl Follow {
         let mut waits = Vec::new();
         for one in self.cx.all_waiting() {
             let known = |typed: &Typed| typed.id.as_ref() == Some(&one.item);
-            let since = one.item.strip_prefix(LATER).and_then(|rest| rest.split('-').next());
-            let Some(at) = since.and_then(|since| since.parse().ok()) else { continue };
+            let later = Some(&*one.item).filter(|item| item.starts_with(LATER));
+            let Some(at) = later.and_then(waits_since) else { continue };
             if one.stands == Stands::Held
                 || self.reading.typed.iter().any(known)
                 || path::here().stem(transcript) != Some(&*one.message.conversation)

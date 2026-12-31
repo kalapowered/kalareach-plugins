@@ -311,6 +311,24 @@ fn a_held_message_is_still_held_after_a_restart() {
     assert_eq!(scene.typed_now(Duration::from_secs(1)), "And then say apple.");
 }
 
+/// Its record is a new one, and the queue still has the one that the stop took back.
+#[test]
+fn a_held_message_that_was_sent_stands_once_when_the_conversation_is_opened_again() {
+    let (mut scene, item) = held();
+    scene.kr.send_held(&item);
+    scene.typed_now(Duration::from_millis(100));
+    scene.in_the_prompt("And then say apple.");
+    scene.typed_now(Duration::from_millis(400));
+    scene.in_the_prompt("");
+    let said = json!({ "type": "user", "uuid": "sent", "timestamp": "2099-01-01T00:00:00.500Z",
+                       "message": { "role": "user", "content": "And then say apple." } });
+    scene.kr.append(&scene.transcript, format!("{said}\n"));
+    scene.kr.pass(Duration::from_secs(2));
+    let before = scene.said();
+    opens_again(&mut scene);
+    assert_eq!(scene.said(), before);
+}
+
 #[test]
 fn a_held_message_whose_words_were_all_typed_is_sent_by_the_next_instance() {
     let (mut scene, item) = held();
@@ -735,6 +753,65 @@ fn messages_behind_a_question_are_typed_after_the_answer() {
     assert_eq!(waits(&scene), []);
     assert_eq!(scene.said()[1..], ["And then say apple.", "And then say pear."]);
     scene.finish();
+}
+
+/// `/exit` and `claude --continue`: another process reads the same conversation, and nobody has told
+/// it which record is which row.
+fn opens_again(scene: &mut Scene) {
+    scene.kr.saved = None;
+    scene.kr.restart_without_hooks();
+    let event = json!({ "transcript_path": scene.transcript, "cwd": "/work", "source": "resume" });
+    scene.kr.hook_tells("SessionStart", &event);
+    scene.kr.pass(Duration::from_secs(5));
+}
+
+#[test]
+fn a_message_that_waited_behind_a_question_stands_once_when_the_conversation_is_opened_again() {
+    let mut scene = Scene::open("behind_a_question");
+    scene.to("asks for a command");
+    let first = "Run exactly this shell command, once and in the foreground, and nothing else: \
+                 touch one.txt . If it is refused, stop and say so. Then answer with one word.";
+    scene.kr.say(first);
+    scene.to("two messages come");
+    let ask = scene.asked();
+    scene.kr.phones(Phones { look: true, show_held: true });
+    let later = ["And then say apple.", "And then say pear."];
+    for words in later {
+        scene.kr.say(words);
+    }
+    scene.to("the answer");
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+    scene.to("done");
+    let before = scene.kr.items.clone();
+    assert_eq!(scene.said()[1..], later);
+    opens_again(&mut scene);
+    assert_eq!(scene.said()[1..], later);
+    let ids = |items: &[(String, What)]| items.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&scene.kr.items), ids(&before));
+}
+
+#[test]
+fn a_message_with_a_file_that_waited_behind_a_question_stands_once_too() {
+    let mut scene = Scene::open("behind_a_question");
+    scene.to("asks for a command");
+    let first = "Run exactly this shell command, once and in the foreground, and nothing else: \
+                 touch one.txt . If it is refused, stop and say so. Then answer with one word.";
+    scene.kr.say(first);
+    scene.to("two messages come");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    let file = "/home/me/.kalareach/uploads/a1/notes one.txt";
+    let (text, files) = ("What is in it?".to_owned(), vec![file_ref(file.to_owned())]);
+    scene.kr.wish(Wish::Say { text, files, now: false });
+    let words = format!("{} What is in it?", file.replace(' ', "\\ "));
+    let said = json!({ "type": "user", "uuid": "f11e", "timestamp": "2099-01-01T00:00:00.500Z",
+                       "message": { "role": "user", "content": words } });
+    let transcript = scene.kr.files.get_mut(&scene.transcript).unwrap();
+    transcript.extend(format!("{said}\n").as_bytes());
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(5));
+    assert_eq!((waits(&scene), &scene.said()[1..]), (vec![], &["What is in it?".to_owned()][..]));
+    opens_again(&mut scene);
+    assert_eq!(scene.said()[1..], ["What is in it?"]);
 }
 
 #[test]
