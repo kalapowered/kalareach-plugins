@@ -80,6 +80,32 @@ fn stop_with(scene: &str, two: [&str; 2]) -> Scene {
     scene
 }
 
+/// Up brings the waiting ones back into the box, and somebody pastes a text there in that moment.
+#[test]
+fn a_stop_leaves_what_somebody_pastes_behind_the_waiting_ones() {
+    let mut scene = Scene::open("stop_with_queue");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.to("a turn that takes time");
+    scene.kr.say("Write 1500 words about tides. No tools.");
+    scene.until_keys("And then say apple.");
+    let two = ["And then say apple.", "And then say pear."];
+    let _ = two.map(|words| scene.kr.say(words));
+    scene.to("Stop: the waiting ones come back");
+    scene.typed_now(Duration::ZERO);
+    scene.kr.stop();
+    assert_eq!(scene.typed_now(Duration::from_millis(50)), "\u{1b}[A");
+    scene.kr.typed_at_the_desk();
+    scene.in_the_prompt("And then say apple. And then say pear.[Pasted text #1 +20 lines]");
+    let popped = two.map(|words| {
+        json!({ "type": "queue-operation", "operation": "popAll", "content": words,
+                "timestamp": "2026-01-01T00:00:08.221Z" })
+    });
+    let transcript = scene.transcript.clone();
+    popped.iter().for_each(|one| scene.kr.append(&transcript, format!("{one}\n")));
+    let typed = scene.typed_now(Duration::from_secs(20));
+    assert!(typed.starts_with('\u{1b}') && !typed.contains('\u{15}'), "{typed:?}");
+}
+
 fn first_line(words: &str) -> &str {
     words.lines().next().unwrap_or_default()
 }

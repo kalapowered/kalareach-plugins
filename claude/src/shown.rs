@@ -602,7 +602,9 @@ impl Turn {
                 sleep(PICTURE).await;
                 continue;
             }
-            let guarded = !stops && !calm && (!how.words || bytes.len() <= AT_ONCE);
+            // The Esc of a Stop waits for nobody. What it empties before that can be somebody's.
+            let esc = stops && bytes == b"\x1b";
+            let guarded = !esc && !calm && (!how.words || bytes.len() <= AT_ONCE);
             only.desk = guarded.then_some(desk.keys);
             // Where Claude Code draws faster than this computer looks, the rows have to do at last.
             only.picture = (!self.stops && !last).then(|| self.picture());

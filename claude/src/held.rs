@@ -325,6 +325,10 @@ async fn stop_all(
     back: &mut Back,
 ) -> Stopped {
     let mut now = waiting(me).await;
+    // What somebody types from here on can stand in the box with what comes back into it, where the
+    // sign of a paste looks like any other. Then all of it is theirs.
+    let keys = screen.desk().keys;
+    let ours = |_: &[String]| screen.desk().keys == keys;
     // Claude Code takes what still waits after an Esc, one after another or all at once, also the
     // news of what ended in the background. Stopped again before it has answered, it puts a
     // person's words back into the box.
@@ -363,7 +367,7 @@ async fn stop_all(
                 // Before the Esc: with words in the box nothing there says that a turn runs.
                 if holds
                     && boxed.is_some()
-                    && say::erase(screen, boxed.clone(), Some(all), |_| true).await.is_ok()
+                    && say::erase(screen, boxed.clone(), Some(all), ours).await.is_ok()
                 {
                     boxed = None;
                 }
@@ -426,7 +430,7 @@ async fn stop_all(
         if holds && now.keeps && rests {
             // So that it doesn't read them as one with the Esc.
             sleep(CLOSES).await;
-            if say::erase(screen, boxed, None, |_| true).await.is_ok() {
+            if say::erase(screen, boxed, None, ours).await.is_ok() {
                 *back = Back::Held;
             }
         }
@@ -494,13 +498,13 @@ impl Follow {
                     }
                 },
             };
+            if counts {
+                tell(&me, Msg::Stopped { number, rests: matches!(stopped, Stopped::Rests) });
+            }
             let Some(wish) = wish else { return };
             wish.say(match stopped {
                 Stopped::Rests => Did::Done,
                 Stopped::Unpressed => Did::Plain,
-            if counts {
-                tell(&me, Msg::Stopped { number, rests: matches!(stopped, Stopped::Rests) });
-            }
                 Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
                 Stopped::Unsure => no(
                     Why::NotNow,
