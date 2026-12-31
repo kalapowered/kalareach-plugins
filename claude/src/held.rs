@@ -438,6 +438,10 @@ impl Follow {
     /// Stops Claude Code, and nothing that waits runs after it. `wish`: the person's, unless a turn
     /// that began by itself is stopped.
     pub async fn stop(&mut self, by: By, wish: Option<Wished>) {
+        // On the full screen the person sees the list or the agent, and there it is only a key.
+        if by == By::Key && self.screen.is_in_agents() {
+            return wish.map_or((), |wish| wish.say(Did::Plain));
+        }
         let closes = by == By::Key
             && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
         if by != By::Itself && !closes {
