@@ -16,6 +16,8 @@ pub const DRAW: Duration = Duration::from_secs(2);
 const TAKE: Duration = Duration::from_secs(5);
 /// The same for what ends it. It says nothing until then, and may need a while.
 const LEAVE: Duration = Duration::from_secs(20);
+/// How often the prompt is looked at anew where it changed just before Enter.
+const LOOKS: u8 = 3;
 const LEAVES: [&str; 8] = ["/exit", "/quit", "exit", "quit", ":q", ":q!", ":wq", ":wq!"];
 /// How long `kr` may take to see that something else is in front.
 const SEES: Duration = Duration::from_millis(500);
@@ -278,49 +280,51 @@ async fn enter(
     };
     let drawn = !end.is_empty() && screen.until(DRAW, held).await;
     sleep(Duration::from_millis(150)).await;
-    // Somebody at the desk can be in the list of the agents since, and Enter opens one there.
-    if !screen.leaves_agents().await {
-        return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
-    }
-    // Neither the words nor the footer of the prompt: something else is in front, and Enter would
-    // answer it.
-    let rows = screen.rows();
-    // A dialog above the prompt leaves the words in it, and takes the key all the same.
-    if !is_here(&rows, name) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
-        return kept(screen).await;
-    }
-    let entered = screen::prompt(&rows).filter(|_| held(&rows));
-    // Somebody has typed meanwhile, and the message isn't all that stands there.
-    if !ours(entered.as_deref().unwrap_or_default()) {
-        return kept(screen).await;
-    }
-    // What was put aside comes back once the message is taken, and can look just like it: then
-    // only the notice that goes with it says so, and nothing in the prompt is this message.
-    let marked = aside && stashed(&rows);
-    screen.last.borrow_mut().clone_from(if aside { &None } else { &entered });
-    let before = screen.submitted();
-    // Only while the prompt is what was just seen.
-    let as_seen = |rows: &[String]| {
+    let as_seen = |rows: &[String], entered: &Option<String>| {
         is_here(rows, name)
-            && match &entered {
+            && match entered {
                 Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
                 None => screen::mode(rows).is_some(),
             }
     };
-    if let Some(told) = told {
-        told.whole(false).await;
-    }
-    let mut pressed = screen.press_calmly(b"\r", as_seen).await;
-    // They went down to the list in that moment.
-    if pressed == Err(Not::Screen) && screen.is_in_agents() && screen.leaves_agents().await {
-        pressed = screen.press_calmly(b"\r", as_seen).await;
-    }
-    match pressed {
-        Ok(()) => {}
-        Err(Not::Stopped) => return Said::Stopped,
-        Err(Not::Screen | Not::Desk | Not::Late) => return kept(screen).await,
-        Err(_) => return Said::Cut,
-    }
+    let mut looks = 0;
+    let (entered, marked, before) = loop {
+        // Somebody at the desk can be in the list of the agents since, and Enter opens one there.
+        if !screen.leaves_agents().await {
+            return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
+        }
+        // Neither the words nor the footer of the prompt: something else is in front, and Enter
+        // would answer it.
+        let rows = screen.rows();
+        // A dialog above the prompt leaves the words in it, and takes the key all the same.
+        if !is_here(&rows, name) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
+            return kept(screen).await;
+        }
+        let entered = screen::prompt(&rows).filter(|_| held(&rows));
+        // Somebody has typed meanwhile, and the message isn't all that stands there.
+        if !ours(entered.as_deref().unwrap_or_default()) {
+            return kept(screen).await;
+        }
+        // What was put aside comes back once the message is taken, and can look just like it: then
+        // only the notice that goes with it says so, and nothing in the prompt is this message.
+        let marked = aside && stashed(&rows);
+        screen.last.borrow_mut().clone_from(if aside { &None } else { &entered });
+        let before = screen.submitted();
+        if let Some(told) = told.filter(|_| looks == 0) {
+            told.whole(false).await;
+        }
+        // Only while the prompt is what was just seen.
+        match screen.press_calmly(b"\r", |rows| as_seen(rows, &entered)).await {
+            Ok(()) => break (entered, marked, before),
+            // Claude Code writes "[Image #1]" in place of a picture's path once it has read the
+            // file, which can be just now.
+            Err(Not::Screen) if looks < LOOKS => looks += 1,
+            Err(Not::Stopped) => return Said::Stopped,
+            Err(Not::Screen | Not::Desk | Not::Late) => return kept(screen).await,
+            Err(_) => return Said::Cut,
+        }
+        sleep(Duration::from_millis(150)).await;
+    };
     // Taken once the prompt is no longer what it was at Enter: Claude Code may bring a paste back
     // at once, which looks much the same. `/exit` ends it, and its screen stays as it was. A message
     // that a hook of the person's refuses is back in the prompt sooner than anybody looks.
@@ -344,7 +348,8 @@ async fn enter(
     // Once more, if the prompt is still exactly that: no dialog is in front then.
     let rows = screen.rows();
     if !taken && screen::mode(&rows).is_some() && screen::panel(&rows).is_none() {
-        taken = screen.press_calmly(b"\r", as_seen).await.is_ok() && screen.until(TAKE, sent).await;
+        let same = |rows: &[String]| as_seen(rows, &entered);
+        taken = screen.press_calmly(b"\r", same).await.is_ok() && screen.until(TAKE, sent).await;
     }
     if taken && now {
         // Claude Code's "send now": Ctrl+X Ctrl+S.

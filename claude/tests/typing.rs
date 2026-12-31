@@ -228,6 +228,28 @@ fn a_picture_and_a_file_go_in_before_the_words() {
     scene.finish();
 }
 
+/// Claude Code writes its sign for a picture in place of the path once it has read the file. On a
+/// busy computer that is only just before Enter.
+#[test]
+fn enter_comes_also_after_a_path_that_became_a_picture_at_the_last_moment() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let (picture, words) = ("/home/me/rec/dot.png", "What is this?");
+    let files = vec![file_ref(picture.to_owned())];
+    let wish = scene.kr.wish(Wish::Say { text: words.to_owned(), files, now: false });
+    let typed = scene.typed_now(Duration::from_millis(400));
+    assert!(typed.contains(picture) && typed.ends_with(words), "{typed:?}");
+    scene.in_the_prompt(&format!("{picture} {words}"));
+    scene.kr.before_typed(move |screen| {
+        let row = screen.rows.values_mut().find(|row| row.text.contains(picture)).unwrap();
+        row.text = row.text.replace(picture, "[Image #1]");
+    });
+    assert_eq!(scene.typed_now(Duration::from_secs(1)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.pass(Duration::from_secs(1));
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+}
+
 #[test]
 fn a_file_from_a_phone_shows_as_a_file_and_not_as_its_path() {
     let mut scene = with_files();
