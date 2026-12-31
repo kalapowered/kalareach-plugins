@@ -361,6 +361,28 @@ fn a_subagent_asks_the_phones_while_somebody_reads_further_up() {
     }
 }
 
+/// They may only think about the next word, and the dialog would take that for an answer.
+#[test]
+fn a_subagent_waits_longer_for_somebody_who_has_begun_a_message() {
+    let rule = "─".repeat(100);
+    for (held, seconds) in [("", 1), (" and then", 3)] {
+        let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+            .on_run(|_, _| (b"{}".to_vec(), 0))
+            .start();
+        kr.hook_tells("SessionStart", &json!({ "source": "startup", "cwd": "/home/me/w" }));
+        kr.draw(&format!("● one\n{rule}\n❯{held}\n{rule}\n  ⏸ manual mode on"));
+        kr.typed_at_the_desk();
+        let input = json!({ "command": "ls" });
+        let call = json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": input });
+        kr.hook("PermissionRequest", &call);
+        let ended = |kr: &Kr| kr.printed.iter().any(|(_, words)| words.is_empty());
+        kr.pass(Duration::from_millis(1000 * seconds - 200));
+        assert!(!ended(&kr), "{held:?}");
+        kr.pass(Duration::from_millis(400));
+        assert!(ended(&kr) && kr.asks.is_empty(), "{held:?}");
+    }
+}
+
 /// As after "No" at the desk. With `interrupt`, Claude Code ends the whole subagent.
 #[test]
 fn a_subagent_hears_a_no_and_goes_on() {
