@@ -509,9 +509,15 @@ pub fn reason(rows: &[String], call: &Call) -> Option<String> {
         return None;
     }
     let mut reason = Vec::new();
+    let mut about = false;
     for part in said.split(|row| row.trim().is_empty()) {
-        // What the server of a tool says about it is no reason to ask.
+        // What the server of a tool says about it is no reason to ask. Each row of it has a bar,
+        // and it may have empty ones between.
         if part.first().is_some_and(|row| row.trim_start().starts_with("About the ")) {
+            about = true;
+            continue;
+        }
+        if about && part.iter().all(|row| row.trim_start().starts_with('│')) {
             continue;
         }
         for row in part {
@@ -901,6 +907,14 @@ mod tests {
         let shown = asks("probe — Deploy It Tool", " target: \"live\"", &tool);
         assert_eq!(reason(&shown, &Call::Named("deploy it Tool".to_owned())), said);
         assert_eq!(reason(&shown, &Call::Named("drop it Tool".to_owned())), None);
+        let more =
+            " About the shop — Send Mail Tool:\n │ Sends one.\n\n │ This tool: shop — Send Mail";
+        let named = Call::Named("send mail Tool".to_owned());
+        let shown = asks("shop — Send Mail Tool: (MCP)", " to: \"ann\"", more);
+        assert_eq!(reason(&shown, &named).as_deref(), Some(""));
+        let shown =
+            asks("shop — Send Mail Tool: (MCP)", " to: \"ann\"", &format!("{more}\n\n{hook}"));
+        assert_eq!(reason(&shown, &named), said);
         let shown = asks("Fetch", " url: https://a.example/b\n prompt: title?", hook);
         assert_eq!(reason(&shown, &Call::Box("url: https://a.example/b".to_owned())), said);
         assert_eq!(reason(&shown, &Call::Box("url: https://b.example".to_owned())), None);
