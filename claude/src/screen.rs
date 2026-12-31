@@ -737,8 +737,13 @@ pub struct Agents {
 pub fn agents(rows: &[String]) -> Option<Agents> {
     let list = rows[agents_from(rows)?..].iter().map(|row| row.trim_start());
     let mut list = list.take_while(|row| !row.is_empty()).peekable();
-    let opened = list.peek()?.trim_start_matches(['❯', ' ']).starts_with(['◯', '○']);
-    Some(Agents { opened, cursor: list.position(|row| row.starts_with('❯')) })
+    let first = *list.peek()?;
+    let opened = first.trim_start_matches(['❯', ' ']).starts_with(['◯', '○']);
+    // It shows five of them, and scrolls below the conversation itself: "● main      ↑ 10 more".
+    let above = first.split_once('↑').and_then(|(_, rest)| rest.split_whitespace().next());
+    let above = above.and_then(|count| count.parse().ok()).unwrap_or(0);
+    let cursor = list.position(|row| row.starts_with('❯'));
+    Some(Agents { opened, cursor: cursor.map(|at| if at == 0 { 0 } else { at + above }) })
 }
 
 /// Where the list of the agents begins.

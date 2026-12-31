@@ -33,7 +33,9 @@ const DRAWS: u64 = 250;
 /// The same where a key costs money if the screen shows less than what was typed.
 const QUIET: Duration = Duration::from_secs(2);
 /// How many keys may lead back from one of the agents: there can be many.
-const STEPS: usize = 60;
+const STEPS: usize = 100;
+/// So long nothing moves in the list of the agents once it has followed the last key.
+const RESTS: Duration = Duration::from_millis(150);
 /// How long Down may take to leave the prompt, if it stands in the last row of what is there.
 const ROW: Duration = Duration::from_millis(400);
 /// Words up to this length go in at one go, so that a key at the desk comes before or after them.
@@ -282,6 +284,11 @@ impl Turn {
                 (_, Some(_)) => (b"\x1b[A", say::DRAW),
             };
             let same = |rows: &[String]| at(rows) == Some(seen);
+            // The list also moves by itself, when an agent ends. One key more than it takes would
+            // be in the prompt, where Enter sends a draft: so not before the picture rests.
+            if seen.cursor == Some(0) && self.until(RESTS, |rows| !same(rows)).await {
+                continue;
+            }
             // The phone hears of it in time, and nothing goes in after that.
             if self.by.is_some_and(|by| Instant::now() + SPARE > by) {
                 return false;

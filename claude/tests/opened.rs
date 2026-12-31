@@ -10,15 +10,11 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The conversation itself and two subagents, as 2.1.358 lists them.
-const LIST: [&str; 3] = [
-    "main",
-    "general-purpose  Sleeping 280 seconds via Bash        1m 1s · ↓ 10.0k tokens",
-    "general-purpose  Sleeping for 280 seconds via Bash    1m 1s · ↓ 10.0k tokens",
-];
+/// So many of the subagents 2.1.358 shows at once, below the conversation itself.
+const SHOWN: usize = 5;
 
-#[derive(Default)]
 struct Desk {
+    subagents: usize,
     /// Which of them is on the screen.
     opened: usize,
     /// Where the cursor is, if it is in the list.
@@ -37,6 +33,24 @@ struct Desk {
     stopped: Vec<usize>,
 }
 
+impl Default for Desk {
+    fn default() -> Desk {
+        Desk {
+            subagents: 2,
+            opened: 0,
+            cursor: None,
+            held: String::new(),
+            row: 0,
+            aside: String::new(),
+            stays: false,
+            half: false,
+            entered: false,
+            told: Vec::new(),
+            stopped: Vec::new(),
+        }
+    }
+}
+
 impl Desk {
     fn key(&mut self, bytes: &[u8]) {
         if self.stays {
@@ -46,7 +60,7 @@ impl Desk {
         match (bytes, self.cursor) {
             (b"\x1b[B", None) if self.row + 1 < rows => self.row += 1,
             (b"\x1b[B", None) => self.cursor = Some(0),
-            (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(LIST.len() - 1)),
+            (b"\x1b[B", Some(at)) => self.cursor = Some((at + 1).min(self.subagents)),
             (b"\x1b[A", Some(at)) => self.cursor = at.checked_sub(1),
             (b"\r", Some(_)) if self.half => self.entered = true,
             (b"\r", Some(at)) => self.opened = at,
@@ -84,11 +98,23 @@ impl Desk {
             _ => "  enter to view · x to stop · ctrl+x ctrl+k to stop all agents".to_owned(),
         };
         let mut text = format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{below}\n");
-        let list = if self.half && self.entered { &[][..] } else { &LIST[..] };
-        for (at, name) in list.iter().enumerate() {
+        let above = self.cursor.unwrap_or(0).saturating_sub(SHOWN);
+        let last = (above + SHOWN).min(self.subagents);
+        for at in std::iter::once(0).chain(above + 1..=last) {
             let cursor = if self.cursor == Some(at) { '❯' } else { ' ' };
             let sign = if self.opened == at { '●' } else { '◯' };
+            let name = match (at, above) {
+                (0, 0) => "main".to_owned(),
+                (0, _) => format!("main                    ↑ {above} more"),
+                _ => "general-purpose  Sleeping via Bash    1m 1s · ↓ 10.0k tokens".to_owned(),
+            };
             text += &format!("\n{cursor} {sign} {name}");
+        }
+        if last < self.subagents {
+            text += &format!("\n  ↓ {} more", self.subagents - last);
+        }
+        if self.half && self.entered {
+            text.truncate(text.find("\n\n").unwrap());
         }
         let row = |(at, text): (u16, &str)| (at, Row { text: text.to_owned(), ..Row::default() });
         screen.rows = (0..).zip(text.lines()).map(row).collect();
@@ -122,6 +148,18 @@ fn a_message_goes_to_claude_and_not_to_the_subagent_on_the_screen() {
         kr.say("Say hello.");
         kr.pass(Duration::from_secs(3));
         assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{cursor:?}");
+        assert!(desk.borrow().stopped.is_empty());
+    }
+}
+
+#[test]
+fn the_way_back_is_found_from_the_end_of_a_long_list() {
+    for cursor in [15, 20] {
+        let last = Desk { subagents: 20, opened: cursor, cursor: Some(cursor), ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(last);
+        kr.say("Say hello.");
+        kr.pass(Duration::from_secs(6));
+        assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{cursor}");
         assert!(desk.borrow().stopped.is_empty());
     }
 }
@@ -181,4 +219,22 @@ fn a_picture_that_is_half_drawn_is_no_way_back() {
     kr.change(|screen| desk.borrow().draw(screen));
     kr.pass(Duration::from_secs(3));
     assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+}
+
+/// The screen still shows the cursor on the conversation when it is back in the prompt already.
+#[test]
+fn enter_goes_in_only_once_the_list_rests() {
+    let held = "A half line".to_owned();
+    let (mut kr, desk) = at_the_desk(Desk { opened: 1, held: held.clone(), ..Desk::default() });
+    kr.typed_at_the_desk();
+    desk.borrow_mut().cursor = Some(0);
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(1));
+    desk.borrow_mut().cursor = None;
+    kr.say("Say hello.");
+    kr.pass(Duration::from_millis(50));
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]);
+    assert_eq!(desk.borrow().held, held);
 }
