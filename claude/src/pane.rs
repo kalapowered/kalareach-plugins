@@ -6,31 +6,28 @@
 
 use kr_plugin::View;
 
-/// The rows of the screen as they would be without the pane.
-pub fn left_out(view: &View) -> Vec<String> {
+/// The rows of the screen as they would be without the pane, where it is open.
+pub fn left_out(view: &View) -> Option<Vec<String>> {
     let mut rows = view.text_rows();
-    let Some((column, end)) = find(view, &rows) else { return rows };
+    let (column, end) = find(view, &rows)?;
     for (at, row) in (0..).zip(&mut rows[..end]) {
         let text = view.split(at, column).0.trim_end();
         // A dialog's rule ends at the pane. Elsewhere it is known by going across the screen.
-        *row = match text.len() >= "────".len() && text.chars().all(|c| c == '─') {
+        let reaches = text.chars().count() == usize::from(column);
+        *row = match reaches && text.chars().all(|c| c == '─') {
             true => "─".repeat(view.cols()),
             false => text.to_owned(),
         };
     }
-    rows
-}
-
-pub fn is_open(view: &View) -> bool {
-    find(view, &view.text_rows()).is_some()
+    Some(rows)
 }
 
 /// Where the pane begins, and the row that it ends above. Its line stands in the same column of each
 /// row from the first one on, down to the rule above the prompt, or to the end where a dialog has
-/// the place of the prompt. What is in the conversation has an empty row between it and those, so a
-/// table or a file with such lines is no pane.
+/// the place of the prompt, and the first one ends with the sign that closes it. What is in the
+/// conversation has no such sign, so a table or a file with such lines is no pane.
 fn find(view: &View, rows: &[String]) -> Option<(u16, usize)> {
-    if !view.full_screen() {
+    if !view.full_screen() || !rows.first()?.trim_end().ends_with('✕') {
         return None;
     }
     let is_line = |at: usize, column: u16| {
@@ -60,7 +57,7 @@ mod tests {
         Row { text: text.to_owned(), ..Row::default() }
     }
 
-    fn left(rows: &[&str]) -> Vec<String> {
+    fn left(rows: &[&str]) -> Option<Vec<String>> {
         left_out(&view(&rows.iter().map(|text| row(text)).collect::<Vec<_>>()))
     }
 
@@ -70,19 +67,21 @@ mod tests {
         let prompt =
             left(&["● one     │        ✕", "          │❯ 1. Yes", "", &rule, "❯ a │ b", &rule]);
         // An empty row without its line: this is no pane.
-        assert_eq!(prompt[0], "● one     │        ✕");
+        assert_eq!(prompt, None);
         let prompt =
             left(&["● one     │        ✕", "          │❯ 1. Yes", &rule, "❯ a │ b", &rule]);
-        assert_eq!(prompt, ["● one", "", &rule, "❯ a │ b", &rule]);
+        assert_eq!(prompt.unwrap(), ["● one", "", &rule, "❯ a │ b", &rule]);
         let dialog = left(&["          │        ✕", "──────────│a", " Edit file│b", " esc to   │"]);
-        assert_eq!(dialog, ["", &rule, " Edit file", " esc to"]);
+        assert_eq!(dialog.unwrap(), ["", &rule, " Edit file", " esc to"]);
     }
 
     #[test]
     fn what_has_such_lines_itself_stays_whole() {
         let rule = "─".repeat(20);
         let table = ["│ a │ b │ and more", "│ 1 │ 2 │ and more", "", &rule, "❯", &rule];
-        assert_eq!(left(&table), table);
+        assert_eq!(left(&table), None);
+        // Also one that is scrolled so that it goes from the first row down to the rule.
+        assert_eq!(left(&["│ a │ and more", "│ 1 │ and more", &rule, "❯", &rule]), None);
     }
 
     #[test]
@@ -90,6 +89,6 @@ mod tests {
         let wide = Row { wide: vec![1, 5], ..row("漢 a😀b   │x") };
         let joined = row("e\u{301}         │y");
         let rows = [row("          │        ✕"), wide, joined];
-        assert_eq!(left_out(&view(&rows)), ["", "漢 a😀b", "e\u{301}"]);
+        assert_eq!(left_out(&view(&rows)).unwrap(), ["", "漢 a😀b", "e\u{301}"]);
     }
 }

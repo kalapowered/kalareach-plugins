@@ -137,7 +137,7 @@ impl Screen {
         let view = self.cx.screen();
         let mut last = self.rows.borrow_mut();
         if last.0 != view.picture() {
-            let mut rows = pane::left_out(&view);
+            let mut rows = pane::left_out(&view).unwrap_or_else(|| view.text_rows());
             if path::here().0 == Os::Windows {
                 screen::usual_signs(&mut rows);
             }

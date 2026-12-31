@@ -86,10 +86,8 @@ impl Dialog {
         let texts: Vec<_> = shown.iter().map(|at| rows[*at].as_str()).collect();
         let keys = dialog_keys(&texts);
         // `kr` would show the rows as they are, with the changes in the pane between the words.
-        let says = match pane::is_open(&cx.screen()) {
-            true => texts.iter().map(|text| (*text).to_owned()).collect(),
-            false => Vec::new(),
-        };
+        let left = pane::left_out(&cx.screen()).unwrap_or_default();
+        let says = shown.iter().filter_map(|at| left.get(*at).cloned()).collect();
         let rows = shown.into_iter().filter_map(|at| u16::try_from(at).ok()).collect();
         let text = text.to_owned();
         let types = Default::default();
