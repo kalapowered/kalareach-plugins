@@ -747,12 +747,20 @@ pub fn agents(rows: &[String]) -> Option<Agents> {
 }
 
 /// The cursor is on "3 background tasks · enter to view tasks", between the prompt and the list of
-/// the agents. Esc only leaves that, and stops nothing.
+/// the agents. Esc only leaves that, and stops nothing. A narrow terminal cuts these words.
 pub fn on_tasks(rows: &[String]) -> bool {
     let rule = rows.iter().rposition(|row| is_rule(row));
     let below = rule.map_or(&[][..], |rule| &rows[rule + 1..]);
-    below.iter().any(|row| row.trim_end().ends_with("enter to view tasks"))
+    let footer = below.iter().find(|row| row.trim_start().starts_with(['⏸', '⏵']));
+    let last = footer.and_then(|row| row.rsplit('·').next()).map_or("", str::trim);
+    match last.strip_suffix('…') {
+        // "e…" can be "esc to interrupt" as well.
+        Some(cut) => cut.len() > 1 && TASKS.starts_with(cut),
+        None => last == TASKS,
+    }
 }
+
+const TASKS: &str = "enter to view tasks";
 
 /// Where the list of the agents begins.
 fn agents_from(rows: &[String]) -> Option<usize> {
@@ -834,6 +842,33 @@ mod tests {
 
     fn rows(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_mark_on_the_tasks_is_seen_in_a_narrow_terminal_too() {
+        let on = |footer: &str| {
+            let rule = "─".repeat(44);
+            on_tasks(&[rule.clone(), "❯".into(), rule, footer.into(), "  ● main".into()])
+        };
+        for footer in [
+            "  ⏸ manual mode on · 3 shells · enter to view tasks",
+            "  ⏸ manual mode on · 2 background tasks · /tasks to see subagents · enter to view tasks",
+            "  ⏸ manual mode on · 3 shells · enter to view t…",
+            "  ⏸ manual mode on · 5 background tasks · enter…",
+            "  ⏵⏵ accept edits on · 3 shells · enter t…",
+        ] {
+            assert!(on(footer), "{footer}");
+        }
+        for footer in [
+            "  ⏸ manual mode on · 3 shells · ↓ to manage",
+            "  ⏸ manual mode on · 5 background tasks · ↓ to …",
+            "  ⏸ manual mode on · 3 shells · esc to interrup…",
+            "  ⏸ manual mode on · 5 background tasks · e…",
+            "  ⏸ manual mode on · 5 background tasks · …",
+            "  ⏸ manual mode on",
+        ] {
+            assert!(!on(footer), "{footer}");
+        }
     }
 
     #[test]
