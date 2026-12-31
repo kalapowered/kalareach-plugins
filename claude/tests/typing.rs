@@ -106,6 +106,28 @@ fn stop_holds_what_waits() {
     }
 }
 
+/// Claude has just begun with what waited, and Stop puts it back into the box. The words stay in the
+/// conversation, and the next message takes their place in the box.
+#[test]
+fn a_message_goes_in_after_a_stop_that_gave_the_last_ones_back() {
+    let mut scene = Scene::open("stop_just_begun");
+    scene.kr.phones(Phones { look: true, show_held: true });
+    scene.to("a turn that takes time");
+    scene.kr.say("Write 300 words about tides. No tools.");
+    scene.to("two messages wait");
+    let two = ["Write 900 words about apples.\nNo tools.", "And 900 words about pears."];
+    let _ = two.map(|words| scene.kr.say(words));
+    scene.to("Stop");
+    let stop = scene.kr.stop();
+    scene.to("at rest");
+    assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+    assert_eq!(scene.said()[1..], two);
+    scene.kr.say("Say hello.");
+    scene.to("answered");
+    assert_eq!(scene.said()[1..], [two[0], two[1], "Say hello."]);
+    scene.finish();
+}
+
 #[test]
 fn half_a_line_of_somebody_at_the_desk_is_put_aside_and_comes_back() {
     let mut scene = Scene::open("draft");

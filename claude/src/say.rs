@@ -94,10 +94,13 @@ pub async fn message(
     let here = |rows: &[String]| is_here(rows, name.as_deref());
     let mut there = screen::prompt(&rows);
     let ours = screen.last.borrow().clone();
-    // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and
-    // this one would be added to it. So the prompt is emptied, but only at rest and only while it is
-    // exactly what that message was.
-    let returned = there.is_some() && there == ours;
+    // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and what
+    // Claude hasn't answered yet when somebody stops it. This one would be added to it. So the
+    // prompt is emptied, but only at rest and only while it is exactly what was said.
+    let unheard: String = screen.unheard.borrow().iter().map(|(_, text)| text.as_str()).collect();
+    let is_unheard =
+        |held: &str| !unheard.is_empty() && !empty(held) && is_only(held, &unheard, &[]);
+    let returned = there.is_some() && there == ours || there.as_deref().is_some_and(is_unheard);
     let clear = returned && !draft && idle && !turns(&rows);
     // A draft that the person put aside with Ctrl+S themselves: another Ctrl+S would bring it back
     // under the message, or lose it for a line that stands there. So bring it back first, and it

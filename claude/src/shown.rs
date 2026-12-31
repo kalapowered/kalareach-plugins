@@ -58,6 +58,9 @@ pub struct Screen {
     rows: Rc<RefCell<(u64, Rc<Vec<String>>)>>,
     /// The last message, as `screen::prompt` read it when Enter was pressed on it.
     pub last: Rc<RefCell<Option<String>>>,
+    /// What was said since Claude last answered or did something, each by its item. After a Stop
+    /// Claude Code puts all of it back into its prompt.
+    pub unheard: Rc<RefCell<Vec<(String, String)>>>,
     /// How many messages Claude Code has said that it took, and the last of them.
     submitted: Rc<RefCell<(u64, String)>>,
     /// Claude Code has ended.
@@ -79,6 +82,7 @@ impl Screen {
             cx,
             rows: Rc::default(),
             last: Rc::default(),
+            unheard: Rc::default(),
             submitted: Rc::default(),
             ended: Rc::default(),
             halts: Rc::default(),

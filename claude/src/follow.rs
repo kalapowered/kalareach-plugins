@@ -1652,6 +1652,7 @@ impl Follow {
             let what = What::Note { text: text.to_owned(), bad: false };
             self.cx.put(format!("switch:{}", now()), what);
         }
+        self.screen.unheard.borrow_mut().clear();
         self.load(path.to_owned(), 0).await;
     }
 
@@ -1984,6 +1985,15 @@ impl Follow {
             return;
         }
         let Some(entry) = self.set_aside(entry) else { return };
+        let mut unheard = self.screen.unheard.borrow_mut();
+        match &entry.what {
+            What::Said(_) if entry.waits || unheard.iter().any(|(id, _)| *id == entry.id) => {}
+            What::Said(said) => unheard.push((entry.id.clone(), said.text.clone())),
+            // Such as that somebody pressed Stop.
+            What::Note { .. } => {}
+            _ => unheard.clear(),
+        }
+        drop(unheard);
         if is_message(&entry) {
             self.goes_on();
         }
