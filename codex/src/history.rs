@@ -293,16 +293,53 @@ async fn history(
     folder: &str,
 ) -> Result<(Vec<Listed>, bool), Refused> {
     let began = Instant::now();
-    let until = began + READING;
+    let mut outputs = OUTPUTS;
+    let mut items = Vec::new();
+    let mut too_many = false;
+    let more = back(shared, thread, |mut page| {
+        too_many = page.len() > HISTORY;
+        page.truncate(HISTORY);
+        draw(page.iter_mut(), folder, &mut outputs);
+        items.append(&mut page);
+        items.len() < HISTORY && began.elapsed() <= ENOUGH
+    });
+    let more = more.await? || too_many;
+    items.reverse();
+    Ok((items, more))
+}
+
+/// All of what a row of the conversation on the screen opens to, once more from the server.
+pub async fn whole(shared: &Shared, row: &str) -> Option<String> {
+    let thread = shared.shown()?;
+    let mut found = None;
+    let look = back(shared, &thread, |page| {
+        let mut rows = page.iter().flat_map(|listed| items::shown(&listed.item, true, ""));
+        found = rows.find(|one| one.id == row).and_then(|one| match (one.whole, one.what) {
+            (Some(whole), _) => Some(whole),
+            (None, What::Ran(ran)) => Some(ran.output),
+            _ => None,
+        });
+        found.is_none()
+    });
+    let _ = look.await;
+    found
+}
+
+/// Gives the items of a conversation to `page`, newest first, as many at a time as the server does,
+/// for as long as that wants more. Whether there are older ones, or why none could be read.
+async fn back(
+    shared: &Shared,
+    thread: &str,
+    mut page: impl FnMut(Vec<Listed>) -> bool,
+) -> Result<bool, Refused> {
+    let until = Instant::now() + READING;
     let read = async |method: &str, params: Value| {
         let read = timeout_at(until, shared.read(method, params)).await;
         read.unwrap_or(Err(Refused::Unheard))
     };
-    let mut outputs = OUTPUTS;
-    let mut items = Vec::new();
+    let mut some = false;
     let mut cursor = Value::Null;
-    let mut none = None;
-    while items.len() < HISTORY {
+    let none = loop {
         let params = json!({
             "threadId": thread,
             "limit": PAGE,
@@ -311,44 +348,37 @@ async fn history(
         });
         let mut listed = match read("thread/items/list", params).await {
             Ok(listed) => listed,
-            Err(why) => {
-                none = items.is_empty().then_some(why);
-                break;
-            }
+            Err(why) => break Some(why),
         };
-        let page = listed["data"].as_array_mut().into_iter().flatten();
-        let mut page: Vec<Listed> = page.map(Listed::of).collect();
-        draw(page.iter_mut(), folder, &mut outputs);
-        items.append(&mut page);
+        let items = listed["data"].as_array_mut().into_iter().flatten();
+        let items: Vec<Listed> = items.map(Listed::of).collect();
+        some |= !items.is_empty();
         cursor = listed["nextCursor"].take();
-        if cursor.is_null() || began.elapsed() > ENOUGH {
-            break;
+        if !page(items) || cursor.is_null() {
+            break None;
         }
+    };
+    if some {
+        return Ok(!cursor.is_null());
     }
-    let mut more = !cursor.is_null();
-    items.reverse();
-    if items.is_empty() {
-        // An older conversation keeps its items another way. Asked for that way, a newer one
-        // makes Codex warn the person, so which kind this is comes first.
-        let about = read("thread/read", json!({ "threadId": thread })).await;
-        if !about.is_ok_and(|about| about["thread"]["historyMode"] != "paginated") {
-            return none.map_or(Ok((items, false)), Err);
-        }
+    // An older conversation keeps its items another way. Asked for that way, a newer one makes Codex
+    // warn the person, so which kind this is comes first.
+    let about = read("thread/read", json!({ "threadId": thread })).await;
+    if about.is_ok_and(|about| about["thread"]["historyMode"] != "paginated") {
         let params = json!({ "threadId": thread, "includeTurns": true });
         match read("thread/read", params).await {
             Ok(mut read) => {
                 let turns = read["thread"]["turns"].as_array_mut().map(std::mem::take);
-                items = of_turns(turns.unwrap_or_default());
-                more = items.len() > HISTORY;
-                items.drain(..items.len().saturating_sub(HISTORY));
-                draw(items.iter_mut().rev(), folder, &mut outputs);
-                none = None;
+                let mut items = of_turns(turns.unwrap_or_default());
+                items.reverse();
+                page(items);
+                return Ok(false);
             }
-            Err(Refused::Unheard) => none = Some(Refused::Unheard),
+            Err(Refused::Unheard) => return Err(Refused::Unheard),
             Err(_) => {}
         }
     }
-    none.map_or(Ok((items, more)), Err)
+    none.map_or(Ok(false), Err)
 }
 
 /// The items of a conversation that is kept turn by turn.

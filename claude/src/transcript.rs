@@ -7,13 +7,15 @@ use crate::{limit, page, tools};
 use kr_plugin::api::reply::Reply;
 use kr_plugin::api::talk::{FileRef, Ran, RunState, Said, TodoEntry, TodoState, What};
 use kr_plugin::path::Paths;
-use kr_plugin::text::{end_of, millis, plain, short, start_of};
+use kr_plugin::text::{end_of, first_of, millis, plain, short, start_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// The end of a run's output that goes with its item. The rest is asked for.
+/// The end of a run's output that goes with its item, or the start of words. The rest is asked for.
 const OUTPUT: usize = 4 * 1024;
+/// The most of it that a phone gets then.
+const WHOLE: usize = 512 * 1024;
 /// So many calls with a result are remembered, and of so many what they were.
 const ENDED: usize = 1000;
 const COMPARED: usize = 64;
@@ -24,8 +26,6 @@ pub struct Entry {
     pub what: What,
     /// A message that waits until Claude takes it.
     pub waits: bool,
-    /// The place in the transcript of the line that has the whole output of a run.
-    pub output_at: Option<u64>,
     /// The words and files of a message of a phone's, as the phone sent them.
     pub phone: Option<(String, Vec<String>)>,
     /// Words that Claude has for the person now, wherever they are.
@@ -94,15 +94,6 @@ fn with_output(title: String, detail: String, text: String) -> What {
     let mut what = tools::ran("command", title, detail, RunState::Good);
     if let What::Ran(ran) = &mut what {
         ran.output = text;
-    }
-    what
-}
-
-/// A row that opens to these words, which are read from the top.
-fn words(title: String, words: &str) -> What {
-    let mut what = tools::ran("", title, String::new(), RunState::Good);
-    if let What::Ran(ran) = &mut what {
-        start_of(words, OUTPUT).clone_into(&mut ran.output);
     }
     what
 }
@@ -185,6 +176,8 @@ const REFUSED: &str = "UserPromptSubmit operation blocked by hook";
 pub struct Reading {
     /// Where Claude Code writes its plans. A plan shows as one, not as a change to a file.
     pub plans: Option<(Paths, String)>,
+    /// The rows have all of their output, and not only a part.
+    whole: bool,
     /// Tool calls that have no result yet.
     open: BTreeMap<String, Call>,
     /// Calls whose work goes on after their result: a subagent, or a command in the background.
@@ -269,8 +262,13 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// The items that the line at this place makes or changes.
-    pub fn line(&mut self, place: u64, line: &str) -> Vec<Entry> {
+    /// Gives rows with all that they open to.
+    pub fn whole() -> Reading {
+        Reading { whole: true, ..Reading::default() }
+    }
+
+    /// The items that a line makes or changes.
+    pub fn line(&mut self, line: &str) -> Vec<Entry> {
         let mut out = Vec::new();
         self.round = None;
         let Ok(record) = serde_json::from_str::<Value>(line) else { return out };
@@ -300,7 +298,7 @@ impl Reading {
                 self.attached(&record, at, &mut out);
             }
             Some("user") if record["isCompactSummary"] != true => {
-                self.user(&record, place, id, at, &mut out);
+                self.user(&record, id, at, &mut out);
             }
             Some("assistant") => {
                 // An error of the service ends it.
@@ -413,7 +411,7 @@ impl Reading {
         self.asks.insert(call.to_owned(), ask.to_owned());
     }
 
-    fn user(&mut self, record: &Value, place: u64, id: &str, at: u64, out: &mut Vec<Entry>) {
+    fn user(&mut self, record: &Value, id: &str, at: u64, out: &mut Vec<Entry>) {
         let content = &record["message"]["content"];
         if let Some(text) = content.as_str() {
             return self.said(text, id, at, out);
@@ -421,7 +419,7 @@ impl Reading {
         let mut texts = Vec::new();
         for block in content.as_array().into_iter().flatten() {
             match block["type"].as_str() {
-                Some("tool_result") => self.result(record, block, place, at, out),
+                Some("tool_result") => self.result(record, block, at, out),
                 Some("text") => texts.push(block["text"].as_str().unwrap_or_default()),
                 _ => {}
             }
@@ -728,10 +726,7 @@ impl Reading {
         let id = block["id"].as_str().unwrap_or_default();
         let name = block["name"].as_str().unwrap_or_default();
         let input = &block["input"];
-        self.open.insert(
-            id.to_owned(),
-            Call { name: name.to_owned(), input: input.clone(), at, number: String::new() },
-        );
+        let call = Call { name: name.to_owned(), input: input.clone(), at, number: String::new() };
         match name {
             "TodoWrite" => {
                 let todos = input["todos"].as_array().into_iter().flatten().enumerate();
@@ -772,14 +767,14 @@ impl Reading {
                 out.push(Entry { notifies: true, ..entry(id, at, what) });
             }
             _ => {
-                let (title, detail) = self.title(name, input);
-                let icon = tools::icon(name);
-                out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
+                let title = self.title(name, input);
+                out.push(self.goes(id, at, &call, title, RunState::Running));
             }
         }
+        self.open.insert(id.to_owned(), call);
     }
 
-    fn result(&mut self, record: &Value, block: &Value, place: u64, at: u64, out: &mut Vec<Entry>) {
+    fn result(&mut self, record: &Value, block: &Value, at: u64, out: &mut Vec<Entry>) {
         let id = block["tool_use_id"].as_str().unwrap_or_default();
         let call = self.open.remove(id);
         let what = call.as_ref().map(|call| (call.name.clone(), call.input.clone()));
@@ -791,7 +786,14 @@ impl Reading {
         let Some(call) = call else { return };
         let tool = &record["toolUseResult"];
         let failed = block["is_error"] == true;
-        let text = tools::result_text(&block["content"]);
+        // Below the report of an agent stands what Claude Code tells Claude about it.
+        let agent = matches!(call.name.as_str(), "Agent" | "Task");
+        let reported = agent && tool["status"] == "completed" && tool["content"].is_array();
+        let content = if reported { &tool["content"] } else { &block["content"] };
+        let mut text = tools::result_text(content);
+        if reported {
+            text = without_notice(&text).to_owned();
+        }
         // What Claude Code tells the model about a run that was stopped or not allowed.
         let boilerplate = text.starts_with("The user doesn't want to proceed")
             || text.starts_with("[Request interrupted");
@@ -844,8 +846,8 @@ impl Reading {
                         "" => "Runs in the background".to_owned(),
                         command => format!("Runs in the background: {command}"),
                     };
-                    let icon = tools::icon(name);
-                    out.push(entry(id, at, tools::ran(icon, title, detail, RunState::Running)));
+                    let running = RunState::Running;
+                    out.push(self.goes(id, at, &call, (title, detail), running));
                     self.background.insert(id.to_owned(), Call { number, ..call });
                     return;
                 }
@@ -861,15 +863,18 @@ impl Reading {
                     (false, false) => RunState::Good,
                 };
                 let (title, detail) = self.title(name, &call.input);
-                let printed = text.strip_prefix("Error: ").unwrap_or(&text);
-                let (output, more) = match tools::behind(name, &call.input, printed) {
-                    _ if stopped && boilerplate => (String::new(), false),
+                let printed = text.strip_prefix("Error: ").filter(|_| failed).unwrap_or(&text);
+                // What was stopped or not allowed goes on saying what it was to do.
+                let told = tools::tells(name, &call.input).filter(|_| stopped && boilerplate);
+                let words = told.is_some() || tools::is_read(name, failed);
+                let behind = tools::behind(name, &call.input, printed);
+                let (output, more) = match &behind {
+                    _ if stopped && boilerplate => first_of(told.unwrap_or_default(), self.most()),
+                    Some(behind) if words => first_of(behind, self.most()),
+                    None if words => first_of(printed, self.most()),
                     // Read from the top. All that there is more of is Claude Code's own record.
-                    Some(words) => (start_of(&words, OUTPUT).to_owned(), false),
-                    None => {
-                        let (end, more) = end_of(printed, OUTPUT, usize::MAX);
-                        (end.to_owned(), more)
-                    }
+                    Some(behind) => (start_of(behind, OUTPUT), false),
+                    None => end_of(printed, self.most(), usize::MAX),
                 };
                 let exit = text.strip_prefix("Exit code ").and_then(|rest| {
                     rest.split_once('\n').map_or(rest, |(code, _)| code).trim().parse().ok()
@@ -878,15 +883,15 @@ impl Reading {
                     title,
                     detail,
                     state,
-                    output,
+                    output: output.to_owned(),
                     more,
                     exit,
                     took: Some(at.saturating_sub(call.at)),
                     folder: None,
                     icon: tools::icon(name).to_owned(),
-                    words: false,
+                    words,
                 });
-                out.push(Entry { output_at: more.then_some(place), ..entry(id, at, what) });
+                out.push(entry(id, at, what));
             }
         }
     }
@@ -914,11 +919,39 @@ impl Reading {
         let stopped = std::mem::take(&mut self.background).into_iter();
         stopped
             .map(|(id, call)| {
-                let (title, detail) = tools::title(&call.name, &call.input);
-                let icon = tools::icon(&call.name);
-                entry(&id, at, tools::ran(icon, title, detail, RunState::Stopped))
+                let title = tools::title(&call.name, &call.input);
+                self.goes(&id, at, &call, title, RunState::Stopped)
             })
             .collect()
+    }
+
+    /// How much of what a row opens to goes with it.
+    fn most(&self) -> usize {
+        if self.whole { WHOLE } else { OUTPUT }
+    }
+
+    /// Fills in what a row opens to: words, which are read from the top.
+    fn reads(&self, entry: Entry, words: &str) -> Entry {
+        let Entry { what: What::Ran(ran), .. } = entry else { return entry };
+        let (start, more) = first_of(words, self.most());
+        let ran = Ran { output: start.to_owned(), more, words: true, ..ran };
+        Entry { what: What::Ran(ran), ..entry }
+    }
+
+    /// The row of a call without what came of it. That of an agent opens to what the agent is told.
+    fn goes(
+        &self,
+        id: &str,
+        at: u64,
+        call: &Call,
+        (title, detail): (String, String),
+        state: RunState,
+    ) -> Entry {
+        let entry = entry(id, at, tools::ran(tools::icon(&call.name), title, detail, state));
+        match tools::tells(&call.name, &call.input) {
+            Some(order) => self.reads(entry, order),
+            None => entry,
+        }
     }
 
     /// What a tool does, with what an agent or a command is for in place of its number.
@@ -958,7 +991,7 @@ impl Reading {
         if let Some(report) = handed_back(body) {
             let title = task.map_or("Subagent finished".to_owned(), |task| finished(task));
             self.handed_back.insert(number.to_owned());
-            return Some(entry(id, at, words(title, &report)));
+            return Some(self.said_by_an_agent(id, at, title, &report));
         }
         let who = match task {
             Some(task) => task.clone(),
@@ -970,7 +1003,12 @@ impl Reading {
         };
         let body = without_notice(body);
         let first = Reply::read(body).first_words();
-        Some(entry(id, at, words(format!("Message from {who}: {first}"), body)))
+        Some(self.said_by_an_agent(id, at, format!("Message from {who}: {first}"), body))
+    }
+
+    fn said_by_an_agent(&self, id: &str, at: u64, title: String, words: &str) -> Entry {
+        let row = entry(id, at, tools::ran("", title, String::new(), RunState::Good));
+        self.reads(row, words)
     }
 
     /// Claude Code's word that work in the background ended: its row says so. An agent gives a report
@@ -1007,11 +1045,11 @@ impl Reading {
                 RunState::Good => finished(task),
                 _ => format!("Subagent {how}: {task}"),
             };
-            let mut what = words(title, result.unwrap_or_default());
-            if let What::Ran(ran) = &mut what {
+            let mut row = self.said_by_an_agent(id, at, title, result.unwrap_or_default());
+            if let What::Ran(ran) = &mut row.what {
                 ran.state = state;
             }
-            out.push(entry(id, at, what));
+            out.push(row);
         }
         let calls: Vec<String> = match between(text, "<tool-use-id>", "</tool-use-id>") {
             Some(id) => vec![id.to_owned()],
@@ -1037,13 +1075,13 @@ impl Reading {
     /// The row of a call whose work in the background has come to its end.
     fn over(&mut self, id: &str, at: u64, state: RunState, exit: Option<i32>) -> Option<Entry> {
         let call = self.background.remove(id)?;
-        let (title, detail) = tools::title(&call.name, &call.input);
-        let mut what = tools::ran(tools::icon(&call.name), title, detail, state);
-        if let What::Ran(ran) = &mut what {
+        let title = tools::title(&call.name, &call.input);
+        let mut row = self.goes(id, at, &call, title, state);
+        if let What::Ran(ran) = &mut row.what {
             ran.exit = exit;
             ran.took = Some(at.saturating_sub(call.at));
         }
-        Some(entry(id, at, what))
+        Some(row)
     }
 
     fn writes_a_plan(&self, input: &Value) -> bool {
@@ -1174,7 +1212,7 @@ impl Reading {
 
 fn entry(id: &str, at: u64, what: What) -> Entry {
     let id = id.to_owned();
-    Entry { id, at, what, waits: false, output_at: None, phone: None, notifies: false }
+    Entry { id, at, what, waits: false, phone: None, notifies: false }
 }
 
 fn said(id: &str, at: u64, text: String, waits: bool) -> Entry {
@@ -1254,8 +1292,7 @@ mod tests {
             .to_string(),
         ];
         let mut reading = Reading::default();
-        let entries: Vec<Entry> =
-            records.iter().flat_map(|record| reading.line(0, record)).collect();
+        let entries: Vec<Entry> = records.iter().flat_map(|record| reading.line(record)).collect();
         assert_eq!(entries.len(), 3);
         assert!(matches!(&entries[2].what, What::Note { text, .. }
             if text.ends_with("at 9:30pm")));
@@ -1280,12 +1317,97 @@ mod tests {
             record("b", "<bash-stdout>\u{1b}[31mred\u{1b}[0m &lt;a&gt;</bash-stdout><bash-stderr>no</bash-stderr>"),
         ]
         .iter()
-        .flat_map(|line| reading.line(0, line))
+        .flat_map(|line| reading.line(line))
         .collect();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].id, entries[1].id, "one row");
         assert!(matches!(&entries[1].what, What::Ran(Ran { title, output, .. })
             if title == "! echo <a>; false" && output == "red <a>\nno"));
+    }
+
+    /// What agents say to each other is read from its top, and all of it can be asked for.
+    #[test]
+    fn words_of_agents_begin_at_their_top_and_go_to_their_end() {
+        let long = |first: &str| format!("{first}\n\n{}The end.", "- A point.\n\n".repeat(900));
+        let (order, report) = (long("Check **the shop**."), long("All is well."));
+        let call = |name: &str, input: Value| {
+            json!({ "type": "assistant", "uuid": "a", "message": { "content": [
+                { "type": "tool_use", "id": "t", "name": name, "input": input }] } })
+        };
+        let result = |tool: Value, content: Value| {
+            json!({ "type": "user", "uuid": "r", "toolUseResult": tool, "message": { "content": [
+                { "type": "tool_result", "tool_use_id": "t", "content": content }] } })
+        };
+        let words = |text: &str| json!([{ "type": "text", "text": text }]);
+        let agent = || call("Agent", json!({ "description": "Look", "prompt": order }));
+        let number = "agentId: a1b2 (use SendMessage to go on)";
+        let both = json!([{ "type": "text", "text": report }, { "type": "text", "text": number }]);
+        let ended = json!({ "type": "user", "uuid": "n", "message": { "content": format!(
+            "<task-notification>\n<status>completed</status>\n<summary>Agent \"Look\" \
+             finished</summary>\n<result>{report}</result>\n</task-notification>") } });
+        let sent = json!({ "to": "reviewer", "message": order });
+        let web = json!({ "url": "https://example.com", "prompt": "Is all well?" });
+        // Which lines there are, which row, and what that opens to.
+        let rows = [
+            (vec![agent()], "t", &order),
+            (
+                vec![agent(), result(json!({ "status": "async_launched" }), words(number))],
+                "t",
+                &order,
+            ),
+            (
+                vec![
+                    agent(),
+                    result(json!({ "status": "completed", "content": words(&report) }), both),
+                ],
+                "t",
+                &report,
+            ),
+            (vec![ended], "n", &report),
+            (
+                vec![call("SendMessage", sent), result(Value::Null, "{\"success\":true}".into())],
+                "t",
+                &order,
+            ),
+            (vec![call("WebFetch", web), result(Value::Null, words(&report))], "t", &report),
+        ];
+        for (records, row, all) in rows {
+            let lines: Vec<String> = records.iter().map(Value::to_string).collect();
+            let mut reading = Reading::default();
+            let entries = lines.iter().flat_map(|line| reading.line(line));
+            let Some(Entry { id, what: What::Ran(ran), .. }) = entries.last() else {
+                panic!("{records:?}")
+            };
+            assert_eq!((id.as_str(), ran.words, ran.more), (row, true, true));
+            assert!(ran.output.len() <= OUTPUT && ran.output.ends_with("- A point."));
+            assert!(all.starts_with(&ran.output));
+            let lines: Vec<_> = lines.into_iter().map(String::into_bytes).collect();
+            assert_eq!(crate::whole::of(row, &lines).as_ref(), Some(all));
+        }
+        // What a command printed is read from its end, as before, and an error is no words.
+        let mut reading = Reading::default();
+        let mut shown = |record: Value| match reading.line(&record.to_string()).pop() {
+            Some(Entry { what: What::Ran(ran), .. }) => ran,
+            _ => panic!("no row"),
+        };
+        shown(call("Bash", json!({ "command": "cat notes" })));
+        let ran = shown(result(Value::Null, words(&report)));
+        assert!(ran.output.ends_with("The end.") && ran.more && !ran.words);
+        // A report can look like a tool's own record, and still it is a report.
+        for report in ["[]", "{\"till\":\"right\"}", "Error: none of the codes ends."] {
+            shown(agent());
+            assert_eq!(shown(result(Value::Null, words(report))).output, report);
+        }
+        shown(agent());
+        let mut refused = result(Value::Null, "The user doesn't want to proceed with this.".into());
+        refused["message"]["content"][0]["is_error"] = json!(true);
+        let ran = shown(refused);
+        assert!(ran.words && order.starts_with(&ran.output) && ran.more, "{ran:?}");
+        shown(agent());
+        let mut failed =
+            result(Value::Null, "<tool_use_error>No such agent</tool_use_error>".into());
+        failed["message"]["content"][0]["is_error"] = true.into();
+        assert!(!shown(failed).words);
     }
 
     /// The records of Claude Code 2.1.358 for a subagent that runs in the background.
@@ -1303,7 +1425,7 @@ mod tests {
         ];
         let mut reading = Reading::default();
         let entries: Vec<Entry> =
-            records.iter().flat_map(|record| reading.line(0, &record.to_string())).collect();
+            records.iter().flat_map(|record| reading.line(&record.to_string())).collect();
         let states: Vec<_> = entries
             .iter()
             .map(|entry| match &entry.what {
@@ -1316,8 +1438,8 @@ mod tests {
         use RunState::{Good, Running, Stopped};
         assert_eq!(states, [("t1", Running, ""), ("t1", Running, ""), ("t1", Good, "")]);
         // Claude Code that goes takes with it what has not ended.
-        reading.line(0, &records[0].to_string());
-        reading.line(0, &records[1].to_string());
+        reading.line(&records[0].to_string());
+        reading.line(&records[1].to_string());
         let left = reading.stop_background(0);
         assert!(matches!(&left[..], [Entry { what: What::Ran(Ran { state: Stopped, .. }), .. }]));
     }
@@ -1327,7 +1449,7 @@ mod tests {
     fn a_command_that_claude_stops_in_the_background_is_over() {
         let mut reading = Reading::default();
         let mut shown = |record: Value| {
-            let entries = reading.line(0, &record.to_string());
+            let entries = reading.line(&record.to_string());
             let rows = entries.into_iter().map(|entry| match entry.what {
                 What::Ran(ran) => (entry.id, ran.title, ran.state),
                 other => panic!("{other:?}"),
@@ -1378,7 +1500,7 @@ mod tests {
         };
         let mut reading = Reading::default();
         for record in [queue("enqueue", Some(message)), queue("dequeue", None)] {
-            assert!(reading.line(0, &record.to_string()).is_empty());
+            assert!(reading.line(&record.to_string()).is_empty());
         }
         let begins = json!({"type": "user", "uuid": "u", "isMeta": true, "origin": {"kind": "peer"},
             "message": {"content": format!("Another Claude session sent a message:\n{message}\n\nThis \
@@ -1389,16 +1511,16 @@ mod tests {
         };
         let title = "Message from another Claude Code (shop): The tests pass.";
         let shown = (title.to_owned(), "The tests pass.".to_owned());
-        assert_eq!(row(reading.line(0, &begins.to_string())), shown);
+        assert_eq!(row(reading.line(&begins.to_string())), shown);
         assert!(reading.turn && reading.news && reading.unasked == 1);
         // One that comes while Claude works begins nothing.
         let given = json!({"type": "attachment", "attachment": {"type": "queued_command",
             "prompt": message, "commandMode": "prompt", "origin": {"kind": "peer"}}});
         let removed = queue("remove", Some(message));
         for record in [queue("enqueue", Some(message)), removed] {
-            assert!(reading.line(0, &record.to_string()).is_empty());
+            assert!(reading.line(&record.to_string()).is_empty());
         }
-        assert_eq!(row(reading.line(0, &given.to_string())), shown);
+        assert_eq!(row(reading.line(&given.to_string())), shown);
         assert_eq!((reading.unasked, reading.waiting().len()), (1, 0));
     }
 
@@ -1407,7 +1529,7 @@ mod tests {
     fn agents_are_called_by_what_they_are_for() {
         let (number, mut reading) = ("a1b2c3d4e5f60718a", Reading::default());
         let mut shown = |record: Value| {
-            let entries = reading.line(0, &record.to_string());
+            let entries = reading.line(&record.to_string());
             let rows = entries.into_iter().map(|entry| match entry.what {
                 What::Ran(ran) => (ran.title, ran.state, ran.output),
                 other => panic!("{other:?}"),
@@ -1444,9 +1566,10 @@ mod tests {
         };
         let title = "Message to Review the shop: Go on";
         let input = json!({ "to": number, "summary": "Go on", "message": "Go on.\nThen stop." });
-        assert_eq!(shown(call("s", "SendMessage", input)), row(title, Running, ""));
+        let message = "Go on.\nThen stop.";
+        assert_eq!(shown(call("s", "SendMessage", input)), row(title, Running, message));
         let printed = "{\"success\":true,\"message\":\"Message queued\"}";
-        assert_eq!(shown(result("s", printed)), row(title, Good, "Go on.\nThen stop."));
+        assert_eq!(shown(result("s", printed)), row(title, Good, message));
         let stops = call("t", "TaskStop", json!({ "task_id": number }));
         assert_eq!(shown(stops), row("Stop: Review the shop", Running, ""));
         // Its reports. Each may come with the number of the call that began it, or without.
@@ -1473,7 +1596,7 @@ mod tests {
     fn what_worked_when_claude_code_ended_does_not_run_on_after_a_resume() {
         let mut reading = Reading::default();
         let mut shown = |record: Value| {
-            let entries = reading.line(0, &record.to_string());
+            let entries = reading.line(&record.to_string());
             let rows = entries.into_iter().map(|entry| match entry.what {
                 What::Ran(ran) => (entry.id, ran.title, ran.state, ran.took),
                 other => panic!("{other:?}"),
@@ -1540,7 +1663,7 @@ mod tests {
     fn a_stop_hook_that_sends_claude_on_leaves_the_turn_open() {
         let mut reading = Reading::default();
         let mut open = |record: Value| {
-            reading.line(0, &record.to_string());
+            reading.line(&record.to_string());
             (reading.turn, reading.round)
         };
         let asked = json!({"type": "user", "message": {"content": "Do it"}});
@@ -1573,7 +1696,7 @@ mod tests {
         let user = |text: &str| json!({"type": "user", "message": {"content": text}});
         let mut reading = Reading::default();
         let mut open = |record: Value| {
-            reading.line(0, &record.to_string());
+            reading.line(&record.to_string());
             reading.turn
         };
         assert!(!open(user("<command-name>/model</command-name>")));
@@ -1597,11 +1720,11 @@ mod tests {
         assert!(open(user(resets)));
         // Nobody asked for that one, and somebody for the next.
         assert!(reading.news);
-        reading.line(0, &user("Go on").to_string());
+        reading.line(&user("Go on").to_string());
         assert!(reading.turn && !reading.news);
         // The person's own.
         let asks = "Your claude.ai usage limit was reached. Why?";
-        let said = reading.line(0, &user(asks).to_string());
+        let said = reading.line(&user(asks).to_string());
         assert!(matches!(&said[0].what, What::Said(said) if said.text == asks));
     }
 
@@ -1616,7 +1739,7 @@ mod tests {
         ];
         let mut reading = Reading::default();
         let entries: Vec<Entry> =
-            records.iter().flat_map(|record| reading.line(0, &record.to_string())).collect();
+            records.iter().flat_map(|record| reading.line(&record.to_string())).collect();
         assert_eq!(entries.len(), 3);
         assert!(entries.iter().all(|entry| entry.id == entries[0].id), "one id for all of them");
         assert!(!entries[2].waits);
@@ -1634,7 +1757,7 @@ mod tests {
         let mut reading = Reading::default();
         let mut ids: Vec<String> = records
             .iter()
-            .flat_map(|record| reading.line(0, &record.to_string()))
+            .flat_map(|record| reading.line(&record.to_string()))
             .map(|entry| entry.id)
             .collect();
         ids.sort();
@@ -1665,21 +1788,21 @@ mod tests {
             // As they came, and then with the person's first although it came last.
             for order in [[other, "go on"], ["go on", other]] {
                 let mut reading = Reading::default();
-                reading.line(0, &queue("enqueue", Some(other)));
-                let row = reading.line(0, &queue("enqueue", Some("go on"))).remove(0).id;
+                reading.line(&queue("enqueue", Some(other)));
+                let row = reading.line(&queue("enqueue", Some("go on"))).remove(0).id;
                 for text in order {
-                    let mut entries = reading.line(0, &queue("dequeue", None));
+                    let mut entries = reading.line(&queue("dequeue", None));
                     // With both of them in there, nobody can know which it is.
                     assert!(entries.is_empty() || text == order[1], "{order:?}");
-                    entries.extend(reading.line(0, &got(text).to_string()));
+                    entries.extend(reading.line(&got(text).to_string()));
                     let taken = entries.iter().any(|entry| entry.id == row && !entry.waits);
                     assert_eq!(taken, text == "go on", "{order:?}");
                     assert!(entries.iter().all(|entry| entry.id != "go on"), "no second row");
                 }
                 assert!(reading.waiting().is_empty());
                 // Nothing is left over, and the next one is known at once again.
-                reading.line(0, &queue("enqueue", Some("and then")));
-                assert_eq!(reading.line(0, &queue("dequeue", None)).len(), 1);
+                reading.line(&queue("enqueue", Some("and then")));
+                assert_eq!(reading.line(&queue("dequeue", None)).len(), 1);
             }
         }
     }
@@ -1692,7 +1815,7 @@ mod tests {
             let at = format!("2026-12-30T07:00:0{second}.000Z");
             let record = json!({"type": "queue-operation", "operation": operation,
                                 "content": text, "timestamp": at});
-            let entries = reading.line(0, &record.to_string());
+            let entries = reading.line(&record.to_string());
             (entries.into_iter().map(|entry| entry.id).collect::<Vec<_>>(), reading.waiting().len())
         };
         let (first, second) =
@@ -1710,7 +1833,7 @@ mod tests {
         }
         assert_eq!(queue("dequeue", "", 5), (vec![first.to_owned()], 1));
         let user = json!({"type": "user", "uuid": "u", "message": {"content": "go on"}});
-        assert_eq!(reading.line(0, &user.to_string())[0].id, first);
+        assert_eq!(reading.line(&user.to_string())[0].id, first);
         assert_eq!(reading.waiting().len(), 1);
     }
 
@@ -1740,33 +1863,33 @@ mod tests {
         let mut reading = Reading::default();
         // One that was written before it was typed is not it.
         reading.typed.push(typed(Some("queued:held"), "go on", &[], time + 60_000));
-        assert_eq!(reading.line(0, &user("old", "go on"))[0].id, "old");
+        assert_eq!(reading.line(&user("old", "go on"))[0].id, "old");
         reading.typed[0].at = time;
-        assert_eq!(reading.line(0, &user("new", "go on"))[0].id, "queued:held");
+        assert_eq!(reading.line(&user("new", "go on"))[0].id, "queued:held");
         assert!(reading.is_ours("queued:held") && reading.typed.is_empty());
-        assert_eq!(reading.line(0, &user("later", "go on"))[0].id, "later");
+        assert_eq!(reading.line(&user("later", "go on"))[0].id, "later");
         // Also when the transcript is read again, by the next main process too.
         let mut again = Reading { rows: reading.rows.clone(), ..Reading::default() };
-        assert_eq!(again.line(0, &user("new", "go on"))[0].id, "queued:held");
+        assert_eq!(again.line(&user("new", "go on"))[0].id, "queued:held");
 
         // Its files go with it into the queue, also where one stands in the words as its path.
         reading.typed.push(typed(None, "review", &["/tmp/a/notes.txt"], time));
-        let waits = reading.line(0, &operation("enqueue", "/tmp/a/notes.txt review")).remove(0);
+        let waits = reading.line(&operation("enqueue", "/tmp/a/notes.txt review")).remove(0);
         let phone = ("review".to_owned(), vec!["/tmp/a/notes.txt".to_owned()]);
         assert_eq!(waits.phone, Some(phone));
         // What goes back to the box leaves the queue without a word of where it went.
-        assert!(reading.line(0, &operation("popAll", "/tmp/a/notes.txt review")).is_empty());
+        assert!(reading.line(&operation("popAll", "/tmp/a/notes.txt review")).is_empty());
         assert_eq!(std::mem::take(&mut reading.popped), [waits.id]);
         assert!(reading.waiting().is_empty());
 
         // Words that start like a tag are the person's, unless Claude Code writes them itself.
-        assert_eq!(reading.line(0, &operation("enqueue", "<div> is broken")).len(), 1);
-        assert!(reading.line(0, &operation("enqueue", "<task-notification>x")).is_empty());
+        assert_eq!(reading.line(&operation("enqueue", "<div> is broken")).len(), 1);
+        assert!(reading.line(&operation("enqueue", "<task-notification>x")).is_empty());
 
         // A picture with no words is known too, and its row says that it carries one.
         let mut reading = Reading::default();
         reading.typed.push(typed(None, "", &["/tmp/a/red.png"], time));
-        let waits = reading.line(0, &operation("enqueue", "[Image #1]")).remove(0);
+        let waits = reading.line(&operation("enqueue", "[Image #1]")).remove(0);
         assert_eq!(waits.phone, Some((String::new(), vec!["/tmp/a/red.png".to_owned()])));
         assert_eq!(reading.waiting_rows().collect::<Vec<_>>(), [&waits.id]);
         assert!(reading.is_pictured(&waits.id));
@@ -1774,27 +1897,27 @@ mod tests {
         // What is taken from the queue is the oldest, never a later picture that had no words.
         let mut reading = Reading::default();
         for words in ["words first", "[Image #2]"] {
-            reading.line(0, &operation("enqueue", words));
+            reading.line(&operation("enqueue", words));
         }
-        reading.line(0, r#"{"type":"queue-operation","operation":"dequeue"}"#);
+        reading.line(r#"{"type":"queue-operation","operation":"dequeue"}"#);
         assert_eq!(reading.waiting(), [""]);
 
         // A command is the row of the message that it was, held or waiting.
         let command =
             "<command-message>hello</command-message>\n<command-name>/hello</command-name>";
         reading.typed.push(typed(Some("queued:command"), "/hello", &[], time));
-        assert_eq!(reading.line(0, &user("run", command))[0].id, "queued:command");
-        reading.line(0, &operation("enqueue", "/hello"));
-        let taken = reading.line(0, &operation("dequeue", ""));
-        assert_eq!(reading.line(0, &user("run2", command))[0].id, taken[0].id);
+        assert_eq!(reading.line(&user("run", command))[0].id, "queued:command");
+        reading.line(&operation("enqueue", "/hello"));
+        let taken = reading.line(&operation("dequeue", ""));
+        assert_eq!(reading.line(&user("run2", command))[0].id, taken[0].id);
 
         // What waited for a Claude Code that is gone doesn't wait for the next one, also when the
         // transcript is read again.
         let mut reading = Reading::default();
-        let old = reading.line(0, &operation("enqueue", "old")).remove(0);
+        let old = reading.line(&operation("enqueue", "old")).remove(0);
         let forgotten = reading.forget_waiting(time + 1);
         assert_eq!(forgotten.iter().map(|(id, _)| id).collect::<Vec<_>>(), [&old.id]);
-        assert!(reading.line(0, &operation("enqueue", "old")).is_empty());
+        assert!(reading.line(&operation("enqueue", "old")).is_empty());
         assert!(reading.waiting().is_empty());
     }
 }

@@ -444,7 +444,14 @@ fn a_long_conversation_is_read_back_only_so_far() {
     let source =
         json!({ "type": "base64", "media_type": "image/png", "data": "A".repeat(390_000) });
     let output = format!("begins\n{}ends", "a line of output\n".repeat(20_000));
-    let mut file = String::new();
+    let report = format!("All is well.\n\n{}\n\nThe end.", "Read it. ".repeat(900));
+    let told = format!(
+        "<task-notification>\n<status>completed</status>\n<summary>Agent \"Look\" \
+         finished</summary>\n<result>{report}</result>\n</task-notification>"
+    );
+    let mut file = line("user", "report".to_owned(), json!(told));
+    // Longer than any line that is read again.
+    file += &line("user", "huge".to_owned(), json!("A".repeat(20_000_000)));
     for n in 0..230 {
         let text = json!({ "type": "text", "text": format!("Look at picture {n}") });
         let picture = json!({ "type": "image", "source": source });
@@ -486,6 +493,23 @@ fn a_long_conversation_is_read_back_only_so_far() {
     let wish = kr.wish(Wish::Output { item: item.clone() });
     kr.pass(Duration::from_secs(1));
     assert!(matches!(kr.did(wish), Some(Did::Text { text }) if *text == output));
+
+    // So it can of a report from before all that was read, which `kr` has a row of, also once
+    // another conversation goes on in its place.
+    let whole_report = |kr: &mut Kr| {
+        let wish = kr.wish(Wish::Output { item: "report".to_owned() });
+        kr.pass(Duration::from_secs(1));
+        assert!(matches!(kr.did(wish), Some(Did::Text { text }) if *text == report));
+    };
+    whole_report(&mut kr);
+    let event = json!({ "session_id": "n", "transcript_path": "/home/me/.claude/projects/work/n.jsonl",
+                        "cwd": "/work", "source": "clear" });
+    kr.hook_tells("SessionStart", &event);
+    kr.pass(Duration::from_secs(1));
+    whole_report(&mut kr);
+    let wish = kr.wish(Wish::Output { item: "none".to_owned() });
+    kr.pass(Duration::from_secs(1));
+    assert!(matches!(kr.did(wish), Some(Did::No { .. })), "{:?}", kr.did(wish));
 }
 
 /// Each of two subagents gives its report as a message, and then Claude Code says that it ended.
@@ -502,12 +526,26 @@ fn the_report_of_a_subagent_is_one_row_with_what_it_was_for() {
     });
     let good = |title, output| (title, RunState::Good, output);
     let rows = [
-        good("Subagent: Look at the till", ""),
-        good("Subagent: Look at the door", ""),
+        good(
+            "Subagent: Look at the till",
+            "Run the Bash command sleep 8 with run_in_background false, then reply: The till is right.",
+        ),
+        good(
+            "Subagent: Look at the door",
+            "Run the Bash command sleep 24 with run_in_background false, then reply: The door is shut.",
+        ),
         good("Subagent finished: Look at the till", "The till is right."),
         good("Subagent finished: Look at the door", "The door is shut."),
     ];
     assert_eq!(ran.collect::<Vec<_>>(), rows);
+    // `kr` keeps less of old words, so a phone can ask for all of them.
+    let is_report =
+        |what: &What| matches!(what, What::Ran(ran) if ran.output == "The till is right.");
+    let (item, _) = scene.kr.items.iter().find(|(_, what)| is_report(what)).expect("the report");
+    let wish = scene.kr.wish(Wish::Output { item: item.clone() });
+    scene.kr.pass(Duration::from_secs(1));
+    let all = scene.kr.did(wish);
+    assert!(matches!(all, Some(Did::Text { text }) if text == "The till is right."), "{all:?}");
 }
 
 /// The states in which the phones see Claude Code, one after the other, and the line below its name.

@@ -5,7 +5,7 @@
 use crate::link::Down;
 use crate::queue::{self, conversation};
 use crate::shared::{Refused, Shared, Switching};
-use crate::{palette, sandbox, words};
+use crate::{history, palette, sandbox, words};
 use kr_plugin::api::talk::{FileRef, Said, Why};
 use kr_plugin::api::{Did, On, Wish};
 use kr_plugin::buttons::{START, tap_again};
@@ -77,9 +77,16 @@ impl Acts {
             Wish::Stop => "stop",
             Wish::Run { button, .. } => button.as_str(),
             Wish::Output { item } => {
-                done.send(match ways.shared.output(item) {
-                    Some(text) => Did::Text { text },
-                    None => no(Why::NothingThere, "That output isn't kept any more."),
+                let item = item.clone();
+                spawn(async move {
+                    let text = match ways.shared.output(&item) {
+                        Some(text) => Some(text),
+                        None => history::whole(&ways.shared, &item).await,
+                    };
+                    done.send(match text {
+                        Some(text) => Did::Text { text },
+                        None => no(Why::NothingThere, "That output isn't kept any more."),
+                    });
                 });
                 return;
             }

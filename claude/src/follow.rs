@@ -12,14 +12,14 @@ use crate::moved::Moved;
 use crate::say::{How, UNTAKEN};
 use crate::shown::{Screen, Wished};
 use crate::transcript::{Entry, FROM_AGENTS, Reading, Round, STOPPED, Typed};
-use crate::{limit, past, say, screen, sessions, tools};
+use crate::{limit, past, say, screen, sessions, tools, whole};
 use kr_plugin::api::reply::Reply;
 use kr_plugin::api::talk::{Choice, FileRef, Said, SessionState, What, Why};
 use kr_plugin::api::{Command, Did, Host, Made, Message, Process, Shown, Stands, Wish, Written};
 use kr_plugin::fs::{self, Batch, Lines};
 use kr_plugin::sync::{mpsc, oneshot};
 use kr_plugin::task::JoinHandle;
-use kr_plugin::text::{closing_line, end_of};
+use kr_plugin::text::closing_line;
 use kr_plugin::time::{Duration, Instant, now, sleep, sleep_until, timeout};
 use kr_plugin::{Cx, Event, Events, Hook, file_ref, no, path, select, spawn};
 use serde::{Deserialize, Serialize};
@@ -66,12 +66,10 @@ const CARDS: Duration = Duration::from_secs(1);
 const COARSE: u64 = 2000;
 /// A string in the transcript that is longer is a picture, and nothing here needs all of it.
 const CUT: u32 = 512 * 1024;
-/// How much of a file is asked for at once.
-const PART: u32 = 1024 * 1024;
 /// How long after its end the last lines of a Claude Code can come.
 const LAST: Duration = Duration::from_millis(300);
-/// The longest line that is read again for the whole output of a run.
-const LONGEST: u32 = 16 * 1024 * 1024;
+/// So many transcripts from before this one are remembered.
+const EARLIER: usize = 20;
 /// How much of the end of a long transcript is read when it is opened.
 pub const TAIL: u64 = 4 * 1024 * 1024;
 /// How far back a conversation that is opened anew is read, at most. While that goes on, this hears
@@ -87,8 +85,6 @@ const LINES: u32 = 3 * HISTORY as u32;
 /// As [`CUT`], for an earlier conversation. Its pictures aren't shown, and the whole output of a run
 /// is read again from the file.
 const CUT_EARLIER: u32 = 128 * 1024;
-/// The most of one run's output that a phone gets.
-const OUTPUT: usize = 512 * 1024;
 /// How long a message waits for Claude Code to connect before it fails.
 const NOT_READY: Duration = Duration::from_secs(20);
 /// How long nothing may be asked before what waited for an answer is typed: the next question often
@@ -297,6 +293,7 @@ pub const KEPT_BEFORE: u32 = 0;
 #[serde(default)]
 pub struct Kept {
     transcript: Option<String>,
+    earlier: Vec<String>,
     /// Everything in the transcript before this has its items.
     read: u64,
     folder: Option<String>,
@@ -411,8 +408,8 @@ pub struct Follow {
     /// When this transcript was opened. An older record that is written later is a copy.
     opened: u64,
     pub reading: Reading,
-    /// Where the whole output of a run is in the transcript.
-    outputs: BTreeMap<String, u64>,
+    /// The transcripts of this session before this one, whose rows are still there.
+    earlier: Vec<String>,
     /// Tool calls of hooks, for the ones that aren't in this transcript: subagent, name, input, id.
     pub calls: Vec<(Option<String>, String, Value, String)>,
     /// The calls that were allowed or are over, the newest last. No question about them is open.
@@ -581,7 +578,7 @@ impl Follow {
             read: 0,
             opened: 0,
             reading: Reading::default(),
-            outputs: BTreeMap::new(),
+            earlier: Vec::new(),
             calls: Vec::new(),
             decided: VecDeque::new(),
             live: Live::default(),
@@ -827,7 +824,9 @@ impl Follow {
                 self.stop(By::Key, Some(wish)).await;
             }
             Wish::Output { item } => {
-                wish.say(self.output(&item).await);
+                // It can be far up in a long file, and nothing else waits for that.
+                let transcripts = self.earlier.iter().chain(&self.path).cloned().collect();
+                spawn(async move { wish.say(whole::output(transcripts, item).await) });
             }
             Wish::SendHeld { item, .. } => self.send_held(item, wish).await,
             _ => wish.say(Did::Plain),
@@ -1804,7 +1803,11 @@ impl Follow {
             }
             return;
         }
-        if self.path.is_some() {
+        if let Some(before) = self.path.take() {
+            self.earlier.retain(|one| *one != before && *one != path);
+            self.earlier.push(before);
+            let much = self.earlier.len().saturating_sub(EARLIER);
+            self.earlier.drain(..much);
             let text = match source {
                 Some("clear") => "New conversation.",
                 _ => "Another conversation, from here on.",
@@ -1932,7 +1935,6 @@ impl Follow {
             above = above.and_then(|path| paths.parent(path));
         }
         self.reading.plans = above.map(|config| (paths, paths.join(config, "plans")));
-        self.outputs.clear();
         let mut entries: Vec<Entry> = Vec::new();
         let mut places: BTreeMap<String, usize> = BTreeMap::new();
         let mut place = start;
@@ -1940,7 +1942,7 @@ impl Follow {
         self.lines = lines_of(path, start, cut).await;
         while let Some(batch) = more(&mut self.lines).await {
             for (at, line) in batch.lines() {
-                let read = self.reading.line(at, &String::from_utf8_lossy(line));
+                let read = self.reading.line(&String::from_utf8_lossy(line));
                 let begun = (self.reading.said, self.reading.unasked);
                 if at < shown {
                     known = begun;
@@ -1963,10 +1965,9 @@ impl Follow {
                         text.clone_into(&mut self.said);
                     }
                     if at < shown {
-                        if let Some(output) = entry.output_at {
-                            self.outputs.insert(entry.id, output);
-                        }
-                    } else if let Some(&known) = places.get(&entry.id)
+                        continue;
+                    }
+                    if let Some(&known) = places.get(&entry.id)
                         && !taken_after_waiting(&entries[known], &entry)
                     {
                         entries[known] = entry;
@@ -1997,8 +1998,8 @@ impl Follow {
             return self.take_calls(batch);
         }
         let mut copies = Vec::new();
-        for (place, line) in batch.lines() {
-            for mut entry in self.reading.line(place, &String::from_utf8_lossy(line)) {
+        for (_, line) in batch.lines() {
+            for mut entry in self.reading.line(&String::from_utf8_lossy(line)) {
                 if entry.at != 0 && entry.at < self.opened {
                     copies.push(entry);
                     continue;
@@ -2079,8 +2080,8 @@ impl Follow {
 
     /// The same where the conversation itself isn't followed. Nothing else of it is shown.
     fn take_calls(&mut self, batch: &Batch) {
-        for (place, line) in batch.lines() {
-            let _ = self.reading.line(place, &String::from_utf8_lossy(line));
+        for (_, line) in batch.lines() {
+            let _ = self.reading.line(&String::from_utf8_lossy(line));
         }
         self.read = end_of_batch(batch);
         self.look_for_started();
@@ -2222,9 +2223,6 @@ impl Follow {
                 self.cx.took(&entry.id);
             }
         }
-        if let Some(place) = entry.output_at {
-            self.outputs.insert(entry.id.clone(), place);
-        }
         let mut what = entry.what;
         // Claude Code writes a file that isn't a picture as its path, before the words.
         if let What::Said(said) = &mut what
@@ -2245,6 +2243,7 @@ impl Follow {
     pub fn keep(&mut self) {
         let kept = Kept {
             transcript: self.path.clone(),
+            earlier: self.earlier.clone(),
             read: self.read,
             folder: self.folder.clone(),
             submitted: self.submitted,
@@ -2315,6 +2314,7 @@ impl Follow {
         self.connected = kept.transcript.is_some().then(Instant::now);
         self.submitted = kept.submitted;
         self.folder = kept.folder;
+        self.earlier = kept.earlier;
         self.owner = kept.owner;
         self.moved.viewer = kept.viewer;
         self.moved.config = kept.config;
@@ -2408,24 +2408,6 @@ impl Follow {
         }
         waits
     }
-
-    /// The whole output of a run, from the transcript.
-    async fn output(&self, item: &str) -> Did {
-        let gone = || no(Why::Gone, "That output isn't there any more.");
-        let Some((path, place)) = self.path.as_deref().zip(self.outputs.get(item)) else {
-            return gone();
-        };
-        let Some(line) = line_at(path, *place).await else { return gone() };
-        let record: Value = serde_json::from_slice(&line).unwrap_or_default();
-        let mut blocks = record["message"]["content"].as_array().into_iter().flatten();
-        match blocks.find(|block| block["tool_use_id"] == item) {
-            Some(result) => {
-                let text = tools::result_text(&result["content"]);
-                Did::Text { text: end_of(&text, OUTPUT, usize::MAX).0.to_owned() }
-            }
-            None => gone(),
-        }
-    }
 }
 
 /// The next lines of the transcript, once there are some. Without one it waits for ever.
@@ -2462,21 +2444,6 @@ async fn start_of(path: &str, place: u64) -> u64 {
 /// The lines from there on, those that are still to come too.
 async fn lines_of(path: &str, from: u64, cut: u32) -> Option<Lines> {
     fs::Follow::new(path).from(from).every(LOOK).cut(cut).open().await.ok()
-}
-
-/// The whole line that begins at this place.
-async fn line_at(path: &str, place: u64) -> Option<Vec<u8>> {
-    let mut line = Vec::new();
-    while line.len() < LONGEST as usize {
-        let from = place + line.len() as u64;
-        let (_, part) = fs::read_part(path, from, PART).await.ok()?;
-        let end = part.iter().position(|byte| *byte == b'\n');
-        line.extend(&part[..end.unwrap_or(part.len())]);
-        if end.is_some() || part.is_empty() {
-            return Some(line);
-        }
-    }
-    None
 }
 
 /// Whether a tool is of a server that reaches the person on their phone by another way, whatever

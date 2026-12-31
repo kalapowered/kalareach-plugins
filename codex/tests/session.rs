@@ -578,10 +578,47 @@ fn a_conversation_read_back_gives_the_newest_outputs_whole() {
     let entry = |(item, ..): &(Value, String, String)| json!({ "turnId": "t1", "item": item });
     codex.history(all.iter().chain(&more).map(entry).collect());
     codex.kr.until("the history is in", |kr| kr.item("n-new").is_some());
-    for (at, (_, row, whole)) in all.iter().chain(&more).enumerate() {
-        let kept = (at >= more.len()).then_some(whole);
-        assert_eq!(all_of(&mut codex.kr, row).as_ref(), kept, "{row}: a hundred are kept");
+    for (_, row, whole) in all.iter().chain(&more).skip(more.len()) {
+        assert_eq!(all_of(&mut codex.kr, row).as_ref(), Some(whole), "{row}: a hundred are kept");
     }
+    // The server is asked for one from before those, and for more until it is there.
+    for (_, row, whole) in &all[..more.len()] {
+        let wish = codex.kr.wish(Wish::Output { item: row.clone() });
+        codex.kr.pass(Duration::from_millis(50));
+        let (id, _) = codex.call("thread/items/list");
+        let newer: Vec<_> = more.iter().map(entry).collect();
+        codex.reply(&id, json!({ "data": newer, "nextCursor": "older" }));
+        codex.kr.pass(Duration::from_millis(50));
+        let (id, asks) = codex.call("thread/items/list");
+        assert_eq!(asks["cursor"], "older");
+        let older: Vec<_> = all.iter().rev().map(entry).collect();
+        codex.reply(&id, json!({ "data": older, "nextCursor": null }));
+        codex.kr.pass(Duration::from_millis(50));
+        let did = codex.kr.did(wish);
+        assert!(matches!(did, Some(Did::Text { text }) if text == whole), "{row}: {did:?}");
+    }
+    // An older conversation keeps its items another way.
+    let (item, row, whole) = &all[0];
+    let wish = codex.kr.wish(Wish::Output { item: row.clone() });
+    codex.kr.pass(Duration::from_millis(50));
+    let (id, _) = codex.call("thread/items/list");
+    codex.reply(&id, json!({ "data": [], "nextCursor": null }));
+    for thread in
+        [json!({ "historyMode": "legacy" }), json!({ "turns": [{ "id": "t1", "items": [item] }] })]
+    {
+        codex.kr.pass(Duration::from_millis(50));
+        let (id, _) = codex.call("thread/read");
+        codex.reply(&id, json!({ "thread": thread }));
+    }
+    codex.kr.pass(Duration::from_millis(50));
+    let did = codex.kr.did(wish);
+    assert!(matches!(did, Some(Did::Text { text }) if text == whole), "{did:?}");
+    let wish = codex.kr.wish(Wish::Output { item: "none".into() });
+    codex.kr.pass(Duration::from_millis(50));
+    let (id, _) = codex.call("thread/items/list");
+    codex.reply(&id, json!({ "data": [entry(&all[0])], "nextCursor": null }));
+    codex.kr.pass(Duration::from_millis(50));
+    assert!(matches!(codex.kr.did(wish), Some(Did::No { .. })));
 }
 
 #[test]

@@ -35,6 +35,7 @@ mod tools;
 mod transcript;
 mod version;
 mod watch;
+mod whole;
 mod yes_no;
 
 use follow::{Follow, KEPT, KEPT_BEFORE};

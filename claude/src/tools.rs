@@ -87,6 +87,23 @@ pub fn title(name: &str, input: &Value) -> (String, String) {
     }
 }
 
+/// What an agent is told with this call.
+pub fn tells<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    match name {
+        "Agent" | "Task" => input["prompt"].as_str(),
+        "SendMessage" => input["message"].as_str(),
+        _ => None,
+    }
+}
+
+/// Whether what its row opens to is words of an agent or a model, and not what a program printed.
+pub fn is_read(name: &str, failed: bool) -> bool {
+    match name {
+        "Agent" | "Task" | "WebFetch" => !failed,
+        name => name == "SendMessage",
+    }
+}
+
 /// What opens with a tap on its row, where what the tool has printed is meant for Claude Code and
 /// not for a person.
 pub fn behind(name: &str, input: &Value, printed: &str) -> Option<String> {
@@ -111,7 +128,7 @@ pub fn behind(name: &str, input: &Value, printed: &str) -> Option<String> {
             let result = result().unwrap_or_else(|| printed.to_owned());
             Some(format!("{}\n\n{result}", fields::lines(input)).trim().to_owned())
         }
-        "Bash" | "PowerShell" | "Read" | "Grep" | "Glob" | "WebFetch" => None,
+        "Bash" | "PowerShell" | "Read" | "Grep" | "Glob" | "WebFetch" | "Agent" | "Task" => None,
         _ => result(),
     }
 }

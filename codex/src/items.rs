@@ -5,9 +5,12 @@
 use crate::output;
 use kr_plugin::api::talk::{Ran, RunState, Said, What};
 use kr_plugin::file_ref;
+use kr_plugin::text::first_of;
 use serde_json::Value;
 
 const DIFF: usize = 60_000;
+/// How much of the words of an agent a row carries.
+const WORDS: usize = 4 * 1024;
 /// The longest title of a command's row, in characters.
 const TITLE: usize = 120;
 
@@ -90,8 +93,11 @@ pub fn shown(item: &Value, done: bool, folder: &str) -> Vec<Row> {
                 "closeAgent" => "Close a helper",
                 _ => "Work with a helper",
             };
-            let detail = text("prompt");
-            return row(tool("", title.to_owned(), detail, state(&item["status"]), "", item));
+            // What a helper is told, and what it says itself.
+            let states = item["agentsStates"].as_object().into_iter().flatten();
+            let said = states.filter_map(|(_, helper)| helper["message"].as_str());
+            let words: Vec<_> = item["prompt"].as_str().into_iter().chain(said).collect();
+            return row(read(title.to_owned(), &words.join("\n\n---\n\n"), item));
         }
         "contextCompaction" => done.then(|| What::Note {
             text: "Codex summarised the conversation to make room.".into(),
@@ -168,6 +174,15 @@ fn tool(
         words: false,
     };
     (What::Ran(ran), whole)
+}
+
+/// The row of a tool that opens to words.
+fn read(title: String, words: &str, item: &Value) -> (What, Option<String>) {
+    let (what, _) = tool("", title, String::new(), state(&item["status"]), "", item);
+    let What::Ran(ran) = what else { return (what, None) };
+    let (start, more) = first_of(words, WORDS);
+    let ran = Ran { output: start.to_owned(), more, words: true, ..ran };
+    (What::Ran(ran), more.then(|| words.to_owned()))
 }
 
 /// The arguments of a tool on one short line.
@@ -463,6 +478,38 @@ PY"#;
         assert_eq!(icon, "file");
         assert_eq!((id.as_str(), title.as_str(), detail.as_str()), ("c1", "Read a.rs", "cat a.rs"));
         assert_eq!((*state, folder), (RunState::Failed, &None));
+    }
+
+    #[test]
+    fn words_of_helpers_begin_at_their_top_and_go_to_their_end() {
+        let long = |first: &str| format!("{first}\n\n{}The end.", "- A point.\n\n".repeat(900));
+        let (order, report) = (long("Check the shop."), long("All is well."));
+        let call = |tool: &str, prompt: Value, states: Value| {
+            let item = json!({ "id": "h", "type": "collabAgentToolCall", "tool": tool,
+                "status": "completed", "prompt": prompt, "agentsStates": states });
+            let Row { what: What::Ran(ran), whole, .. } = shown(&item, true, "/w").remove(0) else {
+                panic!()
+            };
+            assert!(ran.detail.is_empty());
+            (ran, whole)
+        };
+        let reported = json!({ "h1": { "status": "completed", "message": report } });
+        let begun = json!({ "h1": { "status": "running", "message": null } });
+        for (tool, prompt, states, all) in [
+            ("spawnAgent", json!(order), begun.clone(), &order),
+            ("wait", Value::Null, reported, &report),
+        ] {
+            let (ran, whole) = call(tool, prompt, states);
+            assert!(ran.words && ran.more && ran.output.ends_with("- A point."));
+            assert!(all.starts_with(&ran.output));
+            assert_eq!(whole.as_ref(), Some(all));
+        }
+        // A command that prints much can take the place of a long one, a short one takes none.
+        let (ran, whole) = call("spawnAgent", json!("Go on."), begun);
+        assert_eq!((ran.output.as_str(), ran.more, whole), ("Go on.", false, None));
+        // Many a model says neither.
+        let (ran, whole) = call("wait", Value::Null, json!({}));
+        assert_eq!((ran.output.as_str(), ran.more, whole), ("", false, None));
     }
 
     #[test]
