@@ -19,6 +19,7 @@ mod follow;
 mod history;
 mod items;
 mod link;
+mod lists;
 mod palette;
 mod plain;
 mod prepare;

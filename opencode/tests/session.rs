@@ -449,6 +449,44 @@ fn a_dialog_of_the_server_never_gets_enter() {
     assert!(card.only_back);
 }
 
+/// Screens of the real OpenCode 2.7.0. Behind each name stands what Enter took there, or "-" where
+/// it isn't said which row that is, or "no list".
+const LISTS: &str = include_str!("lists.txt");
+
+#[test]
+fn a_list_shows_which_row_enter_takes() {
+    let server = server::new();
+    let mut kr = opened(&server);
+    let mut seen = 0;
+    for screen in LISTS.split("\n== ").map(|screen| screen.trim_start_matches("== ")) {
+        let (head, rows) = screen.split_once('\n').expect("a screen under its name");
+        let (name, takes) = head.split_once(": ").expect("what Enter takes");
+        let cols = name.split(' ').nth(1).and_then(|cols| cols.parse().ok()).expect("its size");
+        kr.change(|screen| {
+            (screen.full, screen.cols, screen.lines) = (true, cols, 34);
+            (screen.cursor, screen.cursor_shown) = ((0, 0), false);
+        });
+        kr.draw(rows);
+        let card = kr.card.as_ref().unwrap_or_else(|| panic!("no card for {name}"));
+        assert_eq!(card.only_back, takes == "-", "{name}: {card:?}");
+        let marked: Vec<&String> = card.says.iter().filter(|row| row.starts_with("› ")).collect();
+        match takes {
+            "no list" => assert!(card.says.is_empty(), "{name}: {card:?}"),
+            "-" => assert!(marked.is_empty(), "{name}: {card:?}"),
+            takes => {
+                let [marked] = marked.as_slice() else { panic!("{name}: {:#?}", card.says) };
+                let marked = marked.trim_start_matches("› ").trim_start_matches("▪ ");
+                assert!(marked.starts_with(takes), "{name}: {marked}");
+                let others = card.says.iter().filter(|row| row.starts_with("  ")).count();
+                assert_eq!((others + 1, card.rows.len()), (card.says.len(), card.says.len()));
+                assert!(card.says[0].ends_with(" esc") && !card.says[0].contains("The Moon"));
+            }
+        }
+        seen += 1;
+    }
+    assert!(seen >= 16, "{seen}");
+}
+
 #[test]
 fn words_with_a_refusal_survive_an_update_of_kr() {
     let server = server::new();

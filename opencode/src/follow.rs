@@ -7,6 +7,7 @@ use crate::act::{Acts, Asked};
 use crate::api::Api;
 use crate::calls::Call;
 use crate::link::{self, Heard, Up};
+use crate::lists;
 use crate::palette::{self, Catalog, Now};
 use crate::plain;
 use crate::queue;
@@ -339,18 +340,29 @@ impl Follow {
         // One of the server's questions, which has a card of its own or is over already.
         let own = plain::dialog(&self.cx);
         self.show_card(own.or_else(|| {
-            waits.then(|| Card {
-                picture: view.picture(),
-                rows: (0..)
-                    .zip(&rows)
-                    .filter(|(_, row)| !row.is_empty())
-                    .map(|(at, _)| at)
-                    .collect(),
-                text: String::new(),
-                keys: dialog_keys(&rows),
-                only_back: false,
-                says: Vec::new(),
-                types: BTreeMap::new(),
+            waits.then(|| {
+                let card = Card {
+                    picture: view.picture(),
+                    rows: Vec::new(),
+                    says: Vec::new(),
+                    text: String::new(),
+                    keys: Vec::new(),
+                    types: BTreeMap::new(),
+                    only_back: false,
+                };
+                if let Some(list) = lists::open(&view) {
+                    let keys = dialog_keys(&list.says);
+                    // Nobody presses Enter on a row that the card doesn't show.
+                    return Card {
+                        rows: list.rows,
+                        says: list.says,
+                        keys,
+                        only_back: !list.marked,
+                        ..card
+                    };
+                }
+                let shown = (0..).zip(&rows).filter(|(_, row)| !row.is_empty());
+                Card { rows: shown.map(|(at, _)| at).collect(), keys: dialog_keys(&rows), ..card }
             })
         }));
     }

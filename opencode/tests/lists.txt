@@ -1,0 +1,816 @@
+== connect 100 0: OpenCode
+   The conversation so far, in s   /help                         + New session
+
+
+
+
+
+
+
+
+
+                        Connect an integration                           esc
+
+                        Search
+
+                        Popular
+                    ┃   OpenCode
+                        Google AI Ultra plan
+                        OpenAI
+             ┃          Anthropic
+             ┃  Ask     GitHub Copilot
+             ┃          Gemini API key
+             ┃  Buil
+             ╹▀▀▀▀▀▀    Services                                                ▀▀▀▀▀▀▀▀
+             /tmp/li    302.AI                                                  commands
+                        50X
+
+
+
+
+
+
+
+                                                                                             2.7.0
+== connect 100 1: Google AI Ultra plan
+   The conversation so far, in s   /help                         + New session
+
+
+
+
+
+
+
+
+
+                        Connect an integration                           esc
+
+                        Search
+
+                        Popular
+                        OpenCode
+                    ┃   Google AI Ultra plan
+                        OpenAI
+             ┃          Anthropic
+             ┃  Ask     GitHub Copilot
+             ┃          Gemini API key
+             ┃  Buil
+             ╹▀▀▀▀▀▀    Services                                                ▀▀▀▀▀▀▀▀
+             /tmp/li    302.AI                                                  commands
+                        50X
+
+
+
+
+
+
+
+                                                                                             2.7.0
+== models 100 0: asks
+   The conversation so far, in s   /help                         +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Search models                                    esc     pull across each
+     other it stays
+                        Recent
+     Tides are the r    Crux-Alpha Free OpenCode                                , and so does the
+     Sun. Where both┃ ▪ asks test                                                pull across each
+     other it stays     asks-free test
+
+     Tides are the r    Free                                                    , and so does the
+     Sun. Where both    DeepSeek V4.1 Flash 1214 Free                            pull across each
+     other it stays     Muse Ember 1.1 Free
+                        Flint 1.1 Free
+     Tides are the r    Hy4.1 flash Free                                        , and so does the
+     Sun. Where both    Iceman Free                                              pull across each
+     other it stays
+
+     Build · asks ·     connect integration ctrl+a           favorite ctrl+f
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== models 100 1: Crux-Alpha Free
+   The conversation so far, in s   /help                         +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Search models                                    esc     pull across each
+     other it stays
+                        Recent
+     Tides are the r  ▪ asks test                                               , and so does the
+     Sun. Where both┃   Crux-Alpha Free OpenCode                                 pull across each
+     other it stays     asks-free test
+
+     Tides are the r    Free                                                    , and so does the
+     Sun. Where both    DeepSeek V4.1 Flash 1214 Free                            pull across each
+     other it stays     Muse Ember 1.1 Free
+                        Flint 1.1 Free
+     Tides are the r    Hy4.1 flash Free                                        , and so does the
+     Sun. Where both    Iceman Free                                              pull across each
+     other it stays
+
+     Build · asks ·     connect integration ctrl+a           favorite ctrl+f
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== themes 100 0: opencode
+   The conversation so far, in s   /help                         + New session
+
+
+
+
+
+
+
+
+
+                        Search themes                                    esc
+
+                        mercury
+                        monokai
+                        nightowl
+                        nord
+                        one-dark
+                    ┃ ▪ opencode
+             ┃          opencode-classic
+             ┃  Ask     orng
+             ┃          osaka-jade
+             ┃  Buil    palenight
+             ╹▀▀▀▀▀▀    rosepine                                                ▀▀▀▀▀▀▀▀
+             /tmp/li                                                            commands
+
+
+
+
+
+
+
+
+                                                                                             2.7.0
+== themes 100 1: opencode-classic
+   The conversation so far, in s   /help                         + New session
+
+
+
+
+
+
+
+
+
+                        Search themes                                    esc
+
+                        monokai
+                        nightowl
+                        nord
+                        one-dark
+                      ▪ opencode
+                    ┃   opencode-classic
+             ┃          orng
+             ┃  Ask     osaka-jade
+             ┃          palenight
+             ┃  Buil    rosepine
+             ╹▀▀▀▀▀▀    solarized                                               ▀▀▀▀▀▀▀▀
+             /tmp/li                                                            commands
+
+
+
+
+
+
+
+
+                                                                                             2.7.0
+== sessions 100 0: Explain the tides
+   Fix the build                   Explain the tides               Write the notes               +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     T                                                                                        the
+     S    Search sessions in example                                                   esc    ach
+     o
+          Today
+     T┃ ▪ Explain the tides                                                                   the
+     S                                                                                        ach
+     o    Wed Dec 30 2026
+          Write the notes
+     T    Fix the build                                                                       the
+     S    Count the files                                                                     ach
+     o
+
+     T    all projects ctrl+a                                delete ctrl+d   rename ctrl+r    the
+     S                                                                                        ach
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== sessions 100 1: Write the notes
+   Fix the build                   Explain the tides               Write the notes               +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     T                                                                                        the
+     S    Search sessions in example                                                   esc    ach
+     o
+          Today
+     T  ▪ Explain the tides                                                                   the
+     S                                                                                        ach
+     o    Wed Dec 30 2026
+      ┃   Write the notes
+     T    Fix the build                                                                       the
+     S    Count the files                                                                     ach
+     o
+
+     T    all projects ctrl+a                                delete ctrl+d   rename ctrl+r    the
+     S                                                                                        ach
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== connect 44 0: OpenCode
+‹1    /help    The co + New session
+
+
+
+
+
+
+
+
+
+     Connect an integration         esc
+
+     Search
+
+     Popular
+ ┃   OpenCode
+     Google AI Ultra plan
+     OpenAI
+     Anthropic
+     GitHub Copilot
+     Gemini API key
+
+     Services
+     302.AI
+     50X
+== connect 44 1: Google AI Ultra plan
+‹1    /help    The co + New session
+
+
+
+
+
+
+
+
+
+     Connect an integration         esc
+
+     Search
+
+     Popular
+     OpenCode
+ ┃   Google AI Ultra plan
+     OpenAI
+     Anthropic
+     GitHub Copilot
+     Gemini API key
+
+     Services
+     302.AI
+     50X
+== models 44 0: asks
+   The co   /help                  The co +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Search models                  esc
+
+     Recent
+     Crux-Alpha Free OpenCode
+ ┃ ▪ asks test
+     asks-free test
+
+     Free
+     DeepSeek V4.1 Flash 1214 Free
+     Muse Ember 1.1 Free
+     Flint 1.1 Free
+     Hy4.1 flash Free
+     Iceman Free
+
+
+     connect            favorite ctrl+f
+     integration
+     ctrl+a
+
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/l…  shift+tab agents  ctrl+p commands
+== models 44 1: Crux-Alpha Free
+   The co   /help                  The co +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Search models                  esc
+
+     Recent
+   ▪ asks test
+ ┃   Crux-Alpha Free OpenCode
+     asks-free test
+
+     Free
+     DeepSeek V4.1 Flash 1214 Free
+     Muse Ember 1.1 Free
+     Flint 1.1 Free
+     Hy4.1 flash Free
+     Iceman Free
+
+
+     connect            favorite ctrl+f
+     integration
+     ctrl+a
+
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/l…  shift+tab agents  ctrl+p commands
+== themes 44 0: opencode-classic
+‹1    /help    The co + New session
+
+
+
+
+
+
+
+
+
+     Search themes                  esc
+
+     monokai
+     nightowl
+     nord
+     one-dark
+     opencode
+ ┃ ▪ opencode-classic
+     orng
+     osaka-jade
+     palenight
+     rosepine
+     solarized
+== themes 44 1: orng
+‹1    /help    The co + New session
+
+
+
+
+
+
+
+
+
+     Search themes                  esc
+
+     nightowl
+     nord
+     one-dark
+     opencode
+   ▪ opencode-classic
+ ┃   orng
+     osaka-jade
+     palenight
+     rosepine
+     solarized
+     synthwave84
+== sessions 44 0: Explain the tides
+   Fix th   Explain the tides      Write  +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Search sessions in example     esc
+
+     Today
+ ┃ ▪ Explain the tides
+
+     Wed Dec 30 2026
+     Write the notes
+     Fix the build
+     Count the files
+
+
+     a    delete ctrl+d   rename ctrl+r
+     l
+     l
+     p
+     r
+     o
+     j
+     e
+     c
+     t
+     s
+     c
+     t
+== sessions 44 1: Write the notes
+   Fix th   Explain the tides      Write  +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Search sessions in example     esc
+
+     Today
+   ▪ Explain the tides
+
+     Wed Dec 30 2026
+ ┃   Write the notes
+     Fix the build
+     Count the files
+
+
+     a    delete ctrl+d   rename ctrl+r
+     l
+     l
+     p
+     r
+     o
+     j
+     e
+     c
+     t
+     s
+     c
+     t
+== connect 110 0: OpenCode
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the Sun. Where
+     both pull along one line the water stands higher, and where they pull across each other it stays lower.
+     Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the Sun. Where
+     both pull along one line the water stands higher, and where they pull across each other it stays lower.
+     Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Connect an integration                           esc    h other it stays lower.
+     Twice a day the beac
+                             Search
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Popular                                                 h other it stays lower.
+     Twice a day the beac┃   OpenCode
+                             Google AI Ultra plan
+     Tides are the regula    OpenAI                                                   so does the Sun. Where
+     both pull along one     Anthropic                                               h other it stays lower.
+     Twice a day the beac    GitHub Copilot
+                             Gemini API key
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Services                                                h other it stays lower.
+     Twice a day the beac    302.AI
+                             50X
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                                      shift+tab agents  ctrl+p commands
+== connect 110 1: Google AI Ultra plan
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the Sun. Where
+     both pull along one line the water stands higher, and where they pull across each other it stays lower.
+     Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the Sun. Where
+     both pull along one line the water stands higher, and where they pull across each other it stays lower.
+     Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Connect an integration                           esc    h other it stays lower.
+     Twice a day the beac
+                             Search
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Popular                                                 h other it stays lower.
+     Twice a day the beac    OpenCode
+                         ┃   Google AI Ultra plan
+     Tides are the regula    OpenAI                                                   so does the Sun. Where
+     both pull along one     Anthropic                                               h other it stays lower.
+     Twice a day the beac    GitHub Copilot
+                             Gemini API key
+     Tides are the regula                                                             so does the Sun. Where
+     both pull along one     Services                                                h other it stays lower.
+     Twice a day the beac    302.AI
+                             50X
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                                      shift+tab agents  ctrl+p commands
+== status 100: no list
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both   Status                                             esc    pull across each
+     other it stays
+                       No MCP servers
+     Tides are the r                                                            , and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== sign-in 100: no list
+   The conversation so fa   /help                    The conversation so fa + New session
+
+
+
+
+
+
+
+
+
+                       Sign in with Google (AI Ultra)                     esc
+
+                       Complete Google sign-in in your browser.
+
+                       Requests on your Google AI Ultra plan follow Google's
+                       Unpaid Services Terms: Google logs prompts, code and
+                       responses to improve its models, including through
+                       human review. https://ai.google.dev/gemini-api/
+             ┃         terms#unpaid-services
+             ┃  Ask
+             ┃         https://example.com/xxxxxxxxxxxxxxxxxxxxxxxxx
+             ┃  Buil   client_id=00000000000000000000000000000000000000000000
+             ╹▀▀▀▀▀▀                                                            ▀▀▀▀▀▀▀▀
+             /tmp/li   Waiting for authorization… Press enter to open the       commands
+                       link. If the browser can't reach this machine, paste
+                       the URL it was redirected to.
+
+                       Redirect URL
+
+                       copy link tab                                  Submit
+
+
+                                                                                             2.7.0
+== nothing-found 100: -
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both    zzzz                                             esc     pull across each
+     other it stays
+                        No results found
+     Tides are the r                                                            , and so does the
+     Sun. Where both                                                             pull across each
+     other it stays     connect integration ctrl+a           favorite ctrl+f
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Build · asks · 3.1s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== old-models 100: -
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Select model                                     esc     pull across each
+     other it stays
+                        Search
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Recent                                                   pull across each
+     other it stays     Crux-Alpha Free OpenCode                        Free
+                      ● asks test
+     Tides are the r    asks-free test                                          , and so does the
+     Sun. Where both                                                             pull across each
+     other it stays     OpenCode
+                        DeepSeek V4.1 Flash 1214 Free                   Free
+     Tides are the r    Muse Ember 1.1 Free                             Free    , and so does the
+     Sun. Where both    Flint 1.1 Free                                  Free     pull across each
+     other it stays     Hy4.1 flash Free                                Free
+                        Iceman Free                                     Free
+     Build · asks ·
+                        Connect an integration ctrl+a  Favorite ctrl+f
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== old-connect 100: -
+   The conversation so far, in s   /help                           The conversation so far, in s +
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the regular rise and fall of the sea. The Moon pulls on the water, and so does the
+     Sun. Where both pull along one line the water stands higher, and where they pull across each
+     other it stays lower. Twice a day the beach grows, and twice a day it goes.
+
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Connect an integration                           esc     pull across each
+     other it stays
+                        Search
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Popular                                                  pull across each
+     other it stays     OpenCode
+                        Google AI Ultra plan
+     Tides are the r    OpenAI                                                  , and so does the
+     Sun. Where both    Anthropic                                                pull across each
+     other it stays     GitHub Copilot
+                        Gemini API key
+     Tides are the r                                                            , and so does the
+     Sun. Where both    Services                                                 pull across each
+     other it stays     302.AI
+                        50X
+     Build · asks ·
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /home/sam/w :master                                            shift+tab agents  ctrl+p commands
+== old-models 44: -
+   The co   /help                  The co +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Select model                   esc
+
+     Search
+
+     Recent
+     Crux-Alpha Free OpenCode      Free
+   ● asks test
+     asks-free test
+
+     OpenCode
+     DeepSeek V4.1 Flash 1214 Free Free
+     Muse Ember 1.1 Free           Free
+     Flint 1.1 Free                Free
+     Hy4.1 flash Free              Free
+     Iceman Free                   Free
+
+     Connect an integration ctrl+a
+     Favorite ctrl+f
+
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/l…  shift+tab agents  ctrl+p commands
+== old-connect 44: -
+   The co   /help                  The co +
+     both pull along one line the water
+     stands higher, and where they pull
+     across each other it stays lower.
+     Twice a day the beach grows, and
+     twice a day it goes.
+
+     Tides are the regular rise and fall
+     of the sea. The Moon pulls on the
+
+     Connect an integration         esc
+
+     Search
+
+     Popular
+     OpenCode
+     Google AI Ultra plan
+     OpenAI
+     Anthropic
+     GitHub Copilot
+     Gemini API key
+
+     Services
+     302.AI
+     50X
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · asks test
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/l…  shift+tab agents  ctrl+p commands
