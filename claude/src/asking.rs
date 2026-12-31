@@ -13,7 +13,7 @@ use crate::shown::Screen;
 use crate::tools;
 use kr_plugin::api::Desk;
 use kr_plugin::api::talk::{Answer, Ask, AskWhat, What};
-use kr_plugin::sync::{mpsc, oneshot};
+use kr_plugin::sync::{mpsc, oneshot, watch};
 use kr_plugin::text::short;
 use kr_plugin::time::{Duration, Instant, now, sleep, timeout};
 use kr_plugin::{AskTicket, Cx, Hook, HookReply, Reply, info, select, spawn};
@@ -25,7 +25,9 @@ use std::collections::BTreeMap;
 const AT_DESK: u64 = 120_000;
 /// How long it waits for a key: as long as a push does for somebody who is there.
 const LEAVES: Duration = Duration::from_secs(10);
-const LOOK: Duration = Duration::from_millis(200);
+/// Somebody who typed has stopped for this long. Before that, the next key could answer a dialog that
+/// comes up under their fingers.
+const QUIET: Duration = Duration::from_secs(1);
 /// An answer that is older than this when the hook gets it isn't printed any more.
 const OLD: Duration = Duration::from_secs(10);
 /// How long the desk's dialog for a question may take to be drawn. Well before what waits on the
@@ -148,7 +150,7 @@ impl Follow {
         {
             let (cx, from) = (self.cx.clone(), from.clone());
             spawn(async move {
-                unless_at_desk(cx, desk, &me, asks).await;
+                unless_at_desk(cx, &me, asks).await;
                 never_asked(&me, from);
             });
             return;
@@ -266,9 +268,13 @@ impl Follow {
         let news = Some(news);
         self.asking.remove(from);
         let from = from.clone();
+        let agent_asks = agent.is_some();
         let open = Open { from, call, tool, input, agent, item, title, detail, read, news };
         self.asks.insert(id.clone(), open);
-        spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, self.me.clone()));
+        // The desk shows no dialog for a subagent in the background. Whoever comes back to it and
+        // presses a key gets it there, as one does who was there all along.
+        let desk = (agent_asks && self.behind.is_none()).then(|| self.cx.desks());
+        spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, desk, self.me.clone()));
         self.palette();
         self.keep();
     }
@@ -499,22 +505,38 @@ fn never_asked(me: &mpsc::WeakUnboundedSender<Msg>, from: String) {
 
 /// Gives the phones a subagent's question, unless a key is pressed at the desk first: then the
 /// hook ends without a word, and Claude Code shows its dialog there.
-async fn unless_at_desk(cx: Cx, before: Desk, me: &mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
-    let end = Instant::now() + LEAVES;
-    while Instant::now() < end {
-        select! {
-            () = sleep(LOOK) => {}
-            () = asks.reply.gone() => return,
-        }
-        // A session that an older version began counts no keys, but knows when the last one came.
-        let desk = cx.desk();
-        if desk.keys != before.keys || desk.last != before.last {
+async fn unless_at_desk(cx: Cx, me: &mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
+    let mut desk = cx.desks();
+    select! {
+        () = sleep(LEAVES) => {}
+        () = is_typed_in(&mut desk) => {
+            select! {
+                () = is_quiet(&mut desk) => {}
+                () = asks.reply.gone() => {}
+            }
             return;
         }
+        () = asks.reply.gone() => return,
     }
     if let Some(me) = me.upgrade() {
         let _ = me.send(Msg::Ask(Box::new(asks)));
     }
+}
+
+/// Until somebody presses a key in the window at the desk.
+async fn is_typed_in(desk: &mut watch::Receiver<Desk>) {
+    let before = desk.borrow_and_update().last;
+    while desk.changed().await.is_ok() {
+        if desk.borrow_and_update().last != before {
+            return;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Until nobody has pressed one for a moment.
+async fn is_quiet(desk: &mut watch::Receiver<Desk>) {
+    while timeout(QUIET, is_typed_in(desk)).await.is_ok() {}
 }
 
 /// Where an event has the tool call that it is about, as far as that is known.
@@ -610,6 +632,8 @@ enum End {
     Over(Option<String>),
     Why(String),
     Elsewhere(oneshot::Sender<()>),
+    /// Somebody is at the desk again, and Claude Code asks there.
+    AtDesk,
 }
 
 impl From<Option<News>> for End {
@@ -630,8 +654,14 @@ async fn wait(
     mut asks: Asks,
     back: String,
     id: String,
+    desk: Option<watch::Receiver<Desk>>,
     me: mpsc::WeakUnboundedSender<Msg>,
 ) {
+    let at_desk = async {
+        let Some(mut desk) = desk else { return std::future::pending().await };
+        is_typed_in(&mut desk).await;
+        is_quiet(&mut desk).await;
+    };
     // The question reads differently now, so it is another one.
     let again = |mut asks: Asks, why: String| {
         asks.event[WHY] = why.into();
@@ -645,6 +675,7 @@ async fn wait(
         reply = ticket.reply() => End::Phone(reply),
         news = heard.recv() => news.into(),
         () = asks.reply.gone() => End::HookGone,
+        () = at_desk => End::AtDesk,
     };
     // A little early: Claude Code counts from before the hook has started to run.
     let waited_out = asks.has_asked_for(PERSON - 5000);
@@ -723,6 +754,7 @@ async fn wait(
     let lost = match &end {
         End::Phone(None) => Some("kr took it back"),
         End::Over(None) => Some("its turn was over"),
+        End::AtDesk => Some("somebody is at the computer again"),
         End::HookGone if waited_out => Some("its hook waited as long as it may"),
         End::HookGone => Some("its hook ended"),
         _ => None,
@@ -735,6 +767,7 @@ async fn wait(
         End::Taken(words) => Some(words),
         End::Unsure(words) => Some(format!("{words}, but it may not have arrived")),
         End::TooLate | End::Phone(_) | End::Over(None) | End::Why(_) | End::Elsewhere(_) => None,
+        End::AtDesk => Some("Asked at the computer".to_owned()),
         // Claude Code also ends a hook that has waited as long as it may. Its dialog is still open
         // then, and nobody has decided.
         End::HookGone if waited_out => None,

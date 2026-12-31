@@ -286,9 +286,14 @@ fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
     scene.until_hook("PermissionRequest");
     assert!(scene.kr.asks.is_empty());
     scene.to("the hook says nothing");
-    // Their key is there first: the hook ends without a word, and Claude Code asks at the desk.
+    // Their key is there first: the hook ends without a word, and Claude Code asks at the desk. But
+    // not between two keys, or the second would answer it.
     scene.kr.typed_at_the_desk();
-    scene.kr.pass(Duration::from_millis(300));
+    scene.kr.pass(Duration::from_millis(700));
+    scene.kr.typed_at_the_desk();
+    scene.kr.pass(Duration::from_millis(700));
+    assert!(scene.kr.printed.iter().all(|(_, words)| !words.is_empty()));
+    scene.kr.pass(Duration::from_millis(400));
     assert!(scene.kr.asks.is_empty());
     assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
     // What waits behind a question goes out after it, so this one must not stay open for ever.
@@ -296,6 +301,21 @@ fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
         serde_json::from_slice(&scene.kr.saved.as_ref().unwrap().1).unwrap();
     assert_eq!(kept["asked"], json!({}));
     scene.finish();
+}
+
+/// Without this the desk shows nothing of the question, and only a phone could answer it.
+#[test]
+fn a_subagents_question_goes_to_somebody_who_comes_back_to_the_desk() {
+    let mut scene = Scene::open("subagent");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    let ask = scene.until_answer();
+    scene.kr.desk(Desk { window: true, keys: 1, last: Some(now()) });
+    scene.kr.pass(Duration::from_millis(700));
+    assert_eq!(scene.kr.asks, [ask]);
+    scene.kr.pass(Duration::from_millis(400));
+    assert!(scene.kr.asks.is_empty());
+    assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
 }
 
 #[test]
