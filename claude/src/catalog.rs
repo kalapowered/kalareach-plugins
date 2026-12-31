@@ -191,8 +191,9 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_allows_this_one_line_and_no_other() {
+    fn the_manifest_allows_this_line_and_the_version_only() {
         let manifest: Manifest = toml::from_str(crate::MANIFEST).unwrap();
-        assert_eq!(manifest.allow.run, [ARGS.map(str::to_owned).to_vec()]);
+        let version = vec!["--version".to_owned()];
+        assert_eq!(manifest.allow.run, [ARGS.map(str::to_owned).to_vec(), version]);
     }
 }

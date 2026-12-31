@@ -82,19 +82,23 @@ print = '''{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDec
 [allow]
 types = true
 above = [".claude/commands"]
-# The lists of models, efforts and commands.
-run = [[
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--strict-mcp-config",
-    "--no-session-persistence",
-    "--settings",
-    '{"disableAllHooks":true}',
-]]
+run = [
+    # The lists of models, efforts and commands.
+    [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--settings",
+        '{"disableAllHooks":true}',
+    ],
+    # Whether one that tells us nothing is too old.
+    ["--version"],
+]
 # Conversations, plans, what each running Claude Code writes down about itself, and the person's own
 # commands. The folder also holds the login of the account.
 read = ["projects", "sessions", "plans", "commands"]

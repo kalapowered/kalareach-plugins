@@ -139,6 +139,8 @@ pub enum Msg {
     AskOver { ask: String, reply: Option<String>, phone: bool },
     /// What a yes was for reads differently now: `card` takes the place of `old`.
     AskAgain { old: String, asks: Box<Asks> },
+    /// No hook came, and this is why.
+    TooOld(String),
     /// The lists of models and commands. None: they can't be had, or not soon.
     Catalog(Option<Catalog>),
     /// The earlier conversations in the same folder.
@@ -354,6 +356,10 @@ pub struct Follow {
     pub card: Dialog,
     /// Conversation has said that no hook came.
     pub silent: bool,
+    /// Which version it is was asked for, because no hook came.
+    pub version_asked: bool,
+    /// At the last look it asked something that comes before the first hook.
+    pub asks_first: bool,
     /// Since when a hook has arrived, so that this Claude Code is connected.
     pub connected: Option<Instant>,
     waiting: Vec<Pending>,
@@ -478,6 +484,8 @@ impl Follow {
             yes_no_id: None,
             card: Dialog::default(),
             silent: false,
+            version_asked: false,
+            asks_first: false,
             connected: None,
             waiting: Vec::new(),
             calm: None,
@@ -535,6 +543,8 @@ impl Follow {
             && (self.left.is_empty() || self.cx.front().is_none())
             && self.calm.is_none()
             && self.born.elapsed() > SETTLING
+            // Until it has connected, or it was said that it won't.
+            && (self.connected.is_some() || self.silent || self.asks_first)
             && self.differs_since.is_none()
             // The end of its hooks is in the transcript, which nothing need stir for.
             && !self.stopping
@@ -754,6 +764,7 @@ impl Follow {
                 self.took(back, rests);
                 self.keep();
             }
+            Msg::TooOld(why) => self.is_silent(&why),
             Msg::Catalog(catalog) => {
                 if let Some(catalog) = catalog {
                     self.catalog = catalog;

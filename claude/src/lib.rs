@@ -29,6 +29,7 @@ mod signin;
 mod text;
 mod tools;
 mod transcript;
+mod version;
 mod watch;
 mod yes_no;
 

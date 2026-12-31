@@ -2,17 +2,17 @@
 
 //! What the follower looks at now and then: the screen, and what Claude Code writes down about itself.
 
-use crate::follow::Follow;
+use crate::follow::{Follow, Msg};
 use crate::held::By;
-use crate::{first_start, screen};
+use crate::{first_start, screen, version};
 use kr_plugin::api::talk::{SessionState, What};
-use kr_plugin::random;
 use kr_plugin::time::{Duration, Instant, now};
+use kr_plugin::{random, spawn};
 
 /// How long without a single hook before Conversation says that it can't follow.
 const SILENT: Duration = Duration::from_secs(20);
 /// A Claude Code that hasn't asked for pastes after this long shows something else than its own
-/// screens, and that may wait for a key too.
+/// screens, and that may wait for a key too. One without a single hook by then may be too old.
 const SLOW: Duration = Duration::from_secs(5);
 /// How long it has to be written down as idle, or as busy: the word changes a moment after a hook.
 const AT_REST: Duration = Duration::from_secs(3);
@@ -67,7 +67,9 @@ impl Follow {
         // gets those, so it isn't for Conversation to say that it can't follow: also on a screen
         // under the greeting that isn't one we know.
         let waits = self.card.waits();
-        if known.is_some() || waits || first_start::greets(rows) && !screen::input(rows) {
+        self.asks_first =
+            known.is_some() || waits || first_start::greets(rows) && !screen::input(rows);
+        if self.asks_first {
             self.quiet_since = Instant::now();
         }
         let asks = known.and_then(|dialog| dialog.asks);
@@ -94,14 +96,33 @@ impl Follow {
                 if self.connected.is_some() {
                     self.yes_no_id = None;
                 }
-                if self.connected.is_none() && !self.silent && self.quiet_since.elapsed() > SILENT {
-                    self.silent = true;
-                    let text = "This Claude Code shows only in Terminal. Start it again to see \
-                        its conversation here.";
-                    let note = What::Note { text: text.to_owned(), bad: true };
-                    self.cx.put("claude:connected", note);
+                if self.connected.is_none() && !self.silent {
+                    let quiet = self.quiet_since.elapsed();
+                    if quiet > SLOW && !std::mem::replace(&mut self.version_asked, true) {
+                        let (me, home) = (self.me.clone(), self.home.clone());
+                        spawn(async move {
+                            let why = version::too_old(&home).await;
+                            if let (Some(why), Some(me)) = (why, me.upgrade()) {
+                                let _ = me.send(Msg::TooOld(why));
+                            }
+                        });
+                    }
+                    if quiet > SILENT {
+                        self.is_silent(
+                            "This Claude Code shows only in Terminal. Start it again to see its \
+                             conversation here.",
+                        );
+                    }
                 }
             }
+        }
+    }
+
+    /// Conversation can't follow this one, and says so, unless it has connected meanwhile.
+    pub fn is_silent(&mut self, why: &str) {
+        if self.connected.is_none() {
+            self.silent = true;
+            self.cx.put("claude:connected", What::Note { text: why.to_owned(), bad: true });
         }
     }
 
