@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 
 /// How long it may take to answer, in milliseconds.
 const ANSWERS: u32 = 20_000;
-/// A project can bring thousands of commands. Nobody looks through more buttons than this, and `kr`
-/// shows no more of them.
+/// A project can bring thousands of commands. Nobody looks through more buttons than this.
 const MOST: usize = 300;
 /// The same for the characters of what a command takes.
 const LONGEST: usize = 200;
