@@ -9,6 +9,7 @@
 use crate::ask;
 use crate::behind::PLACE;
 use crate::follow::{Follow, Msg};
+use crate::screen;
 use crate::shown::Screen;
 use crate::tools;
 use kr_plugin::api::Desk;
@@ -273,7 +274,8 @@ impl Follow {
         self.asks.insert(id.clone(), open);
         // The desk shows no dialog for a subagent in the background. Whoever comes back to it and
         // presses a key gets it there, as one does who was there all along.
-        let desk = (agent_asks && self.behind.is_none()).then(|| self.cx.desks());
+        let on_screen = agent_asks && self.behind.is_none();
+        let desk = on_screen.then(|| (self.cx.desks(), self.screen.clone()));
         spawn(wait(ticket, heard, asks, self.before_plan.clone(), id, desk, self.me.clone()));
         self.palette();
         self.keep();
@@ -654,13 +656,19 @@ async fn wait(
     mut asks: Asks,
     back: String,
     id: String,
-    desk: Option<watch::Receiver<Desk>>,
+    desk: Option<(watch::Receiver<Desk>, Screen)>,
     me: mpsc::WeakUnboundedSender<Msg>,
 ) {
     let at_desk = async {
-        let Some(mut desk) = desk else { return std::future::pending().await };
-        is_typed_in(&mut desk).await;
-        is_quiet(&mut desk).await;
+        let Some((mut desk, screen)) = desk else { return std::future::pending().await };
+        loop {
+            is_typed_in(&mut desk).await;
+            is_quiet(&mut desk).await;
+            // The phone's card stays while they only read further up.
+            if !screen::scrolled(&screen.rows()) {
+                return;
+            }
+        }
     };
     // The question reads differently now, so it is another one.
     let again = |mut asks: Asks, why: String| {

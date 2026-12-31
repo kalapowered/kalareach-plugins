@@ -384,6 +384,11 @@ pub fn input(rows: &[String]) -> bool {
         && (mode(rows).is_some() || !list(rows) && (prompt(rows).is_some() || command_prompt(rows)))
 }
 
+/// Somebody has scrolled up in the full-screen display. A dialog comes up out of their sight then.
+pub fn scrolled(rows: &[String]) -> bool {
+    rows.iter().any(|row| row.contains("(ctrl+end) ↓"))
+}
+
 /// A dialog that Claude Code draws above its prompt while a turn goes on, such as the list of
 /// models: it takes the keys, though the prompt and its footer stay below it. Its rows, from the
 /// rule above it.
@@ -1251,6 +1256,9 @@ mod tests {
              enter to continue · esc to cancel\n{rule}\n❯\n{rule}\n  manual mode on"
         );
         assert_eq!(panel(&rows(&open)).map(|rows| rows.len()), Some(4));
+        let above =
+            "one hundred seventy            Jump to bottom (ctrl+end) ↓\n────────\n❯\n────────";
+        assert!(scrolled(&rows(above)) && !scrolled(&rows(&open)));
         let asks = format!(
             "● STARTED\n{rule}\n Bash command · from the general-purpose agent\n touch made.txt\n \
              Do you want to proceed?\n   1. Yes\n   2. No\n\n  Send or clear your message to \
