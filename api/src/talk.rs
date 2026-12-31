@@ -176,6 +176,10 @@ pub enum Why {
 
 /// One button. Its id on phones is `<plugin>/<id>`: they count its uses and keep pins by it, so it
 /// never changes.
+///
+/// A phone gets the first ones that fit into 256 KB of JSON, and the one with the icon "exit". The
+/// choices of each have 64 KB. Texts are cut to 300 characters, and a button or choice whose id is
+/// longer than 512 bytes is left out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaletteCommand {
     pub id: String,
