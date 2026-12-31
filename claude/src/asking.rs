@@ -140,20 +140,26 @@ impl Follow {
             self.asking.insert(from.clone(), call.clone());
             event[CALL] = call.into();
         }
-        // While a subagent in the background waits for us, the desk shows nothing of its question. With
-        // no phone that could answer it would stand still. Dropping the hook ends it.
-        if agent.is_some() && self.cx.no_phones() {
-            self.asking.remove(from);
-            return;
-        }
-        // For somebody who is there the hook ends without a word too: Claude Code draws its dialog, and
-        // the phones get that. But the phones keep one that they have since before a restart.
+        // While a subagent in the background waits for us, the desk shows nothing of its question. For
+        // somebody who is there, or with no phone that could answer, the hook ends without a word:
+        // Claude Code draws its dialog, and the phones get that. But they keep one that they had before
+        // a restart.
         let me = self.me.clone();
-        if agent.is_some() && !waited && self.is_at_desk() {
-            let (mut desk, screen, from) = (self.cx.desks(), self.screen.clone(), from.clone());
+        let had = || {
+            let id = card(&self.cx, &asks, &self.before_plan).id;
+            self.rows.iter().any(|row| row.ask == id)
+        };
+        if agent.is_some() && (self.cx.no_phones() || self.is_at_desk() && !had()) {
+            let (cx, screen, from) = (self.cx.clone(), self.screen.clone(), asks.from.clone());
             spawn(async move {
+                let mut desk = cx.desks();
                 select! {
-                    () = is_quiet(&mut desk, &screen) => {}
+                    () = is_quiet(&mut desk, &screen) => {
+                        // They have gone further up since, where they wouldn't see it.
+                        if !cx.no_phones() && screen::scrolled(&screen.rows()) {
+                            to_the_phones(&me, asks);
+                        }
+                    }
                     () = asks.reply.gone() => {}
                 }
                 never_asked(&me, from);
@@ -161,13 +167,13 @@ impl Follow {
             return;
         }
         // For a subagent in the background there is no dialog.
-        if agent.is_some() || !ask::has_reason(event) {
+        if agent.is_some() || !ask::has_reason(&asks.event) {
             self.ask_phones(asks);
             return;
         }
         // The dialog of one with a terminal of its own isn't on this screen.
         let screen = self.behind.is_none().then(|| self.screen.clone());
-        let from = from.clone();
+        let from = asks.from.clone();
         spawn(async move {
             with_reason(screen, &me, asks).await;
             never_asked(&me, from);
@@ -564,13 +570,16 @@ async fn goes_to_the_desk(cx: &Cx, screen: Option<Screen>) {
 /// Until nobody has pressed one for a moment. Somebody who has begun a message may only think about its
 /// next word, which a dialog that comes up under it would take for an answer.
 async fn is_quiet(desk: &mut watch::Receiver<Desk>, screen: &Screen) {
-    let mut quiet = 0;
     loop {
-        quiet = if timeout(QUIET, is_typed_in(desk)).await.is_err() { quiet + 1 } else { 0 };
         let begun = screen::prompt(&screen.rows()).is_some_and(|held| !say::empty(&held));
-        if quiet >= if begun { THINKS } else { 1 } {
+        let quiet = if begun { QUIET * THINKS } else { QUIET };
+        let typed = desk.borrow().last.unwrap_or_default();
+        let left = quiet.saturating_sub(Duration::from_millis(now().saturating_sub(typed)));
+        if left.is_zero() {
             return;
         }
+        // What was typed may be on the screen by then.
+        let _ = timeout(left, is_typed_in(desk)).await;
     }
 }
 
@@ -595,6 +604,10 @@ async fn with_reason(screen: Option<Screen>, me: &mpsc::WeakUnboundedSender<Msg>
             () = asks.reply.gone() => return,
         }
     }
+    to_the_phones(me, asks);
+}
+
+fn to_the_phones(me: &mpsc::WeakUnboundedSender<Msg>, asks: Asks) {
     if let Some(me) = me.upgrade() {
         let _ = me.send(Msg::Ask(Box::new(asks)));
     }

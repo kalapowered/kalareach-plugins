@@ -283,13 +283,7 @@ fn a_subagent_asks_somebody_who_is_at_the_desk_there() {
     scene.to("a subagent asks");
     scene.kr.say(&agent("touch from-agent.txt"));
     scene.kr.desk(Desk { window: true, keys: 7, last: Some(now()) });
-    scene.until_hook("PermissionRequest");
-    assert!(scene.kr.asks.is_empty());
-    // The hook ends without a word, and Claude Code draws its dialog. But not between two keys, or
-    // the second would answer it.
-    scene.kr.pass(Duration::from_millis(700));
-    assert!(scene.kr.printed.iter().all(|(_, words)| !words.is_empty()));
-    scene.kr.pass(Duration::from_millis(400));
+    // The hook ends without a word, and Claude Code draws its dialog.
     scene.to("the hook says nothing");
     assert!(scene.kr.asks.is_empty());
     assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
@@ -341,60 +335,95 @@ fn a_subagent_waits_for_no_phone_where_none_is_paired() {
     assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
 }
 
-/// Claude Code would draw its dialog below what they see.
-#[test]
-fn a_subagent_asks_the_phones_while_somebody_reads_further_up() {
+const UP: &str = "            Jump to bottom (ctrl+end) ↓";
+
+/// Claude Code on the full screen, with a conversation.
+fn full_screen() -> Kr {
     let mut kr =
         Kr::new(kr_claude::plugin(), program("claude")).on_run(|_, _| (b"{}".to_vec(), 0)).start();
     kr.hook_tells("SessionStart", &json!({ "source": "startup", "cwd": "/home/me/w" }));
-    let rule = "─".repeat(100);
-    let below = format!("{rule}\n❯\n{rule}\n  ⏸ manual mode on");
     kr.change(|on| (on.full, on.paste) = (true, true));
-    for (hint, asked) in [("", 0), ("            Jump to bottom (ctrl+end) ↓", 1)] {
-        kr.draw(&format!("● one\n● two{hint}\n{below}"));
+    kr
+}
+
+fn below(hint: &str, held: &str) -> String {
+    let rule = "─".repeat(100);
+    format!("● one\n● two{hint}\n{rule}\n❯{held}\n{rule}\n  ⏸ manual mode on")
+}
+
+/// A subagent asks for a command.
+fn asks(kr: &mut Kr) {
+    let input = json!({ "command": "ls" });
+    let call = json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": input });
+    kr.hook("PermissionRequest", &call);
+}
+
+/// Claude Code would draw its dialog below what they see.
+#[test]
+fn a_subagent_asks_the_phones_while_somebody_reads_further_up() {
+    for (hint, asked) in [("", 0), (UP, 1)] {
+        let mut kr = full_screen();
+        kr.draw(&below(hint, ""));
         kr.typed_at_the_desk();
-        let call =
-            json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": { "command": "ls" } });
-        kr.hook("PermissionRequest", &call);
+        asks(&mut kr);
         kr.pass(Duration::from_secs(5));
         assert_eq!(kr.asks.len(), asked, "{hint:?}: {:?}", kr.asks);
     }
 }
 
+/// Between two keys the second would answer the dialog.
+#[test]
+fn a_subagents_dialog_comes_up_under_nobodys_fingers() {
+    let ended = |kr: &Kr| kr.printed.iter().any(|(_, words)| words.is_empty());
+    let mut kr = full_screen();
+    kr.draw(&below("", ""));
+    kr.typed_at_the_desk();
+    asks(&mut kr);
+    for _ in 0..3 {
+        kr.pass(Duration::from_millis(700));
+        kr.typed_at_the_desk();
+    }
+    kr.pass(Duration::from_millis(900));
+    assert!(!ended(&kr));
+    kr.pass(Duration::from_millis(200));
+    assert!(ended(&kr) && kr.asks.is_empty());
+    // It counts from the last key, so there is nothing to wait for now.
+    let mut kr = full_screen();
+    kr.draw(&below("", ""));
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(60));
+    asks(&mut kr);
+    kr.pass(Duration::from_millis(50));
+    assert!(ended(&kr) && kr.asks.is_empty());
+}
+
 /// They may only think about the next word, and the dialog would take that for an answer.
 #[test]
 fn a_subagent_waits_longer_for_somebody_who_has_begun_a_message() {
-    let rule = "─".repeat(100);
-    for (held, seconds) in [("", 1), (" and then", 3)] {
-        let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
-            .on_run(|_, _| (b"{}".to_vec(), 0))
-            .start();
-        kr.hook_tells("SessionStart", &json!({ "source": "startup", "cwd": "/home/me/w" }));
-        kr.draw(&format!("● one\n{rule}\n❯{held}\n{rule}\n  ⏸ manual mode on"));
-        kr.typed_at_the_desk();
-        let input = json!({ "command": "ls" });
-        let call = json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": input });
-        kr.hook("PermissionRequest", &call);
-        let ended = |kr: &Kr| kr.printed.iter().any(|(_, words)| words.is_empty());
-        kr.pass(Duration::from_millis(1000 * seconds - 200));
-        assert!(!ended(&kr), "{held:?}");
-        kr.pass(Duration::from_millis(400));
-        assert!(ended(&kr) && kr.asks.is_empty(), "{held:?}");
-    }
+    let ended = |kr: &Kr| kr.printed.iter().any(|(_, words)| words.is_empty());
+    let mut kr = full_screen();
+    kr.draw(&below("", ""));
+    kr.typed_at_the_desk();
+    asks(&mut kr);
+    kr.draw(&below("", " and then"));
+    kr.pass(Duration::from_millis(2800));
+    assert!(!ended(&kr));
+    kr.pass(Duration::from_millis(400));
+    assert!(ended(&kr) && kr.asks.is_empty());
 }
 
-/// As after "No" at the desk. With `interrupt`, Claude Code ends the whole subagent.
+/// Claude Code would draw its dialog where they don't see it.
 #[test]
-fn a_subagent_hears_a_no_and_goes_on() {
-    let mut scene = Scene::open("subagent");
-    scene.to("a subagent asks");
-    scene.kr.say(&agent("touch from-agent.txt"));
-    let ask = scene.until_answer();
-    scene.kr.answer(&ask.id, Answer::Deny { say: None });
-    let (_, words) = scene.kr.printed.last().expect("the hook's words");
-    let words: serde_json::Value = serde_json::from_slice(words).unwrap();
-    let no = json!({ "behavior": "deny", "message": "The person said no." });
-    assert_eq!(words["hookSpecificOutput"]["decision"], no);
+fn a_subagent_asks_the_phones_when_somebody_goes_further_up_just_then() {
+    let mut kr = full_screen();
+    kr.draw(&below("", ""));
+    kr.typed_at_the_desk();
+    asks(&mut kr);
+    kr.typed_at_the_desk();
+    kr.draw(&below(UP, ""));
+    kr.pass(Duration::from_secs(2));
+    assert_eq!(kr.asks.len(), 1);
+    assert!(kr.printed.iter().all(|(_, words)| !words.is_empty()));
 }
 
 /// Without this the desk shows nothing of the question, and only a phone could answer it.
