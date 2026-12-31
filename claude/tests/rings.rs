@@ -4,7 +4,7 @@
 //! person, for a question to them, and once when all is done.
 
 use kr_plugin::api::Want;
-use kr_plugin::api::talk::SessionState;
+use kr_plugin::api::talk::{SessionState, What};
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
 use serde_json::{Value, json};
@@ -519,6 +519,46 @@ fn a_summary_does_not_hide_that_subagents_work() {
     shop.kr.draw(PROMPT);
     shop.kr.pass(Duration::from_secs(2));
     shop.works("An agent still works: Look at the door");
+}
+
+/// While it is written the reply has the same words, and it is not what Claude notified of.
+#[test]
+fn a_notification_and_a_reply_with_the_same_words_are_two() {
+    let mut shop = Shop::open();
+    shop.says("Look at the till.");
+    let done = "The till is right.";
+    let piece = json!({ "message_id": "m1", "index": 0, "delta": done, "final": true });
+    shop.hook("MessageDisplay", piece);
+    let input = json!({ "message": done, "status": "proactive" });
+    let uses =
+        json!({ "type": "tool_use", "id": "t1", "name": "PushNotification", "input": input });
+    shop.writes(json!({ "type": "assistant", "message": { "content": [uses] } }));
+    shop.replies(done);
+    let wrote = shop
+        .kr
+        .items
+        .iter()
+        .filter(|(_, what)| matches!(what, What::Wrote { text, .. } if text == done));
+    assert_eq!(wrote.count(), 2, "{:?}", shop.kr.items);
+    assert_eq!(shop.kr.notified, [done]);
+}
+
+#[test]
+fn what_an_old_conversation_was_notified_of_rings_no_more() {
+    let mut shop = Shop::open();
+    let input = json!({ "message": "The build is done.", "status": "proactive" });
+    let uses =
+        json!({ "type": "tool_use", "id": "t1", "name": "PushNotification", "input": input });
+    let old = json!({ "type": "assistant", "uuid": "a", "timestamp": "2026-01-01T00:00:00.500Z",
+                      "message": { "content": [uses] } });
+    let path = "/home/me/.claude/projects/shop/old.jsonl";
+    shop.kr.files.insert(path.to_owned(), format!("{old}\n").into_bytes());
+    let begins = json!({ "source": "resume", "cwd": "/home/me/shop", "transcript_path": path });
+    shop.kr.hook_of(PID, "SessionStart", &begins);
+    shop.kr.pass(Duration::from_secs(2));
+    let there = |what: &What| matches!(what, What::Wrote { text, .. } if text.contains("build"));
+    assert!(shop.kr.items.iter().any(|(_, what)| there(what)), "{:?}", shop.kr.items);
+    assert!(shop.kr.notified.is_empty(), "{:?}", shop.kr.notified);
 }
 
 /// Then Claude reads of what they did with the person's next message.

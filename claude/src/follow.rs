@@ -1848,7 +1848,9 @@ impl Follow {
             let at = entries.first().map_or_else(now, |entry| entry.at);
             self.cx.put_at(format!("older:{conversation}"), older_elsewhere(), at);
         }
-        for entry in entries.into_iter().skip(first.unwrap_or(0)) {
+        for mut entry in entries.into_iter().skip(first.unwrap_or(0)) {
+            // What Claude notified of in a conversation that is opened again is no news.
+            entry.notifies &= shown > 0;
             self.put(entry);
         }
         self.left_the_queue();
@@ -1867,7 +1869,7 @@ impl Follow {
             // After a restart only those that weren't written down before it: an earlier reply may
             // have had the same words.
             for entry in entries {
-                if let What::Wrote { text, .. } = &entry.what
+                if let Some(text) = entry.reply()
                     && let Some(id) = self.live.taken(text, entry.at)
                 {
                     entry.id = id;
@@ -1882,7 +1884,7 @@ impl Follow {
             streamed.entry(text).or_default().push(id);
         }
         for entry in entries.iter_mut().rev() {
-            if let What::Wrote { text, .. } = &entry.what
+            if let Some(text) = entry.reply()
                 && !self.cx.has(&entry.id)
                 && let Some(id) = streamed.get_mut(text).and_then(Vec::pop)
             {
@@ -1892,7 +1894,7 @@ impl Follow {
         // The hooks of the last turn may still be on their way.
         let turn = entries.iter().rposition(|entry| matches!(entry.what, What::Said(_)));
         for entry in &mut entries[turn.unwrap_or(0)..] {
-            if let What::Wrote { text, .. } = &entry.what
+            if let Some(text) = entry.reply()
                 && let Some(id) = self.live.taken(text, entry.at)
                 && !self.cx.has(&entry.id)
             {
@@ -1992,7 +1994,7 @@ impl Follow {
                 if !copies.is_empty() {
                     self.put_copies(std::mem::take(&mut copies)).await;
                 }
-                if let What::Wrote { text, .. } = &entry.what {
+                if let Some(text) = entry.reply() {
                     self.wrote(text);
                     if let Some(id) = self.live.taken(text, entry.at) {
                         // This is all of it, so what is held of it has less.

@@ -32,6 +32,16 @@ pub struct Entry {
     pub notifies: bool,
 }
 
+impl Entry {
+    /// What Claude has replied. Only that comes piece by piece too, while it is written.
+    pub fn reply(&self) -> Option<&str> {
+        match &self.what {
+            What::Wrote { text, .. } if !self.notifies => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// A message from a phone that was typed and that Claude Code hasn't written down yet.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Typed {
