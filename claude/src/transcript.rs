@@ -194,13 +194,15 @@ pub struct Reading {
     /// When this Claude Code started, if it did while we listened: what the transcript says was
     /// queued before went with the one before it.
     pub began: u64,
-    /// Claude Code's own words in the same queue, about work in the background.
-    news_queued: Vec<String>,
     /// One has left the queue to begin a turn, and its own record isn't there yet. Claude Code
     /// writes that before it writes down that the turn before is over.
     coming: bool,
     /// Those that have left the queue. Their own records follow, and are the same items.
     dequeued: Vec<(String, String, u64)>,
+    /// How many wait there too that aren't the person's.
+    others: usize,
+    /// So many have left since then without a word of which. The records that follow say it.
+    unnamed: usize,
     /// Those that went back to the box, one record each: after a stop, or by Up at the desk.
     pub popped: Vec<String>,
     /// What phones have typed that isn't written down yet.
@@ -272,6 +274,7 @@ impl Reading {
             Some("user") if record["isMeta"] == true => {
                 // "Another Claude session sent a message:", which begins a turn here.
                 if record["origin"]["kind"] == "peer" {
+                    self.was_next(None, at, &mut out);
                     if !self.turn {
                         self.begins_unasked();
                     }
@@ -419,6 +422,7 @@ impl Reading {
         self.coming = false;
         let text = text.trim();
         if self.is_news(text) {
+            self.was_next(None, at, out);
             if !self.had_already {
                 // Several can come at once, with a message of the person's among them.
                 let heard = if self.turn { self.heard.take() } else { Some(Vec::new()) };
@@ -436,6 +440,7 @@ impl Reading {
             return self.shell_printed(text, out);
         }
         if self.is_from_agents(text) {
+            self.was_next(None, at, out);
             self.begins_unasked();
             return out.extend(self.told(text, id, at));
         }
@@ -458,6 +463,7 @@ impl Reading {
             format!("{name} {args}").trim_end().to_owned()
         });
         if let Some(line) = between(text, "<bash-input>", "</bash-input>") {
+            self.was_next(Some(line), at, out);
             let title = format!("! {line}");
             self.bang = Some((id.to_owned(), at, title.clone()));
             return out.push(entry(
@@ -479,6 +485,7 @@ impl Reading {
             (self.news, self.asked) = (false, true);
         }
         let text = command.unwrap_or_else(|| as_written(text));
+        self.was_next(Some(&text), at, out);
         // Of two with the same words, the one that has left the queue.
         let waited = self.dequeued.iter().position(|(_, waiting, _)| *waiting == text);
         if waited.is_none() && self.queued.iter().any(|(_, waiting, _)| *waiting == text) {
@@ -541,13 +548,12 @@ impl Reading {
 
     /// Whether something waits in Claude Code's queue, which begins the next turn by itself.
     pub fn has_queued(&self) -> bool {
-        self.coming || !self.queued.is_empty() || !self.news_queued.is_empty()
+        self.coming || !self.queued.is_empty() || self.others > 0
     }
 
     /// Nothing has begun for them, so they aren't there any more.
     pub fn forget_news(&mut self) {
-        self.news_queued.clear();
-        self.coming = false;
+        (self.others, self.unnamed, self.coming) = (0, 0, false);
     }
 
     /// Whether work goes on in the background.
@@ -599,6 +605,7 @@ impl Reading {
     /// and their words.
     pub fn forget_waiting(&mut self, since: u64) -> Vec<(String, String)> {
         self.began = since;
+        (self.others, self.unnamed) = (0, 0);
         self.dequeued.retain(|(.., queued)| *queued >= since);
         let left = self.queued.extract_if(.., |(.., queued)| *queued < since);
         left.map(|(id, text, _)| (id, text)).collect()
@@ -1052,19 +1059,17 @@ impl Reading {
         self.coming |= record["operation"] == "dequeue";
         let text = record["content"].as_str().unwrap_or_default().trim();
         // Claude Code queues what it tells itself too.
-        let news = text.starts_with("<task-notification>")
-            || FROM_AGENTS.iter().any(|from| text.starts_with(from));
-        let own = news || is_its_own(text);
+        let own = text.starts_with("<task-notification>") || is_its_own(text);
         match record["operation"].as_str() {
-            Some("enqueue") if news && at >= self.began => self.news_queued.push(text.to_owned()),
-            // Without words it is the person's, as long as one of those waits.
-            Some("dequeue" | "remove") if news || text.is_empty() && self.queued.is_empty() => {
-                let is = |waiting: &String| text.is_empty() || waiting == text;
-                if let Some(which) = self.news_queued.iter().position(is) {
-                    self.news_queued.remove(which);
-                }
-            }
-            Some("enqueue") if !text.is_empty() && !own && at >= self.began => {
+            Some("enqueue") if own => self.others += usize::from(at >= self.began),
+            Some(_) if own => self.others = self.others.saturating_sub(1),
+            // Between the person's and others it names none, and they need not leave in the order in
+            // which they came.
+            Some("dequeue") if text.is_empty() && self.others > 0 => match self.queued.is_empty() {
+                true => self.others -= 1,
+                false => self.unnamed += 1,
+            },
+            Some("enqueue") if !text.is_empty() && at >= self.began => {
                 let pictured = text.contains("[Image #");
                 let text = as_written(text);
                 let time = record["timestamp"].as_str().unwrap_or_default();
@@ -1083,10 +1088,10 @@ impl Reading {
             }
             Some(operation @ ("dequeue" | "remove")) => {
                 let Some(which) = self.leaves(text) else { return };
-                let (id, text, since) = self.queued.remove(which);
                 if operation == "dequeue" {
-                    self.dequeued.push((id.clone(), text.clone(), since));
+                    return self.left(which, at, out);
                 }
+                let (id, text, _) = self.queued.remove(which);
                 out.push(said(&id, at, text, false));
             }
             Some("popAll") => {
@@ -1094,6 +1099,31 @@ impl Reading {
                 self.popped.push(self.queued.remove(which).0);
             }
             _ => {}
+        }
+    }
+
+    /// This one has left the queue, and its own record follows.
+    fn left(&mut self, which: usize, at: u64, out: &mut Vec<Entry>) {
+        let gone = self.queued.remove(which);
+        out.push(said(&gone.0, at, gone.1.clone(), false));
+        self.dequeued.push(gone);
+    }
+
+    /// Claude has got a message with these words of the person's, or one that isn't the person's. If
+    /// one has left the queue without a word of which, it was this.
+    fn was_next(&mut self, words: Option<&str>, at: u64, out: &mut Vec<Entry>) {
+        if self.unnamed == 0 {
+            return;
+        }
+        self.unnamed -= 1;
+        let Some(words) = words else {
+            self.others = self.others.saturating_sub(1);
+            return;
+        };
+        // The queue may have written it otherwise, and then it is the oldest.
+        let same = self.queued.iter().position(|(_, waiting, _)| waiting == words);
+        if !self.queued.is_empty() {
+            self.left(same.unwrap_or(0), at, out);
         }
     }
 
@@ -1594,6 +1624,48 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 2, "{ids:?}");
+    }
+
+    /// With a message of another session, or news of Claude Code's own, in the same queue. A row that
+    /// says too early that Claude has it would be wrong for as long as the other one's turn takes.
+    #[test]
+    fn what_leaves_the_queue_without_a_word_is_what_claude_gets_next() {
+        let peer = "<cross-session-message from=\"a\">\nhello\n</cross-session-message>";
+        let news = "<task-notification>\n<status>completed</status>\n</task-notification>";
+        let queue = |operation: &str, content: Option<&str>| {
+            let mut record = json!({"type": "queue-operation", "operation": operation,
+                                    "timestamp": "2026-12-31T05:23:47.331Z"});
+            if let Some(content) = content {
+                record["content"] = content.into();
+            }
+            record.to_string()
+        };
+        let got = |text: &str| match text == peer {
+            true => json!({"type": "user", "uuid": "p", "isMeta": true, "origin": {"kind": "peer"},
+                "message": {"content": format!("Another Claude session sent a message:\n{peer}")}}),
+            false => json!({"type": "user", "uuid": text, "message": {"content": text}}),
+        };
+        for other in [peer, news] {
+            // As they came, and then with the person's first although it came last.
+            for order in [[other, "go on"], ["go on", other]] {
+                let mut reading = Reading::default();
+                reading.line(0, &queue("enqueue", Some(other)));
+                let row = reading.line(0, &queue("enqueue", Some("go on"))).remove(0).id;
+                for text in order {
+                    let mut entries = reading.line(0, &queue("dequeue", None));
+                    // With both of them in there, nobody can know which it is.
+                    assert!(entries.is_empty() || text == order[1], "{order:?}");
+                    entries.extend(reading.line(0, &got(text).to_string()));
+                    let taken = entries.iter().any(|entry| entry.id == row && !entry.waits);
+                    assert_eq!(taken, text == "go on", "{order:?}");
+                    assert!(entries.iter().all(|entry| entry.id != "go on"), "no second row");
+                }
+                assert!(reading.waiting().is_empty());
+                // Nothing is left over, and the next one is known at once again.
+                reading.line(0, &queue("enqueue", Some("and then")));
+                assert_eq!(reading.line(0, &queue("dequeue", None)).len(), 1);
+            }
+        }
     }
 
     /// Claude Code queues what it tells itself too, and a person may say the same twice.
