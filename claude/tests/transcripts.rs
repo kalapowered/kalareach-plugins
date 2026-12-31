@@ -229,6 +229,33 @@ fn commands_that_fail_say_so() {
     scene.finish();
 }
 
+#[test]
+fn kr_hears_of_the_addresses_in_a_new_answer_only() {
+    const TRANSCRIPT: &str = "/home/me/.claude/projects/w/s.jsonl";
+    let says = |turn: u32, text: &str| {
+        let content = json!([{ "type": "text", "text": text }]);
+        let at = format!("2026-01-01T00:0{turn}:00.000Z");
+        let record = json!({ "type": "assistant", "uuid": format!("a{turn}"), "timestamp": at,
+                             "message": { "role": "assistant", "content": content } });
+        format!("{record}\n")
+    };
+    let mut kr = Kr::new(kr_claude::plugin(), program("claude"))
+        .on_run(|_, _| (b"{}".to_vec(), 0))
+        .file(TRANSCRIPT, says(0, "It is on http://localhost:8000/old.html"))
+        .start();
+    let event = json!({ "cwd": "/home/me", "transcript_path": TRANSCRIPT, "source": "resume", "prompt": "Go" });
+    // That port may be another program's by now.
+    kr.hook_tells("SessionStart", &event);
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(kr.items.len(), 1);
+    assert!(kr.links.is_empty(), "{:?}", kr.links);
+    kr.hook_tells("UserPromptSubmit", &event);
+    kr.append(TRANSCRIPT, says(1, "It has no address"));
+    kr.append(TRANSCRIPT, says(2, "Open http://localhost:8000/tides.html"));
+    kr.pass(Duration::from_secs(5));
+    assert_eq!(kr.links, ["Open http://localhost:8000/tides.html"]);
+}
+
 /// On a busy computer the transcript has a short answer before we hear of the message that it is to,
 /// and its own hook comes last.
 #[test]

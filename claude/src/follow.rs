@@ -1114,6 +1114,10 @@ impl Follow {
         if !text.trim().is_empty() {
             text.clone_into(&mut self.said);
         }
+        // Not for what an older conversation says: its port may be another program's by now.
+        if text.contains("://") {
+            self.cx.links(text);
+        }
         if let Some(made) = &mut self.made {
             made.reply.push_str(text);
             made.reply.push('\n');
