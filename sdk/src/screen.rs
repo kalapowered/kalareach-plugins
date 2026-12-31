@@ -136,6 +136,15 @@ impl View {
         row.map_or(0, |row| row.end.unwrap_or(row.text.width() as u16))
     }
 
+    /// What stands on a row before a column, and what from there on.
+    pub fn split(&self, row: u16, column: u16) -> (&str, &str) {
+        let text = self.row(row);
+        // What has no width of its own belongs to the one before it.
+        let mut letters = text.char_indices().filter(|(_, letter)| letter.width() > Some(0));
+        let at = letters.nth(self.chars(row, 0, column)).map_or(text.len(), |(at, _)| at);
+        text.split_at(at)
+    }
+
     /// How many characters of a row are between two columns: as often as an arrow key has to be
     /// pressed to get from one to the other.
     pub fn chars(&self, row: u16, from: u16, to: u16) -> usize {

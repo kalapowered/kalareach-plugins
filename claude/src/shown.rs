@@ -3,7 +3,7 @@
 //! The screen of Claude Code as it is now, and its keyboard.
 
 use crate::limit::Menu;
-use crate::{say, screen};
+use crate::{pane, say, screen};
 use kr_plugin::api::Did;
 pub use kr_plugin::api::On;
 use kr_plugin::api::{Desk, Not, Only, Os, Type, Typed};
@@ -116,7 +116,7 @@ impl Screen {
         let view = self.cx.screen();
         let mut last = self.rows.borrow_mut();
         if last.0 != view.picture() {
-            let mut rows = view.text_rows();
+            let mut rows = pane::left_out(&view);
             if path::here().0 == Os::Windows {
                 screen::usual_signs(&mut rows);
             }

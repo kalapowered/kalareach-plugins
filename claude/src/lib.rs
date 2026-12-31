@@ -22,6 +22,7 @@ mod limit;
 mod live;
 mod moved;
 mod palette;
+mod pane;
 mod past;
 mod say;
 mod screen;

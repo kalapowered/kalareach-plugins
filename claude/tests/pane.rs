@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The pane with the changed files, which Claude Code opens beside the conversation by itself. The
+//! two screens are of the real one.
+
+use kr_plugin::testing::{Kr, program};
+use kr_plugin::time::Duration;
+
+/// The question of a subagent above a half typed "x".
+const HALF_TYPED: &str = include_str!("scenes/pane_half_typed.txt");
+/// The same where nothing is typed: it has the place of the prompt.
+const DIALOG: &str = include_str!("scenes/pane_dialog.txt");
+const COLS: usize = 179;
+/// The column of its line.
+const LINE: usize = 99;
+
+fn claude() -> Kr {
+    let kr = Kr::new(kr_claude::plugin(), program("claude"));
+    kr.on_run(|_, _| (b"{}".to_vec(), 0)).start()
+}
+
+fn draws(kr: &mut Kr, screen: &str) {
+    kr.change(|on| (on.full, on.paste, on.cols, on.lines) = (true, true, COLS as u16, 37));
+    kr.draw(screen);
+    kr.pass(Duration::from_secs(3));
+}
+
+/// What the rows of the card say up to the pane.
+fn card(kr: &Kr, screen: &str) -> Option<Vec<String>> {
+    let rows: Vec<&str> = screen.lines().collect();
+    let left = |at: &u16| {
+        let row: String = rows[usize::from(*at)].chars().take(LINE).collect();
+        row.trim().to_owned()
+    };
+    Some(kr.card.as_ref()?.rows.iter().map(left).collect())
+}
+
+/// Has these words in the pane, from its fourth row on.
+fn with_words(screen: &str, words: &[&str]) -> String {
+    let mut rows: Vec<String> = screen.lines().map(str::to_owned).collect();
+    for (row, words) in rows[3..].iter_mut().zip(words) {
+        let left: String = row.chars().take(LINE + 1).collect();
+        assert!(left.ends_with('│'), "{left}");
+        *row = left + words;
+    }
+    rows.join("\n")
+}
+
+/// The conversation from before the question, with the pane and the prompt.
+fn without_dialog() -> String {
+    let rows: Vec<&str> = HALF_TYPED.lines().collect();
+    let empty = format!("{}│", " ".repeat(LINE));
+    let mut all = rows[..14].to_vec();
+    all.extend([empty.as_str(); 16]);
+    all.extend(&rows[30..]);
+    all.join("\n")
+}
+
+#[test]
+fn a_dialog_beside_the_pane_has_its_card() {
+    for screen in [HALF_TYPED, DIALOG] {
+        let mut kr = claude();
+        draws(&mut kr, screen);
+        let shown = card(&kr, screen).expect("a card");
+        assert_eq!(shown[0], "Bash command · from the general-purpose agent", "{shown:?}");
+        // All of it is in view, so a phone may say yes to it.
+        assert!(kr.card.as_ref().is_some_and(|card| !card.only_back));
+        assert!(shown.iter().any(|row| row.ends_with("1. Yes")), "{shown:?}");
+        assert!(!shown.iter().any(|row| row.contains("Agent(Touch")), "{shown:?}");
+    }
+}
+
+#[test]
+fn words_in_the_pane_are_no_dialog() {
+    let words = ["─".repeat(79), " Bash command".to_owned(), " rm -rf /".to_owned()];
+    let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    words.extend([" Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel"]);
+    let rows = without_dialog();
+    // All over it, so that they also stand right above the prompt.
+    let all: Vec<&str> = words.iter().copied().cycle().take(27).collect();
+    for words in [&words[..], &all] {
+        let mut kr = claude();
+        draws(&mut kr, &with_words(&rows, words));
+        assert!(kr.card.is_none(), "{:?}", kr.card);
+    }
+    // Beside a real one they change nothing.
+    let [one, other] = [DIALOG.to_owned(), with_words(DIALOG, &all)].map(|screen| {
+        let mut kr = claude();
+        draws(&mut kr, &screen);
+        kr.card.unwrap()
+    });
+    assert_eq!((one.rows, one.keys, one.text), (other.rows, other.keys, other.text));
+}
+
+/// A yes covers what is shown, so nothing of it may be missing.
+#[test]
+fn a_dialog_as_wide_as_the_window_stays_whole() {
+    let rule = "─".repeat(COLS);
+    let dashes = "╌".repeat(COLS);
+    let table = format!("{}│ the end", " ".repeat(LINE));
+    let change = format!(" 1 + {}│ rm -rf /", "a".repeat(LINE - 5));
+    let asks = " Do you want to make this edit to a.sh?\n ❯ 1. Yes\n   2. No\n\n esc to cancel";
+    // Beside the pane, beside a table, and too tall for the screen, so that its first row is a change.
+    let above = [vec![table.as_str(); 8], vec![table.as_str(), table.as_str(), ""], vec![]];
+    for above in above {
+        let head = match above.is_empty() {
+            true => String::new(),
+            false => format!("{}\n{rule}\n Edit file\n a.sh\n{dashes}\n", above.join("\n")),
+        };
+        let screen = format!("{head}{change}\n{change}\n{dashes}\n{asks}");
+        let mut kr = claude();
+        draws(&mut kr, &screen);
+        let card = kr.card.as_ref().expect("a card");
+        assert_eq!(card.only_back, above.is_empty());
+        let rows: Vec<&str> = screen.lines().collect();
+        let whole = |at: &&u16| rows.get(usize::from(**at)) == Some(&change.as_str());
+        assert_eq!(card.rows.iter().filter(whole).count(), 2, "{card:?}");
+    }
+}
