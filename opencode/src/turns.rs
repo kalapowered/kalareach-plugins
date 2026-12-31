@@ -30,6 +30,8 @@ struct Reload {
     permissions: Option<Vec<Value>>,
     forms: Option<Vec<Value>>,
     active: Option<Vec<String>>,
+    /// Whether it may say later what it works on. One from before that list says no to it.
+    later: bool,
 }
 
 pub struct Turns {
@@ -116,6 +118,7 @@ impl Turns {
                     self.asks.retain(|_, (of, _)| of != session);
                 }
                 if shown {
+                    self.heard = true;
                     let failed = kind.ends_with("failed");
                     self.ended = match kind.ends_with("interrupted") {
                         true => SessionState::Idle,
@@ -203,11 +206,11 @@ impl Turns {
 
     /// Reads what waits now, for what the events didn't tell us.
     pub fn reload(&mut self, api: Api) {
+        self.known = false;
         self.reload_in(api, Duration::ZERO);
     }
 
     fn reload_in(&mut self, api: Api, wait: Duration) {
-        self.known = false;
         // The lists are for one folder. A conversation from another one is asked by itself.
         let shown = self.shared.session();
         let known = self.asks.keys().cloned().collect();
@@ -221,6 +224,7 @@ impl Turns {
                 api.list("/api/form"),
                 api.get("/api/session/active"),
             );
+            let later = active.as_ref().is_err_and(|refused| refused.unsure);
             let active: Option<Vec<String>> =
                 active.ok().and_then(|active| Some(active.as_object()?.keys().cloned().collect()));
             // A server that has no such list has nothing on it either.
@@ -244,7 +248,7 @@ impl Turns {
                     found.extend(new);
                 }
             }
-            Reload { permissions, forms, active, known, at }
+            Reload { permissions, forms, active, later, known, at }
         });
     }
 
@@ -285,9 +289,8 @@ impl Turns {
             }
         }
         self.known = reload.permissions.is_some() && reload.forms.is_some();
-        // One that answers the rest and not this has no such list.
-        self.heard |= self.known || reload.active.is_some();
-        if let Some(api) = self.shared.api().filter(|_| !self.known) {
+        self.heard |= reload.active.is_some() || self.known && !reload.later;
+        if let Some(api) = self.shared.api().filter(|_| !self.known || reload.later) {
             self.reload_in(api, AGAIN);
         }
         if let Some(active) = reload.active {
