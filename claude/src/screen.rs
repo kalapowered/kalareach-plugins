@@ -772,11 +772,13 @@ pub fn lists_tasks(rows: &[String]) -> bool {
     hint.contains("xtostop") && hint.contains("esctoclose")
 }
 
-/// What stands last beside the mode: "↓ to manage".
+/// What stands last beside the mode: "↓ to manage". Notices such as "◐ medium · /effort" are at the
+/// other end of that row.
 pub fn last_hint(rows: &[String]) -> &str {
     let mut below = footer(rows).iter();
     let row = below.find(|row| row.trim_start().starts_with(['⏸', '⏵']));
-    row.and_then(|row| row.rsplit('·').next()).map_or("", str::trim)
+    let left = row.and_then(|row| row.trim_start().split("  ").next());
+    left.and_then(|left| left.rsplit('·').next()).map_or("", str::trim)
 }
 
 /// Where the list of the agents begins.
@@ -873,6 +875,8 @@ mod tests {
             "  ⏸ manual mode on · 3 shells · enter to view t…",
             "  ⏸ manual mode on · 5 background tasks · enter…",
             "  ⏵⏵ accept edits on · 3 shells · enter t…",
+            "  ⏸ manual mode on · 3 shells · enter to view tasks      ◐ medium · /effort",
+            "  ⏸ manual mode on · 3 shells · enter to view tasks   ctrl+y to paste deleted text · draft stashed",
         ] {
             assert!(on(footer), "{footer}");
         }
