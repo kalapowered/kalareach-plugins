@@ -155,8 +155,8 @@ impl Follow {
                 let mut desk = cx.desks();
                 select! {
                     () = is_quiet(&mut desk, &screen) => {
-                        // They have gone further up since, where they wouldn't see it.
-                        if !cx.no_phones() && screen::scrolled(&screen.rows()) {
+                        // They have left it since, or gone further up, and wouldn't see it.
+                        if !cx.no_phones() && !shows_a_dialog(&screen) {
                             to_the_phones(&me, asks);
                         }
                     }
@@ -190,7 +190,7 @@ impl Follow {
             && self.behind.is_none()
             // They have this session on a phone, where they can answer at once.
             && !self.cx.looked_at()
-            && !screen::scrolled(&self.screen.rows())
+            && shows_a_dialog(&self.screen)
     }
 
     /// The desk shows one question at a time, so why it asks the others comes to light later.
@@ -540,31 +540,37 @@ async fn is_typed_in(desk: &mut watch::Receiver<Desk>) {
 /// The desk shows no dialog for a subagent in the background. Until somebody comes back to it and
 /// presses a key there, or until no phone is left that could answer.
 async fn goes_to_the_desk(cx: &Cx, screen: Option<Screen>) {
-    let (mut desk, mut phones) = (cx.desks(), cx.phones());
+    let (mut desk, mut still, mut phones) = (cx.desks(), cx.desks(), cx.phones());
     let comes_back = async {
         // The keys of one with a terminal of its own may be for another pane.
-        let Some(screen) = screen else { return std::future::pending().await };
+        let Some(screen) = &screen else { return std::future::pending().await };
         loop {
             is_typed_in(&mut desk).await;
-            is_quiet(&mut desk, &screen).await;
+            is_quiet(&mut desk, screen).await;
             // The phone's card stays while they only read further up.
-            if !screen::scrolled(&screen.rows()) {
+            if shows_a_dialog(screen) {
                 return;
             }
         }
     };
     let none_left = async {
-        while phones.changed().await.is_ok() {
-            if phones.borrow_and_update().none {
-                return;
-            }
+        if phones.wait_for(|phones| phones.none).await.is_err() {
+            return std::future::pending().await;
         }
-        std::future::pending().await
+        if let Some(screen) = &screen {
+            is_quiet(&mut still, screen).await;
+        }
     };
     select! {
         () = comes_back => {}
         () = none_left => {}
     }
+}
+
+/// Whether somebody at the desk would see a dialog of Claude Code's come up: not while it is suspended,
+/// where their keys are for the shell, nor further up.
+fn shows_a_dialog(screen: &Screen) -> bool {
+    screen.in_front() && !screen::scrolled(&screen.rows())
 }
 
 /// Until nobody has pressed one for a moment. Somebody who has begun a message may only think about its

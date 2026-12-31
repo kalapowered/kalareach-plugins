@@ -412,6 +412,23 @@ fn a_subagent_waits_longer_for_somebody_who_has_begun_a_message() {
     assert!(ended(&kr) && kr.asks.is_empty());
 }
 
+/// The last phone goes just then: the dialog still comes up under nobody's fingers.
+#[test]
+fn a_subagent_waits_for_the_end_of_a_word_when_the_last_phone_goes() {
+    let ended = |kr: &Kr| kr.printed.iter().any(|(_, words)| words.is_empty());
+    let mut kr = full_screen();
+    kr.draw(&below("", ""));
+    asks(&mut kr);
+    kr.pass(Duration::from_secs(1));
+    assert_eq!(kr.asks.len(), 1);
+    kr.typed_at_the_desk();
+    kr.phones(Phones { none: true, ..Phones::default() });
+    kr.pass(Duration::from_millis(800));
+    assert!(!ended(&kr));
+    kr.pass(Duration::from_millis(400));
+    assert!(ended(&kr) && kr.asks.is_empty());
+}
+
 /// Claude Code would draw its dialog where they don't see it.
 #[test]
 fn a_subagent_asks_the_phones_when_somebody_goes_further_up_just_then() {
