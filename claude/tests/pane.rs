@@ -20,7 +20,8 @@ fn claude() -> Kr {
 }
 
 fn draws(kr: &mut Kr, screen: &str) {
-    kr.change(|on| (on.full, on.paste, on.cols, on.lines) = (true, true, COLS as u16, 37));
+    let lines = screen.lines().count() as u16;
+    kr.change(|on| (on.full, on.paste, on.cols, on.lines) = (true, true, COLS as u16, lines));
     kr.draw(screen);
     kr.pass(Duration::from_secs(3));
 }
@@ -115,5 +116,38 @@ fn a_dialog_as_wide_as_the_window_stays_whole() {
         let rows: Vec<&str> = screen.lines().collect();
         let whole = |at: &&u16| rows.get(usize::from(**at)) == Some(&change.as_str());
         assert_eq!(card.rows.iter().filter(whole).count(), 2, "{card:?}");
+    }
+}
+
+/// A yes to a command of which the person sees only the end would be a yes to anything. The screen
+/// can begin at each row of the dialog, also at an empty one or at a line that the command draws.
+#[test]
+fn a_dialog_that_lost_its_top_takes_no_yes() {
+    let line = format!("{:<LINE$}", format!("   {}", "─".repeat(60)));
+    let (left, right): (Vec<String>, Vec<String>) = DIALOG
+        .lines()
+        .map(|row| {
+            let at = row.char_indices().nth(LINE).map_or(row.len(), |(at, _)| at);
+            (row[..at].to_owned(), row[at..].to_owned())
+        })
+        .unzip();
+    let find = |words: &str| left.iter().rposition(|row| row.starts_with(words)).unwrap();
+    let (command, choices) = (find(" touch "), find(" ❯ 1. Yes"));
+    let top = left[..command].iter().rposition(|row| row.starts_with("────")).unwrap();
+    let mut long = left[top..].to_vec();
+    let (command, choices) = (command - top + 1, choices - top + 2);
+    long.insert(command, line);
+    long.insert(command + 1, " ".repeat(LINE));
+    for pane in [true, false] {
+        for cut in 0..choices {
+            let shown = long[cut..].iter().zip(&right).map(|(left, right)| match pane {
+                true => format!("{left}{right}"),
+                false => left.trim_end().to_owned(),
+            });
+            let mut kr = claude();
+            draws(&mut kr, &shown.collect::<Vec<_>>().join("\n"));
+            let yes = kr.card.as_ref().is_some_and(|card| !card.only_back);
+            assert_eq!(yes, cut == 0, "pane {pane}, cut {cut}: {:?}", kr.card);
+        }
     }
 }

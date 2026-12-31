@@ -446,8 +446,9 @@ pub fn is_block(c: char) -> bool {
     ('\u{2580}'..='\u{259f}').contains(&c)
 }
 
+/// From the first column on. A line in a command stands further in.
 fn rule_across(row: &str) -> bool {
-    let row = row.trim();
+    let row = row.trim_end();
     row.chars().count() >= 40 && row.chars().all(|c| matches!(c, '─' | '▔' | '━' | '═'))
 }
 
@@ -545,14 +546,19 @@ pub fn reason(rows: &[String], call: &Call) -> Option<String> {
 
 /// Whether the top of what waits is on the screen. A dialog that is too tall for it has lost its
 /// title: then no rule, title or empty row stands where it began. The one about trust has many empty
-/// rows further down.
+/// rows further down. What asks about a tool call always has its rule, and an empty row at the top is
+/// one of the call then.
 pub fn top_in_view(rows: &[String]) -> bool {
     let begins = |row: &String| {
         // The greeting of a first start stands above all that it asks then.
         row.trim().is_empty() || row.trim_start().starts_with("Welcome to Claude Code")
     };
+    let of_a_call = |row: &String| {
+        let row = row.trim_start();
+        row.starts_with("Do you want to ") || row.starts_with("Would you like to ")
+    };
     !trusts_unseen(rows)
-        && (rows.first().is_none_or(begins)
+        && (rows.first().is_none_or(begins) && !rows.iter().any(of_a_call)
             || dialog(rows).is_some()
             || rows.iter().any(|row| rule_across(row)))
 }
