@@ -765,6 +765,13 @@ pub fn on_tasks(rows: &[String]) -> bool {
 
 const TASKS: &str = "enter to view tasks";
 
+/// What Enter opens there: a list of the tasks in place of the prompt.
+pub fn lists_tasks(rows: &[String]) -> bool {
+    let end = rows.iter().rposition(|row| !row.trim().is_empty()).map_or(0, |at| at + 1);
+    let hint = packed(&rows[end.saturating_sub(3)..end]);
+    hint.contains("xtostop") && hint.contains("esctoclose")
+}
+
 /// What stands last beside the mode: "↓ to manage".
 pub fn last_hint(rows: &[String]) -> &str {
     let mut below = footer(rows).iter();

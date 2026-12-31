@@ -29,6 +29,8 @@ struct Desk {
     aside: String,
     /// The terminal is so narrow that no words say where the cursor is, or that a turn runs.
     narrow: bool,
+    /// The list of the tasks stands in place of the prompt.
+    listed: bool,
     /// The terminal's own cursor is never shown.
     hides: bool,
     /// It doesn't follow the keys that lead back.
@@ -53,6 +55,7 @@ impl Default for Desk {
             row: 0,
             aside: String::new(),
             narrow: false,
+            listed: false,
             hides: false,
             stays: false,
             half: false,
@@ -68,6 +71,9 @@ impl Desk {
         if self.stays {
             return assert!(matches!(bytes, b"\x1b[A" | b"\x1b[B" | b"\r"), "{bytes:?} went in");
         }
+        if self.listed {
+            panic!("{bytes:?} went into the list of the tasks");
+        }
         let rows = self.held.lines().count().max(1);
         match (bytes, self.cursor) {
             (b"\x1b[B", None) if self.row + 1 < rows => self.row += 1,
@@ -80,7 +86,7 @@ impl Desk {
             (b"\x1b[A", None) => panic!("an older message was recalled"),
             (b"\r", Some(_)) if self.half => self.entered = true,
             (b"\r", Some(at)) => self.opened = at,
-            (b"\r", None) if self.on_tasks => panic!("the tasks were opened"),
+            (b"\r", None) if self.on_tasks => (self.listed, self.on_tasks) = (true, false),
             (b"\r", None) => {
                 self.told.push((self.opened, std::mem::take(&mut self.held)));
                 self.held = std::mem::take(&mut self.aside);
@@ -133,6 +139,11 @@ impl Desk {
         }
         if last < self.subagents {
             text += &format!("\n  ↓ {} more", self.subagents - last);
+        }
+        if self.listed {
+            let hint =
+                "↑/↓ to navigate · x to stop · f to foreground · enter to view · esc to close";
+            text = format!("● STARTED\n  Shells\n  ❯ ● sleep 280   running\n\n  {hint}");
         }
         if self.half && self.entered {
             text.truncate(text.find("\n\n").unwrap());
@@ -452,4 +463,22 @@ fn a_turn_after_a_stop_ends_also_with_the_cursor_in_the_list() {
     kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": news }));
     kr.pass(Duration::from_secs(5));
     assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// Then it opens the tasks, and the words stay in the prompt behind them.
+#[test]
+fn a_message_is_not_sent_when_the_desk_goes_to_the_tasks_just_before_enter() {
+    let (mut kr, desk) = at_the_desk(Desk { tasks: true, ..Desk::default() });
+    let wish = kr.say("Say hello.");
+    for _ in 0..100 {
+        kr.pass(Duration::from_millis(10));
+        if !desk.borrow().held.is_empty() {
+            break;
+        }
+    }
+    let goes = desk.clone();
+    kr.before_typed(move |_| goes.borrow_mut().on_tasks = true);
+    kr.pass(Duration::from_secs(20));
+    assert!(desk.borrow().listed && desk.borrow().told.is_empty());
+    assert!(matches!(kr.did(wish), Some(Did::No { .. })), "{:?}", kr.did(wish));
 }

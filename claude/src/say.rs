@@ -321,6 +321,9 @@ async fn enter(
             Some(entered) => screen::prompt(rows).as_ref() != Some(entered),
             None => !held(rows),
         };
+        // A key of the desk's was there just before Enter, which then opened the tasks. The words
+        // are still in the prompt, behind them.
+        let gone = gone && (words.starts_with('/') || !screen::lists_tasks(rows));
         let told = screen.has_submitted(&end, before);
         gone || marked && !stashed(rows) || told || screen.ended.get()
     };
