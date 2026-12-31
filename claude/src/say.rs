@@ -318,6 +318,7 @@ async fn enter(
     // Taken once the prompt is no longer what it was at Enter: Claude Code may bring a paste back
     // at once, which looks much the same. `/exit` ends it, and its screen stays as it was. A message
     // that a hook of the person's refuses is back in the prompt sooner than anybody looks.
+    let opens_tasks = ["/tasks", "/bashes"].iter().any(|name| words.starts_with(name));
     let sent = |rows: &[String]| {
         let gone = match &entered {
             Some(entered) => screen::prompt(rows).as_ref() != Some(entered),
@@ -325,9 +326,9 @@ async fn enter(
         };
         // A key of the desk's was there just before Enter, which then opened the tasks. The words
         // are still in the prompt, behind them.
-        let gone = gone && (words.starts_with('/') || !screen::lists_tasks(rows));
+        let hidden = screen::lists_tasks(rows) && !opens_tasks;
         let told = screen.has_submitted(&end, before);
-        gone || marked && !stashed(rows) || told || screen.ended.get()
+        !hidden && (gone || marked && !stashed(rows)) || told || screen.ended.get()
     };
     let leaves = LEAVES.contains(&words.trim());
     let mut taken = screen.until(if leaves { LEAVE } else { TAKE }, sent).await;
