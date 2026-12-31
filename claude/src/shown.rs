@@ -34,10 +34,14 @@ const DRAWS: u64 = 250;
 const QUIET: Duration = Duration::from_secs(2);
 /// How many keys may lead back from one of the agents: there can be many.
 const STEPS: usize = 100;
+/// How long Claude Code may take to draw a long conversation anew.
+const DRAWN: Duration = Duration::from_secs(5);
 /// How long the way back from one of the agents may take while somebody moves there at the desk.
 const LEADS: Duration = Duration::from_secs(8);
 /// So long an agent that was just opened may take to show the list below its prompt.
 const LISTS: Duration = Duration::from_millis(400);
+/// The same for a conversation that is drawn anew. It is there but where the last agent has ended.
+const LISTED: Duration = Duration::from_secs(2);
 /// Nobody has typed at the desk for so many milliseconds before the key that would be wrong if
 /// theirs isn't drawn yet.
 const QUIET_DESK: u64 = 1000;
@@ -307,6 +311,8 @@ impl Turn {
         // Its name stands in the rule above the prompt. A picture that is only half drawn can lack
         // the list for a moment, but then that name is still there.
         let mut name = None;
+        // A key of ours has led to another conversation, and that may still be drawn.
+        let mut led = self.led.get().is_some_and(|(typed, ..)| typed.elapsed() < DRAWN);
         let mut downs = 0;
         let end = Instant::now() + LEADS;
         // A Stop can come while a message is on its way back. The same key once more would go past
@@ -318,6 +324,23 @@ impl Turn {
         for _ in 0..STEPS {
             if self.is_stopped() {
                 return false;
+            }
+            if led {
+                led = false;
+                let (blank, keys) = (at(&self.rows()).is_none(), self.cx.desk().keys);
+                // Outside the full screen all that was said is drawn anew. In a long conversation the
+                // prompt stays away for a while, and the list, with the cursor in it, comes last.
+                let drawn = self.until(DRAWN, |rows| at(rows).is_some()).await;
+                let lists = |rows: &[String]| screen::agents(rows).is_some();
+                // A Stop that comes meanwhile has to wait for the list too.
+                if drawn && (self.until(LISTED, lists).await || !self.is_stopped()) {
+                    self.led.set(None);
+                }
+                // Unseen, somebody at the desk can have gone on to another conversation.
+                if blank && !self.stops && self.cx.desk().keys != keys {
+                    return false;
+                }
+                continue;
             }
             let rows = self.rows();
             let Some((seen, on_tasks)) = at(&rows) else { return true };
@@ -409,6 +432,7 @@ impl Turn {
                 _ => return false,
             }
             self.led.set(Some((Instant::now(), seen, on_tasks)));
+            led = key == b"\r";
             // In a draft only the terminal's cursor shows that it went down a row.
             let moves = |rows: &[String]| !same(rows) || self.cx.screen().cursor() != cursor;
             let in_draft = seen.cursor.is_none() && !on_tasks;
@@ -420,7 +444,9 @@ impl Turn {
             if !follows && !in_draft {
                 return false;
             }
-            self.led.set(None);
+            if !led {
+                self.led.set(None);
+            }
         }
         false
     }

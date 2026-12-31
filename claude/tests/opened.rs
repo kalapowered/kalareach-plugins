@@ -48,6 +48,8 @@ struct Desk {
     entered: bool,
     /// It draws only when the test says so.
     late: bool,
+    /// The conversation is so long that it takes a while to draw anew once it is chosen.
+    long: bool,
     /// The conversation has a name, which stands where a subagent's would.
     named: bool,
     /// What each of them was told, and which was stopped.
@@ -77,6 +79,7 @@ impl Default for Desk {
             half: false,
             entered: false,
             late: false,
+            long: false,
             named: false,
             told: Vec::new(),
             stopped: Vec::new(),
@@ -205,7 +208,11 @@ fn at_the_desk(desk: Desk) -> (Kr, Rc<RefCell<Desk>>) {
         .on_run(|_, _| (b"{}".to_vec(), 0))
         .on_type(move |screen, bytes| {
             typed.borrow_mut().key(bytes);
-            if !typed.borrow().late {
+            if typed.borrow().long && bytes == b"\r" && typed.borrow().cursor == Some(0) {
+                let row = |at| (at, Row { text: "● One line more.".to_owned(), ..Row::default() });
+                screen.rows = (0..40).map(row).collect();
+                typed.borrow_mut().late = true;
+            } else if !typed.borrow().late {
                 typed.borrow().draw(screen);
             }
         })
@@ -241,6 +248,82 @@ fn the_way_back_is_found_from_the_end_of_a_long_list() {
         assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())], "{cursor}");
         assert!(desk.borrow().stopped.is_empty());
     }
+}
+
+/// Outside the full screen all of it is drawn anew then: first what was said, then the prompt, and the
+/// list last, with the cursor still in it.
+#[test]
+fn the_way_back_goes_on_once_a_long_conversation_is_drawn() {
+    // How long after the prompt the list comes.
+    for (stops, lists) in [(false, 100), (true, 100), (false, 1200), (true, 1200)] {
+        let on = Desk { opened: 2, cursor: Some(2), long: true, ..Desk::default() };
+        let (mut kr, desk) = at_the_desk(on);
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        let wish = if stops { kr.stop() } else { kr.say("Say hello.") };
+        kr.until("Enter", |_| desk.borrow().late);
+        kr.pass(Duration::from_secs(1));
+        assert!(kr.did(wish).is_none(), "{:?}", kr.did(wish));
+        (desk.borrow_mut().late, desk.borrow_mut().subagents) = (false, 0);
+        desk.borrow_mut().cursor = None;
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_millis(lists));
+        assert!(desk.borrow().told.is_empty() && desk.borrow().stopped.is_empty(), "{lists}");
+        (desk.borrow_mut().cursor, desk.borrow_mut().subagents) = (Some(0), 2);
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_secs(5));
+        assert!(matches!(kr.did(wish), Some(Did::Done)), "{:?}", kr.did(wish));
+        match stops {
+            true => assert_eq!(desk.borrow().stopped, [0]),
+            false => assert_eq!(desk.borrow().told, [(0, "Say hello.".to_owned())]),
+        }
+    }
+}
+
+/// Stop finds neither the prompt nor the list then, and its Esc would only leave the list.
+#[test]
+fn a_stop_waits_for_a_long_conversation_that_a_message_has_led_to() {
+    // Whether the prompt is there by then, and only the list isn't.
+    for prompt in [false, true] {
+        let (mut kr, desk) =
+            at_the_desk(Desk { opened: 2, cursor: Some(2), long: true, ..Desk::default() });
+        kr.hook_tells("UserPromptSubmit", &json!({ "cwd": "/work", "prompt": "Make it" }));
+        let message = kr.say("Say hello.");
+        kr.until("Enter", |_| desk.borrow().late);
+        if prompt {
+            (desk.borrow_mut().late, desk.borrow_mut().subagents) = (false, 0);
+            desk.borrow_mut().cursor = None;
+            kr.change(|screen| desk.borrow().draw(screen));
+        }
+        kr.pass(Duration::from_millis(300));
+        let stop = kr.stop();
+        kr.pass(Duration::from_secs(1));
+        assert!(desk.borrow().stopped.is_empty(), "{prompt}");
+        (desk.borrow_mut().late, desk.borrow_mut().subagents) = (false, 2);
+        desk.borrow_mut().cursor = Some(0);
+        kr.change(|screen| desk.borrow().draw(screen));
+        kr.pass(Duration::from_secs(5));
+        assert!(matches!(kr.did(stop), Some(Did::Done)), "{:?}", kr.did(stop));
+        assert_eq!(desk.borrow().stopped, [0]);
+        assert!(!matches!(kr.did(message), Some(Did::Done)), "{:?}", kr.did(message));
+        assert!(desk.borrow().told.is_empty());
+    }
+}
+
+/// Nobody sees what they do there before it is drawn, such as going on to another conversation.
+#[test]
+fn nothing_is_typed_after_somebody_typed_while_a_long_conversation_was_drawn() {
+    let (mut kr, desk) =
+        at_the_desk(Desk { opened: 2, cursor: Some(2), long: true, ..Desk::default() });
+    let message = kr.say("Say hello.");
+    kr.until("Enter", |_| desk.borrow().late);
+    kr.pass(Duration::from_millis(500));
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_millis(500));
+    (desk.borrow_mut().late, desk.borrow_mut().cursor) = (false, Some(0));
+    kr.change(|screen| desk.borrow().draw(screen));
+    kr.pass(Duration::from_secs(6));
+    assert!(matches!(kr.did(message), Some(Did::No { .. })), "{:?}", kr.did(message));
+    assert!(desk.borrow().told.is_empty());
 }
 
 /// Of two rows, so Down goes through them first.
