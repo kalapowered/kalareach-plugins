@@ -169,7 +169,9 @@ pub async fn message(
     if files.is_empty() && added() {
         return Said::Desk;
     }
-    let unless = DIALOG.iter().chain(&AGENTS).filter(|dialog| !words.contains(*dialog));
+    // `kr` compares them without the case and the spaces.
+    let ours = packed(&words);
+    let unless = DIALOG.iter().chain(&AGENTS).filter(|dialog| !ours.contains(&packed(dialog)));
     let unless = unless.map(|dialog| (*dialog).to_owned()).collect();
     // A line break is Ctrl+J, which starts a new line and sends nothing.
     match screen.write(&words, unless, ready).await {
