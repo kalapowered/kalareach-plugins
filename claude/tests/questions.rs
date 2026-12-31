@@ -278,22 +278,19 @@ fn a_subagent_asks_the_phones_at_once_while_nobody_is_at_the_desk() {
 }
 
 #[test]
-fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
+fn a_subagent_asks_somebody_who_is_at_the_desk_there() {
     let mut scene = Scene::open("subagent_at_desk");
     scene.to("a subagent asks");
     scene.kr.say(&agent("touch from-agent.txt"));
     scene.kr.desk(Desk { window: true, keys: 7, last: Some(now()) });
     scene.until_hook("PermissionRequest");
     assert!(scene.kr.asks.is_empty());
-    scene.to("the hook says nothing");
-    // Their key is there first: the hook ends without a word, and Claude Code asks at the desk. But
-    // not between two keys, or the second would answer it.
-    scene.kr.typed_at_the_desk();
-    scene.kr.pass(Duration::from_millis(700));
-    scene.kr.typed_at_the_desk();
+    // The hook ends without a word, and Claude Code draws its dialog. But not between two keys, or
+    // the second would answer it.
     scene.kr.pass(Duration::from_millis(700));
     assert!(scene.kr.printed.iter().all(|(_, words)| !words.is_empty()));
     scene.kr.pass(Duration::from_millis(400));
+    scene.to("the hook says nothing");
     assert!(scene.kr.asks.is_empty());
     assert_eq!(scene.kr.printed.last().map(|(_, words)| words.as_slice()), Some(&b""[..]));
     // What waits behind a question goes out after it, so this one must not stay open for ever.
@@ -301,6 +298,45 @@ fn a_subagent_waits_for_a_key_of_somebody_who_is_at_the_desk() {
         serde_json::from_slice(&scene.kr.saved.as_ref().unwrap().1).unwrap();
     assert_eq!(kept["asked"], json!({}));
     scene.finish();
+}
+
+/// They have the session on a phone in their hand.
+#[test]
+fn a_subagent_asks_somebody_who_looks_at_a_phone_there() {
+    let mut scene = Scene::open("subagent");
+    scene.to("a subagent asks");
+    scene.kr.say(&agent("touch from-agent.txt"));
+    scene.kr.desk(Desk { window: true, keys: 7, last: Some(now()) });
+    scene.kr.phones(Phones { look: true, show_held: true });
+    let ask = scene.until_answer();
+    // It stays there when they put the phone away, also over an update of `kr`.
+    scene.kr.phones(Phones { look: false, show_held: true });
+    scene.kr.pass(Duration::from_secs(5));
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(5));
+    assert_eq!(scene.kr.asks.iter().map(|open| &open.id).collect::<Vec<_>>(), [&ask.id]);
+    scene.kr.answer(&ask.id, Answer::Allow { always: None });
+    scene.finish();
+}
+
+/// Claude Code would draw its dialog below what they see.
+#[test]
+fn a_subagent_asks_the_phones_while_somebody_reads_further_up() {
+    let mut kr =
+        Kr::new(kr_claude::plugin(), program("claude")).on_run(|_, _| (b"{}".to_vec(), 0)).start();
+    kr.hook_tells("SessionStart", &json!({ "source": "startup", "cwd": "/home/me/w" }));
+    let rule = "─".repeat(100);
+    let below = format!("{rule}\n❯\n{rule}\n  ⏸ manual mode on");
+    kr.change(|on| (on.full, on.paste) = (true, true));
+    for (hint, asked) in [("", 0), ("            Jump to bottom (ctrl+end) ↓", 1)] {
+        kr.draw(&format!("● one\n● two{hint}\n{below}"));
+        kr.typed_at_the_desk();
+        let call =
+            json!({ "agent_id": "a1", "tool_name": "Bash", "tool_input": { "command": "ls" } });
+        kr.hook("PermissionRequest", &call);
+        kr.pass(Duration::from_secs(5));
+        assert_eq!(kr.asks.len(), asked, "{hint:?}: {:?}", kr.asks);
+    }
 }
 
 /// Without this the desk shows nothing of the question, and only a phone could answer it.

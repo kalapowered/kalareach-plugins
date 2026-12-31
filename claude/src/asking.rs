@@ -22,10 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// A question of a subagent waits a moment for the desk, if somebody typed there this recently.
+/// Somebody who typed at the desk this recently is still there.
 const AT_DESK: u64 = 120_000;
-/// How long it waits for a key: as long as a push does for somebody who is there.
-const LEAVES: Duration = Duration::from_secs(10);
 /// Somebody who typed has stopped for this long. Before that, the next key could answer a dialog that
 /// comes up under their fingers.
 const QUIET: Duration = Duration::from_secs(1);
@@ -124,7 +122,7 @@ impl Open {
 impl Follow {
     pub fn ask(&mut self, mut asks: Asks) {
         // Before anything waits: the call may be over by the time that the card is made.
-        let again = asks.has_asked_for(AGAIN);
+        let waited = asks.has_asked_for(AGAIN);
         let Asks { from, since, event, .. } = &mut asks;
         let agent = event["agent_id"].as_str().map(str::to_owned);
         let tool = event["tool_name"].as_str().unwrap_or_default();
@@ -133,25 +131,23 @@ impl Follow {
         // One that asks again after a restart may be about a call that has ended, but not about one
         // that ended before it asked: a busy computer can bring a new one late too. A new one is about
         // a call that may not be written down yet.
-        let again = again && agent.is_none();
+        let again = waited && agent.is_none();
         let ended = || self.reading.ended_call(tool, input, *since).filter(|_| again);
         if let Some(call) = known.or_else(ended) {
             self.asking.insert(from.clone(), call.clone());
             event[CALL] = call.into();
         }
-        // While a subagent in the background waits for us, the desk shows no dialog. Somebody who
-        // may be there gets a moment to press a key.
-        let desk = self.cx.desk();
+        // While a subagent in the background waits for us, the desk shows nothing of its question. So
+        // for somebody who is there the hook ends without a word: Claude Code draws its dialog, and
+        // the phones get that. But the phones keep one that they have since before a restart.
         let me = self.me.clone();
-        if agent.is_some()
-            // The keys may be for another pane.
-            && self.behind.is_none()
-            && desk.window
-            && desk.last.is_some_and(|typed| now().checked_sub(typed).is_some_and(|since| since < AT_DESK))
-        {
-            let (cx, from) = (self.cx.clone(), from.clone());
+        if agent.is_some() && !waited && self.is_at_desk() {
+            let (mut desk, from) = (self.cx.desks(), from.clone());
             spawn(async move {
-                unless_at_desk(cx, &me, asks).await;
+                select! {
+                    () = is_quiet(&mut desk) => {}
+                    () = asks.reply.gone() => {}
+                }
                 never_asked(&me, from);
             });
             return;
@@ -168,6 +164,19 @@ impl Follow {
             with_reason(screen, &me, asks).await;
             never_asked(&me, from);
         });
+    }
+
+    /// Whether somebody is at the desk, and would see a dialog there.
+    fn is_at_desk(&self) -> bool {
+        let desk = self.cx.desk();
+        let since = desk.last.and_then(|typed| now().checked_sub(typed));
+        desk.window
+            && since.is_some_and(|since| since < AT_DESK)
+            // The keys may be for another pane.
+            && self.behind.is_none()
+            // They have this session on a phone, where they can answer at once.
+            && !self.cx.looked_at()
+            && !screen::scrolled(&self.screen.rows())
     }
 
     /// The desk shows one question at a time, so why it asks the others comes to light later.
@@ -502,26 +511,6 @@ impl Follow {
 fn never_asked(me: &mpsc::WeakUnboundedSender<Msg>, from: String) {
     if let Some(me) = me.upgrade() {
         let _ = me.send(Msg::NotAsked(from));
-    }
-}
-
-/// Gives the phones a subagent's question, unless a key is pressed at the desk first: then the
-/// hook ends without a word, and Claude Code shows its dialog there.
-async fn unless_at_desk(cx: Cx, me: &mpsc::WeakUnboundedSender<Msg>, mut asks: Asks) {
-    let mut desk = cx.desks();
-    select! {
-        () = sleep(LEAVES) => {}
-        () = is_typed_in(&mut desk) => {
-            select! {
-                () = is_quiet(&mut desk) => {}
-                () = asks.reply.gone() => {}
-            }
-            return;
-        }
-        () = asks.reply.gone() => return,
-    }
-    if let Some(me) = me.upgrade() {
-        let _ = me.send(Msg::Ask(Box::new(asks)));
     }
 }
 
