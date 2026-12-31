@@ -96,10 +96,12 @@ pub async fn message(
     let ours = screen.last.borrow().clone();
     // Claude Code puts a message back into its prompt when a hook of the person's blocks it, and what
     // Claude hasn't answered yet when somebody stops it. This one would be added to it. So the
-    // prompt is emptied, but only at rest and only while it is exactly what was said.
+    // prompt is emptied, but only at rest and only while it is exactly what was said. The sign of a
+    // paste or a picture may stand for something of the person's own.
     let unheard: String = screen.unheard.borrow().iter().map(|(_, text)| text.as_str()).collect();
-    let is_unheard =
-        |held: &str| !unheard.is_empty() && !empty(held) && is_only(held, &unheard, &[]);
+    let is_unheard = |held: &str| {
+        !unheard.is_empty() && !empty(held) && !pasted_in(held) && is_only(held, &unheard, &[])
+    };
     let returned = there.is_some() && there == ours || there.as_deref().is_some_and(is_unheard);
     let clear = returned && !draft && idle && !turns(&rows);
     // A draft that the person put aside with Ctrl+S themselves: another Ctrl+S would bring it back

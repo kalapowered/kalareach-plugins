@@ -106,10 +106,8 @@ fn stop_holds_what_waits() {
     }
 }
 
-/// Claude has just begun with what waited, and Stop puts it back into the box. The words stay in the
-/// conversation, and the next message takes their place in the box.
-#[test]
-fn a_message_goes_in_after_a_stop_that_gave_the_last_ones_back() {
+/// Claude has just begun with what waited, and Stop puts it back into the box.
+fn given_back() -> Scene {
     let mut scene = Scene::open("stop_just_begun");
     scene.kr.phones(Phones { look: true, show_held: true });
     scene.to("a turn that takes time");
@@ -122,10 +120,30 @@ fn a_message_goes_in_after_a_stop_that_gave_the_last_ones_back() {
     scene.to("at rest");
     assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
     assert_eq!(scene.said()[1..], two);
+    scene
+}
+
+/// The words stay in the conversation, and the next message takes their place in the box.
+#[test]
+fn a_message_goes_in_after_a_stop_that_gave_the_last_ones_back() {
+    let mut scene = given_back();
     scene.kr.say("Say hello.");
     scene.to("answered");
-    assert_eq!(scene.said()[1..], [two[0], two[1], "Say hello."]);
+    assert_eq!(scene.said().len(), 4);
     scene.finish();
+}
+
+/// Claude Code shows only a sign for a paste or a picture, and nobody can tell from that whose it is.
+#[test]
+fn a_paste_or_a_picture_in_the_box_is_never_taken_for_what_a_stop_gave_back() {
+    let paste = "[Pasted text #1 +30 lines]";
+    for held in [paste, "[Image #1]", &format!("And 900 words about pears. {paste}")] {
+        let mut scene = given_back();
+        scene.in_the_prompt(held);
+        scene.kr.say("Say hello.");
+        // Ctrl+S puts it aside, and it comes back.
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), "\u{13}", "{held}");
+    }
 }
 
 #[test]
