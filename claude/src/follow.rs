@@ -781,18 +781,17 @@ impl Follow {
             }
             self.palette();
         }
-        if !self.asked_catalog
-            && let Some(folder) = event["cwd"].as_str()
+        if name == "SessionStart"
+            && agent.is_none()
+            && matches!(event["source"].as_str(), Some("startup" | "resume"))
         {
+            self.folder = event["cwd"].as_str().map(str::to_owned);
+        }
+        if !self.asked_catalog {
             self.asked_catalog = true;
-            self.ask_catalog(folder.to_owned());
+            self.ask_catalog();
         }
         if agent.is_none() {
-            if name == "SessionStart"
-                && matches!(event["source"].as_str(), Some("startup" | "resume"))
-            {
-                self.folder = event["cwd"].as_str().map(str::to_owned);
-            }
             if let Some(path) = event["transcript_path"].as_str() {
                 self.open_transcript(path, event["source"].as_str()).await;
             }
@@ -984,8 +983,16 @@ impl Follow {
         self.mode_since = Instant::now();
     }
 
-    fn ask_catalog(&self, folder: String) {
-        let (me, home) = (self.me.clone(), self.home.clone());
+    /// The folder that Claude Code was started in. The person has trusted that one. Where it works
+    /// just now, which every hook says, can be one that it has fetched itself.
+    fn started_in(&self) -> String {
+        self.folder.clone().unwrap_or_else(|| self.cx.folder())
+    }
+
+    /// Only for the folder that it was started in: a program that the settings of a project name,
+    /// its `apiKeyHelper`, runs for these lists too.
+    fn ask_catalog(&self) {
+        let (me, home, folder) = (self.me.clone(), self.home.clone(), self.started_in());
         let mut config = self.moved.config.clone();
         if config.is_empty() {
             config = path::here().join(&home, ".claude");
@@ -1351,7 +1358,7 @@ impl Follow {
         }
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
         if let Some(conversation) = self.conversation().filter(|id| id.bytes().all(plain)) {
-            let folder = self.folder.clone().unwrap_or_else(|| self.cx.folder());
+            let folder = self.started_in();
             self.cx.goes_on_in(&folder, "Claude Code", &["--resume", &conversation]);
         }
     }
@@ -1965,7 +1972,7 @@ impl Follow {
             // Until the next message no hook would say where it runs, and the buttons for the
             // model and the effort need that.
             self.asked_catalog = true;
-            self.ask_catalog(self.folder.clone().unwrap_or_else(|| self.cx.folder()));
+            self.ask_catalog();
         }
     }
 

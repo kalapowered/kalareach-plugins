@@ -5,8 +5,12 @@
 mod support;
 
 use kr_plugin::api::talk::{Does, PaletteCommand, SessionState, What};
-use kr_plugin::api::{Did, Wish};
+use kr_plugin::api::{Did, Run, Wish};
+use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
+use serde_json::json;
+use std::cell::RefCell;
+use std::rc::Rc;
 use support::Scene;
 
 fn run(scene: &mut Scene, button: &str, value: Option<&str>) -> u64 {
@@ -58,6 +62,35 @@ fn the_model_for_this_session_at_the_start_and_after_a_message() {
     assert_eq!(notes(&scene), ["Model: Haiku", "Model: Sonnet"]);
     assert_eq!(scene.said(), ["Say hello."]);
     scene.finish();
+}
+
+/// The lists are asked for in the folder that Claude Code was started in. One that it has fetched
+/// itself can name a program in its settings, and that would run.
+#[test]
+fn the_lists_are_never_asked_for_in_a_folder_that_claude_just_works_in() {
+    let start = |hooks: &[(&str, &str, &str)]| -> Vec<String> {
+        let folders = Rc::new(RefCell::new(Vec::new()));
+        let asked = Rc::clone(&folders);
+        let on_run = move |run: &Run, _: &[u8]| {
+            asked.borrow_mut().push(run.folder.clone());
+            (b"{}".to_vec(), 0)
+        };
+        let mut kr = Kr::new(kr_claude::plugin(), program("claude")).on_run(on_run).start();
+        for (name, source, folder) in hooks {
+            let event = json!({ "cwd": folder, "source": source, "tool_name": "Bash",
+                                "tool_input": { "command": "ls" }, "tool_use_id": "t" });
+            kr.hook_tells(name, &event);
+        }
+        kr.pass(Duration::from_secs(1));
+        let folders = folders.borrow().clone();
+        folders
+    };
+    let cloned = "/work/cloned";
+    // The folder of the process is "/work" here.
+    assert_eq!(start(&[("PostToolUse", "", cloned)]), ["/work"]);
+    assert_eq!(start(&[("SessionStart", "clear", cloned)]), ["/work"]);
+    let begins = ("SessionStart", "startup", "/work/tree");
+    assert_eq!(start(&[begins, ("PostToolUse", "", cloned)]), ["/work/tree"]);
 }
 
 #[test]
