@@ -59,6 +59,8 @@ enum Stopped {
     Gone,
     /// It draws so much that no look fits, and nothing was pressed yet.
     Unpressed,
+    /// Esc was pressed, and nothing says whether that has ended the turn.
+    Unsure,
     /// Something else is on the screen.
     Elsewhere(&'static str),
 }
@@ -265,6 +267,7 @@ enum After {
     /// It only closed something in front of the work, or Claude Code went on with what waited.
     Again,
     GoesOn,
+    Unsure,
 }
 
 /// `over`: something stood over the prompt. `before`: how things were. `was`: what stood in the
@@ -283,7 +286,8 @@ async fn after_esc(
         let back = now.begun.as_ref().and_then(|last| in_box(screen, last, was));
         // The next turn: for what waited, or because work in the background has ended.
         let unasked = now.unasked > before.unasked;
-        let quiet = !now.works && now.queued.is_empty() && now.begun.is_none() && !unasked;
+        let rests = !now.works && !now.unsure;
+        let quiet = rests && now.queued.is_empty() && now.begun.is_none() && !unasked;
         if back.is_some() || quiet {
             return After::Rests;
         }
@@ -293,7 +297,7 @@ async fn after_esc(
         }
         // What still waits may take longer to begin on a computer that is busy.
         let calm = if now.queued.is_empty() { CLOSES } else { SLOW };
-        if since > calm && !now.works {
+        if since > calm && rests {
             return After::Rests;
         }
         // Not before the key has done something: the next one would come too late, and be one of
@@ -303,7 +307,7 @@ async fn after_esc(
             return After::Again;
         }
         if since > ENDS {
-            return After::GoesOn;
+            return if now.unsure { After::Unsure } else { After::GoesOn };
         }
     }
 }
@@ -325,7 +329,6 @@ async fn stop_all(
     // What began by itself may only be stopped, by the key that stops.
     let person = by.presses();
     let (mut boxed, mut aside, mut up, mut first) = (None, false, person, person);
-    let mut taken = None;
     let mut pressed = by == By::Host;
     let stopped = loop {
         // The person has said something meanwhile, and that turn is theirs.
@@ -352,8 +355,15 @@ async fn stop_all(
                 was = screen::prompt(&screen.rows());
             }
             if was.as_deref().is_none_or(say::empty) {
+                let all = say::packed(&now.queued.concat());
                 boxed = take_back(screen, me, &now).await;
-                taken = boxed.is_some().then(|| say::packed(&now.queued.concat()));
+                // Before the Esc: with words in the box nothing there says that a turn runs.
+                if holds
+                    && boxed.is_some()
+                    && say::erase(screen, boxed.clone(), Some(all), |_| true).await.is_ok()
+                {
+                    boxed = None;
+                }
                 now = look(me).await;
             }
         }
@@ -363,7 +373,7 @@ async fn stop_all(
             // What came of it: only another turn, or none that has ended, takes another one.
             match after_esc(screen, me, over, &now, was.as_deref()).await {
                 After::Rests => After::Rests,
-                After::Again | After::GoesOn => After::Again,
+                After::Again | After::GoesOn | After::Unsure => After::Again,
             }
         } else if !key && !has_work(screen, me, by, first).await {
             After::Rests
@@ -382,6 +392,7 @@ async fn stop_all(
         now = look(me).await;
         match after {
             After::Again if most > 0 => {}
+            After::Unsure => break Stopped::Unsure,
             After::Again | After::GoesOn => break Stopped::GoesOn,
             After::Rests => {
                 if boxed.is_none() {
@@ -400,7 +411,7 @@ async fn stop_all(
         if holds && now.keeps && rests {
             // So that it doesn't read them as one with the Esc.
             sleep(CLOSES).await;
-            if say::erase(screen, boxed, taken, |_| true).await.is_ok() {
+            if say::erase(screen, boxed, None, |_| true).await.is_ok() {
                 *back = Back::Held;
             }
         }
@@ -463,6 +474,10 @@ impl Follow {
                 Stopped::Rests => Did::Done,
                 Stopped::Unpressed => Did::Plain,
                 Stopped::GoesOn => no(Why::NotNow, "Claude Code still works. Tap Stop again."),
+                Stopped::Unsure => no(
+                    Why::NotNow,
+                    "It isn't clear whether Claude Code has stopped. Look in Terminal.",
+                ),
                 Stopped::Gone => no(Why::Gone, "Claude Code isn't in front now."),
                 Stopped::Elsewhere(why) => no(Why::NotNow, why),
             });

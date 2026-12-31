@@ -179,6 +179,9 @@ pub struct Waiting {
     pub begun: Option<String>,
     /// How many have left the queue since Stop.
     pub left: usize,
+    /// It is busy, maybe only with work in the background, and with words in its prompt it doesn't
+    /// say there whether this turn goes on.
+    pub unsure: bool,
     /// How many turns have begun that nobody asked for.
     pub unasked: usize,
     /// Claude Code works, as far as it writes that down.
@@ -1394,7 +1397,22 @@ impl Follow {
         let queued = self.reading.waiting();
         let halted = self.halted;
         let limited = self.goes_on.is_some() && self.working.is_none();
-        Waiting { queued, coming, keeps, begun, left, unasked, works, rests, just, halted, limited }
+        let busy = self.status() == Some(true);
+        let unsure = busy && self.working.is_some() && !works && half_typed(&rows);
+        Waiting {
+            queued,
+            coming,
+            keeps,
+            begun,
+            left,
+            unsure,
+            unasked,
+            works,
+            rests,
+            just,
+            halted,
+            limited,
+        }
     }
 
     /// Reads what Claude Code writes down about itself.
@@ -1432,15 +1450,19 @@ impl Follow {
             // What waited and began has ended that too.
             self.halted |= taking.halts;
         }
-        let begun = taking.begun.into_iter().map(|(entry, _)| entry);
-        if matches!(back, Back::Begun) {
-            begun.for_each(|entry| self.put(entry));
-            return taking.popped.iter().for_each(|id| self.taken_at_desk(id));
+        // Our key took these back into the box. If they couldn't be taken out of there, they stand in
+        // both places, and nobody misses one.
+        for id in taking.popped {
+            match self.cx.shows_held() {
+                true => self.cx.hold(&id),
+                false => self.taken_at_desk(&id),
+            }
         }
-        for id in taking.popped.into_iter().chain(begun.map(|entry| entry.id)) {
+        for (entry, _) in taking.begun {
             match back {
-                Back::Held => self.cx.hold(&id),
-                _ => self.taken_at_desk(&id),
+                Back::Begun => self.put(entry),
+                Back::Held => self.cx.hold(&entry.id),
+                Back::InBox => self.taken_at_desk(&entry.id),
             }
         }
     }

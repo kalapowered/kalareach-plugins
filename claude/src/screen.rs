@@ -350,9 +350,18 @@ pub fn takes_keys(rows: &[String]) -> Vec<usize> {
 /// What stands in the prompt, as words only and with its sign, if the prompt is on the screen. Where
 /// it has more than it shows, [`MORE`] stands for that.
 pub fn prompt(rows: &[String]) -> Option<String> {
-    let (top, bottom) = box_of(rows)?;
-    let held = packed(&rows[top + 1..bottom]);
-    let above = if goes_on(&rows[top]) { MORE } else { "" };
+    let (from, bottom, more) = match box_of(rows) {
+        Some((top, bottom)) => (top + 1, bottom, goes_on(&rows[top])),
+        // Outside its full screen Claude Code draws all of it, and then the rule above it and the
+        // first rows are off the screen.
+        None => {
+            let bottom = rows.iter().rposition(|row| is_rule(row))?;
+            let alone = !rows[..bottom].iter().any(|row| is_rule(row)) && mode(rows).is_some();
+            (0, alone.then_some(bottom)?, true)
+        }
+    };
+    let held = packed(&rows[from..bottom]);
+    let above = if more { MORE } else { "" };
     let below = if goes_on(&rows[bottom]) { "…" } else { "" };
     Some(format!("{above}{held}{below}")).filter(|held| held.starts_with('❯'))
 }
@@ -1022,14 +1031,19 @@ mod tests {
         assert_eq!(mode(&end), Some("default"));
         let words = (1..9).map(|n| format!("# ROW {n} of 9\n")).collect::<String>();
         let known = crate::say::stands(&prompt(&end), &(words + "ROW 9 of 9"));
-        // Of so few words nobody can tell.
-        assert_eq!(known, None);
+        // Ours, but of so few words nobody can tell whether they are all there.
+        assert_eq!(known, Some(false));
         let whole = "Write a poem.\nROW 8 of 9 and it goes on\nROW 9 of 9";
         let there = rows(&format!("{above}\n  ROW 8 of 9 and it goes on\n  ROW 9 of 9\n{line}\n"));
         assert_eq!(crate::say::stands(&prompt(&there), whole), Some(true));
         let further_up = drawn(&above, &format!("─── ↓ 3 more {line}"));
         assert_eq!(prompt(&further_up).as_deref(), Some("❯…#row8of9row9of9…"));
         assert_eq!(mode(&further_up), Some("default"));
+        // Outside the full screen all of it is drawn, and its first rows are off the screen.
+        let long = |footer: &str| rows(&format!("  ROW 8 of 9\n  ROW 9 of 9\n{line}\n  {footer}"));
+        assert_eq!(prompt(&long("⏸ manual mode on")).as_deref(), Some("❯…row8of9row9of9"));
+        // Something else has the keys.
+        assert_eq!(prompt(&long("esc to cancel")), None);
     }
 
     #[test]
