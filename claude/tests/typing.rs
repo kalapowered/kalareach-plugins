@@ -63,27 +63,47 @@ fn stop_while_it_writes_is_one_key() {
     scene.finish();
 }
 
-#[test]
-fn stop_holds_what_waits() {
-    let mut scene = Scene::open("stop_with_queue");
+/// Two messages wait while Claude writes, and somebody presses Stop.
+fn stop_with(scene: &str, two: [&str; 2]) -> Scene {
+    let mut scene = Scene::open(scene);
     scene.kr.phones(Phones { look: true, show_held: true });
     scene.to("a turn that takes time");
-    scene.kr.say(&slow(30));
-    scene.until_keys("And then say apple.");
-    scene.kr.say("And then say apple.");
-    scene.kr.say("And then say pear.");
+    scene.kr.say("Write 1500 words about tides. No tools.");
+    scene.until_keys(first_line(two[0]));
+    let _ = two.map(|words| scene.kr.say(words));
     scene.to("Stop: the waiting ones come back");
     assert_eq!(waits(&scene).len(), 2);
     let stop = scene.kr.stop();
     scene.to("at rest");
     assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
-    let both =
-        ["And then say apple.", "And then say pear."].map(|one| (one.to_owned(), Stands::Held));
-    assert_eq!(waits(&scene), both);
-    scene.kr.say("Say hello.");
-    scene.to("answered");
-    assert_eq!(waits(&scene), both);
-    scene.finish();
+    assert_eq!(waits(&scene), two.map(|one| (one.to_owned(), Stands::Held)));
+    scene
+}
+
+fn first_line(words: &str) -> &str {
+    words.lines().next().unwrap_or_default()
+}
+
+#[test]
+fn stop_holds_what_waits() {
+    let lines = |name: &str, all: usize| {
+        let lines: Vec<_> = (1..=all).map(|n| format!("{name}, line {n} of {all}.")).collect();
+        lines.join("\n")
+    };
+    let short = ["And then say apple.", "And then say pear."].map(str::to_owned);
+    for (scene, two) in [
+        ("stop_with_queue", short),
+        // The prompt has more rows than the screen, and than Claude Code gives it there.
+        ("stop_with_tall_queue", ["Apple", "Pear"].map(|name| lines(name, 20))),
+        ("stop_with_tall_queue_full", ["Apple", "Pear"].map(|name| lines(name, 9))),
+    ] {
+        let mut scene = stop_with(scene, [&two[0], &two[1]]);
+        let both = waits(&scene);
+        scene.kr.say("Say hello.");
+        scene.to("answered");
+        assert_eq!(waits(&scene), both);
+        scene.finish();
+    }
 }
 
 #[test]
@@ -168,16 +188,7 @@ fn a_file_from_a_phone_shows_as_a_file_and_not_as_its_path() {
 
 /// A stop has held two messages, and Claude Code rests.
 fn held() -> (Scene, String) {
-    let mut scene = Scene::open("stop_with_queue");
-    scene.kr.phones(Phones { look: true, show_held: true });
-    scene.to("a turn that takes time");
-    scene.kr.say(&slow(30));
-    scene.until_keys("And then say apple.");
-    scene.kr.say("And then say apple.");
-    scene.kr.say("And then say pear.");
-    scene.to("Stop: the waiting ones come back");
-    scene.kr.stop();
-    scene.to("at rest");
+    let mut scene = stop_with("stop_with_queue", ["And then say apple.", "And then say pear."]);
     scene.typed_now(Duration::ZERO);
     let item = scene.kr.waits[0].item.clone();
     (scene, item)
