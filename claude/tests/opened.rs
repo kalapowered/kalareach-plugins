@@ -33,6 +33,8 @@ struct Desk {
     low: Option<usize>,
     /// The person has a status line of their own.
     status: bool,
+    /// The prompt takes a command of the shell's.
+    shell: bool,
     /// The list of the tasks stands in place of the prompt.
     listed: bool,
     /// The terminal's own cursor is never shown.
@@ -65,6 +67,7 @@ impl Default for Desk {
             narrow: false,
             low: None,
             status: false,
+            shell: false,
             listed: false,
             hides: false,
             stays: false,
@@ -145,6 +148,9 @@ impl Desk {
         let status = if self.status { "  shop on main · 12% used\n" } else { "" };
         let mut text =
             format!("● STARTED\n{above}\n❯\u{a0}{held}\n{rule}\n{status}{below}{stashed}\n");
+        if self.shell {
+            text = format!("● STARTED\n{above}\n!\u{a0}{held}\n{rule}\n  ! for shell mode\n");
+        }
         let above = self.cursor.unwrap_or(0).saturating_sub(SHOWN);
         let last = (above + SHOWN).min(self.subagents);
         for at in std::iter::once(0).chain(above + 1..=last) {
@@ -771,6 +777,24 @@ fn a_stop_waits_for_no_mouse_where_no_list_is() {
     kr.stop();
     kr.pass(Duration::from_millis(100));
     assert_eq!(desk.borrow().stopped, [0]);
+}
+
+/// Somebody presses "!" there in the moment in which the words go in. They stand in the box then as
+/// a command of the shell's, and no Enter follows.
+#[test]
+fn a_long_message_after_an_exclamation_mark_is_not_sent() {
+    let (mut kr, desk) = at_the_desk(Desk { subagents: 0, ..Desk::default() });
+    let words = "touch it. ".repeat(20);
+    let types = desk.clone();
+    kr.before_typed(move |_| types.borrow_mut().shell = true);
+    let wish = kr.say(&words);
+    kr.pass(Duration::from_millis(150));
+    kr.typed_at_the_desk();
+    kr.pass(Duration::from_secs(20));
+    assert!(desk.borrow().shell && desk.borrow().held.starts_with("touch it."));
+    let Some(Did::No { text, .. }) = kr.did(wish) else { panic!("{:?}", kr.did(wish)) };
+    assert!(text.starts_with("Your message is in Claude Code's box, but not sent."), "{text}");
+    assert!(desk.borrow().told.is_empty());
 }
 
 /// `kr` presses it without a look where the plugin leaves that to it.
