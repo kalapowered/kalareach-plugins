@@ -11,7 +11,7 @@ use crate::shared::{OUTPUTS, Refused, Shared};
 use kr_plugin::api::Made;
 use kr_plugin::api::talk::What;
 use kr_plugin::file_ref;
-use kr_plugin::time::{Duration, Instant, timeout, timeout_at};
+use kr_plugin::time::{Duration, Instant, now, timeout, timeout_at};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -68,6 +68,13 @@ impl Listed {
             rows: Vec::new(),
         }
     }
+
+    /// When it was over, as for a row that came as it happened, else when it began.
+    fn over(&self) -> Option<u64> {
+        // Where only the turn has its times, the person's message began it.
+        let first = self.began.is_none() && self.item["type"] == "userMessage";
+        self.till.filter(|_| !first).or(self.at)
+    }
 }
 
 /// The files that one turn of a conversation read back made.
@@ -75,6 +82,8 @@ struct MadeBack {
     turn: String,
     /// Where its items are among those of the conversation.
     items: Range<usize>,
+    /// When it was over.
+    until: u64,
     files: Vec<String>,
 }
 
@@ -119,6 +128,7 @@ impl Follow {
             }
         }
         let oldest = listed.iter().find_map(|listed| listed.at);
+        let times: Vec<_> = listed.iter().map(|listed| listed.over().unwrap_or_else(now)).collect();
         let (items, mut rows): (Vec<Value>, Vec<_>) =
             listed.into_iter().map(|listed| (listed.item, listed.rows)).unzip();
         if !items.is_empty() {
@@ -156,7 +166,8 @@ impl Follow {
         };
         if !missing.is_empty() {
             let text = missing.to_owned();
-            self.cx.put(format!("older:{thread}"), What::Note { text, bad: false });
+            let at = oldest.unwrap_or_else(now);
+            self.cx.put_at(format!("older:{thread}"), What::Note { text, bad: false }, at);
         }
         let older = |at: usize| newest.is_some_and(|newest| at < newest);
         let mut made: Vec<MadeBack> = made
@@ -168,7 +179,7 @@ impl Follow {
         for (at, item) in items.iter().enumerate() {
             if held[at] || !older(at) {
                 self.catches_up(item, held[at]);
-                self.puts(item, std::mem::take(&mut rows[at]));
+                self.puts(item, std::mem::take(&mut rows[at]), times[at]);
                 if !done(item) {
                     self.keep_going(item.clone());
                 }
@@ -181,7 +192,7 @@ impl Follow {
             while let Some(made) = made.pop_if(|made| made.items.end == at + 1) {
                 for (number, path) in made.files.iter().enumerate() {
                     let id = format!("made-{}-{number}", made.turn);
-                    self.cx.put(id, What::File { file: file_ref(path) });
+                    self.cx.put_at(id, What::File { file: file_ref(path) }, made.until);
                 }
             }
         }
@@ -402,7 +413,7 @@ fn turns_of(listed: &[Listed], folder: &str, going: Option<&str>) -> Vec<((MadeB
         if made.reply.is_empty() && made.ran.is_empty() && made.wrote.is_empty() {
             continue;
         }
-        let back = MadeBack { turn: turn.clone(), items, files: Vec::new() };
+        let back = MadeBack { turn: turn.clone(), items, until, files: Vec::new() };
         turns.push(((back, made), until));
     }
     turns
@@ -426,6 +437,16 @@ mod tests {
         // waited: the phone has had it since it was queued.
         let items = [item("agentMessage"), item("agentMessage"), item("userMessage")];
         assert_eq!(newest_held(&items, &[true, false, true]), Some(0));
+    }
+
+    #[test]
+    fn an_older_conversation_has_the_times_of_its_turns() {
+        let items = json!([{ "type": "userMessage" }, { "type": "agentMessage" }]);
+        let ended = json!({ "id": "a", "startedAt": 5, "completedAt": 9, "items": items });
+        let goes_on = json!({ "id": "b", "startedAt": 10, "items": items });
+        let items = of_turns(vec![ended, goes_on]);
+        let over: Vec<_> = items.iter().map(|listed| listed.over().unwrap()).collect();
+        assert_eq!(over, [5000, 9000, 10_000, 10_000]);
     }
 
     #[test]

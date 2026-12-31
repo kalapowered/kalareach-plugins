@@ -5,7 +5,7 @@
 use kr_plugin::api::talk::{
     Answer, AskWhat, DetailIs, Does, FileRef, QuestionReply, RunState, SessionState, What,
 };
-use kr_plugin::api::{Did, Over, Phones, Shown, Stands, Taken, Wish};
+use kr_plugin::api::{Did, Over, Phones, Shown, Stands, Taken, Want, Wish};
 use kr_plugin::buttons::START;
 use kr_plugin::testing::{Kr, program};
 use kr_plugin::time::Duration;
@@ -891,6 +891,38 @@ fn the_files_of_a_conversation_that_is_opened_again_stand_below_their_turns() {
     codex.kr.until("the history is in", |kr| kr.items.len() > 2);
     let ids: Vec<_> = codex.kr.items.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["m1", "m2", "made-t2-0"], "only at the last turn that names it");
+}
+
+#[test]
+fn what_is_read_back_has_the_time_when_it_was_over() {
+    let mut codex = Codex::new();
+    codex.kr.made_files = vec!["/w/chart.png".to_owned()];
+    let thread = json!({ "id": T, "settings": settings(), "turn": "t2" });
+    codex.up(json!({ "kind": "hello", "instance": "i1", "thread": thread, "quits": true,
+        "pending": [] }));
+    let listed = |at: u64, till: Option<u64>, item: Value| {
+        let turn = if till.is_some() { "t1" } else { "t2" };
+        json!({ "turnId": turn, "startedAtMs": at, "completedAtMs": till, "item": item })
+    };
+    let ran = |id: &str, status: &str| json!({ "type": "commandExecution", "id": id, "command": "ls", "status": status });
+    let said = json!({ "type": "userMessage", "id": "u1",
+        "content": [{ "type": "text", "text": "go" }] });
+    let wrote = json!({ "type": "agentMessage", "id": "m1", "text": "chart.png" });
+    codex.history(json!([
+        listed(1000, Some(1000), said),
+        listed(2000, Some(9000), ran("c1", "completed")),
+        listed(9100, Some(9900), wrote),
+        listed(12_000, None, ran("c2", "inProgress")),
+    ]));
+    codex.kr.until("the history is in", |kr| kr.items.len() > 4);
+    let at = |id: &str| {
+        codex.kr.wants.iter().find_map(|want| match want {
+            Want::Put { item, at, .. } if item == id => *at,
+            _ => None,
+        })
+    };
+    let times = ["u1", "c1", "m1", "made-t1-0", "c2"].map(at);
+    assert_eq!(times, [1000, 9000, 9900, 9900, 12_000].map(Some));
 }
 
 /// The notes that a phone shows as something wrong.

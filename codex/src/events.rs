@@ -187,11 +187,11 @@ impl Follow {
 
     pub fn show(&mut self, item: &Value, done: bool) {
         let rows = items::shown(item, done, &self.folder);
-        self.puts(item, rows);
+        self.puts(item, rows, now());
     }
 
-    /// The same with its rows, which are much work for a long output.
-    pub fn puts(&mut self, item: &Value, rows: Vec<Row>) {
+    /// The same with its rows, which are much work for a long output, and with when it was over.
+    pub fn puts(&mut self, item: &Value, rows: Vec<Row>, at: u64) {
         self.reviews(item);
         // What the reviewer was told to do, which the person didn't say.
         if self.reviewing && item["type"] == "userMessage" || self.takes(item) {
@@ -203,7 +203,7 @@ impl Follow {
             if let Some(output) = whole {
                 self.shared.keep_output(&id, output);
             }
-            self.cx.put(id, what);
+            self.cx.put_at(id, what, at);
         }
     }
 
