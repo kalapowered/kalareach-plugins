@@ -183,8 +183,9 @@ function global:__kr_hook {
             Emacs { Set-PSReadLineKeyHandler -Chord "Escape,$($key[0])" -ScriptBlock $key[1] }
         }
     }
-    # The line comes back at the next prompt, once that one waits for keys.
-    $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -Action {
+    # The line comes back at the next prompt, once that one waits for keys. Without -SupportEvent it
+    # would be a job that `Get-Job | Wait-Job` waits for forever.
+    $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -SupportEvent -Action {
         if ($global:__kr.Back) {
             $global:__kr.Back = $false
             [Microsoft.PowerShell.PSConsoleReadLine]::Insert($global:__kr.Aside)
