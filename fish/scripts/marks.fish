@@ -4,6 +4,7 @@
 
 if not set -q __kr_marks
     set -g __kr_marks 1
+    set -g __kr_wraps 0
     # A shell started inside this one finds it set, and hands nothing over as the session's own.
     string match -q -- "$KR_SESSION:*" "$KR_SHELL"; or set -gx KR_SHELL $KR_SESSION:$fish_pid
 
@@ -60,6 +61,7 @@ if not set -q __kr_marks
 
     function __kr_over
         printf '\e]133;D;%s;aid=%s\a' $argv[1] "$KR_SESSION"
+        set -e __kr_put_back
         __kr_restore
     end
 
@@ -94,24 +96,70 @@ if not set -q __kr_marks
         test -n "$names"; and functions -- $names
     end
 
+    # Puts ours in the place of the person's prompt, also of one that a command has just put there. Each
+    # gets a name of its own, for the sake of copies of ours: the activate.fish of a Python venv makes
+    # one, and the prompt that it puts there calls that.
+    function __kr_wrap
+        # Before fish 3.5, `read` in a command sends the event of a prompt.
+        set -q __kr_put_back; and return 0
+        functions -q fish_prompt; or return 0
+        functions fish_prompt | string match -q '*__kr_draw *'; and return 0
+        set -g __kr_wraps (math $__kr_wraps + 1)
+        set -l theirs __kr_their_prompt_$__kr_wraps
+        set -g $theirs (functions --details fish_prompt | string match '/*/fish_prompt.fish')
+        # fish 4 says of a copy that it is from the file with the function that made it, and `funced` would
+        # open and save that one. What is read from a pipe is from none.
+        echo functions -c fish_prompt $theirs | source
+        eval "function fish_prompt; __kr_draw $theirs \$argv; end"
+    end
+
+    # Draws the person's prompt and the mark after it, which has to come from inside fish_prompt.
+    function __kr_draw
+        # First, as the prompt may show $status and $pipestatus.
+        set -l text ($argv | string collect --no-trim-newlines)
+        # A copy of ours, as a part of another prompt.
+        if set -q __kr_put_back; or test (count (status stack-trace | string match '*__kr_draw*')) -gt 1
+            printf %s $text
+            return
+        end
+        # fish leaves out the last line end of a prompt, which is no longer the last before a mark.
+        set -l lines (printf %s $text)
+        printf %s $lines[1]
+        set -q lines[2]; and printf '\n%s' $lines[2..-1]
+        # Ctrl+C in the moment after a command ends the events that tell of its end and of this prompt.
+        if not set -q __kr_told
+            __kr_over 130
+            __kr_prompt
+        end
+        printf '\e]133;B;aid=%s;aside=1;wipe=1\a' "$KR_SESSION"
+    end
+
     # At the first prompt, when everything in the person's start files has run.
     function __kr_prompt --on-event fish_prompt
         __kr_path
-        if not set -q __kr_wrapped
-            set -g __kr_wrapped 1
-            if functions -q fish_prompt
-                functions -c fish_prompt __kr_their_prompt
-                # The mark after the prompt has to come from inside it.
-                function fish_prompt
-                    __kr_their_prompt
-                    # Ctrl+C in the moment after a command ends the events that tell of its end and of
-                    # this prompt.
-                    if not set -q __kr_told
-                        __kr_over 130
-                        __kr_prompt
-                    end
-                    printf '\e]133;B;aid=%s;aside=1;wipe=1\a' "$KR_SESSION"
+        __kr_wrap
+        if not set -q __kr_begun
+            set -g __kr_begun 1
+            # What saves, shows, edits or loads the prompt again finds the person's own: ours would be an
+            # error in every shell without this script. Only for such a command, as a Ctrl+C after any
+            # other one needs ours in its place. This function is made here, at a prompt, so that it is
+            # from no file either: then a copy is from the file of the person's prompt. Not in fish 4.10.
+            function __kr_unwrap --on-event fish_preexec
+                set -e __kr_put_back
+                string match -qr '(^|[;&|(\n])\s*tide(\s|$)|(^|\W)(fish_config|fish_prompt)(\W|$)' -- "$argv[1]"
+                or return 0
+                set -l theirs (functions fish_prompt | string replace -rf '^\s*__kr_draw (\S+).*' '$1')
+                test -n "$theirs"; or return 0
+                set -g __kr_put_back 1
+                functions -e fish_prompt
+                functions -c $theirs fish_prompt
+                if functions --details fish_prompt | string match -q '*/marks.fish'
+                    functions -e fish_prompt
+                    echo functions -c $theirs fish_prompt | source
                 end
+                # These two go by the file that the prompt is from, which older copies don't tell.
+                string match -qr '(^|\W)(tide|funced)(\W|$)' -- "$argv[1]"
+                and test -r "$$theirs"; and source $$theirs
             end
             # Where installed programs are found from: this shell's PATH, without our own folder.
             set -l file {root}/path
