@@ -7,13 +7,13 @@ use kr_plugin::api::call::{Answer, Call, Launch};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn git_bash(login: bool) -> Launch {
+fn git_bash(login: bool, env: &[(&str, &str)]) -> Launch {
     let call = Call::Launch {
         os: Os::Windows,
         session: "abcdef".to_owned(),
         path: r"C:\Program Files\Git\bin\bash.exe".to_owned(),
         login,
-        env: Default::default(),
+        env: env.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect(),
     };
     match (kr_bash::plugin().call)(call) {
         Answer::Launch(launch) => launch,
@@ -44,6 +44,16 @@ fn git_bash_looks_for_itself_which_folder_it_is_in() {
     let folder = folder.canonicalize().unwrap();
     assert_eq!(called(&folder, &link, &Launch::default()), link, "bash takes the name over");
     for login in [false, true] {
-        assert_eq!(called(&folder, &link, &git_bash(login)), folder);
+        assert_eq!(called(&folder, &link, &git_bash(login, &[])), folder);
     }
+}
+
+#[test]
+fn the_programs_of_a_session_get_their_folders_as_the_person_has_it() {
+    const NAME: &str = "MSYS2_ENV_CONV_EXCL";
+    let then = |before| git_bash(true, &[(NAME, before)]).env.get(NAME).cloned();
+    assert_eq!(then("*;KR_;--dir=;/opt").as_deref(), Some("--dir=;/opt"));
+    assert_eq!(then("*;KR_;").as_deref(), Some(""), "marks.bash takes that one away");
+    // `kr` was typed, and nothing was put in front.
+    assert_eq!(then("*"), None);
 }

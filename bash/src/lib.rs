@@ -9,6 +9,7 @@ use kr_plugin::api::call::{Answer, Call, Launch};
 use kr_shell::printed::{self, Case};
 use kr_shell::start::Here;
 use kr_shell::{posix, words};
+use std::collections::BTreeMap;
 
 kr_plugin::plugin!(
     manifest: "../bash.toml",
@@ -22,17 +23,24 @@ fn call(call: Call) -> Answer {
         Call::StartFiles { shell, os, folders, env } => {
             Here::new(folders, env).map_or(Answer::Unknown, |here| start::files(&shell, os, here))
         }
-        Call::Launch { os: Os::Windows, login, .. } => Answer::Launch(git_bash(login)),
+        Call::Launch { os: Os::Windows, login, env, .. } => Answer::Launch(git_bash(login, &env)),
         Call::Shown { line, .. } => Answer::Text { text: shown(&line) },
         other => posix::answer(other, quote),
     }
 }
 
-fn git_bash(login: bool) -> Launch {
+/// Which variables Git Bash doesn't write anew for a program of Windows.
+const AS_IT_IS: &str = "MSYS2_ENV_CONV_EXCL";
+
+fn git_bash(login: bool, env: &BTreeMap<String, String>) -> Launch {
     let mut launch = Launch::default();
-    // kr is a program of Windows, so Git Bash gives it PWD as `C:/Users/me`, and bash would keep that:
-    // in the prompt instead of `~`, and in a PATH made with $PWD, which breaks at the colon. Without
-    // a folder in it, bash looks for itself where it is.
+    // join.bash puts this in front of what the person has there, which the programs of the session get.
+    if let Some(theirs) = env.get(AS_IT_IS).and_then(|all| all.strip_prefix("*;KR_;")) {
+        launch.env.insert(AS_IT_IS.to_owned(), theirs.to_owned());
+    }
+    // Where somebody types `kr`, Git Bash gives it PWD as `C:/Users/me`, and bash would keep that: in
+    // the prompt instead of `~`, and in a PATH made with $PWD, which breaks at the colon. Without a
+    // folder in it, bash looks for itself where it is.
     launch.env.insert("PWD".to_owned(), String::new());
     if login {
         // Its windows are login shells, and their profile would go to the home folder.

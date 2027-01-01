@@ -57,7 +57,13 @@ if [[ -n ${TERM-} && -z ${KR_OFF+x}${__kr_asked-} ]]; then
         read -t $rest -r session && session=$head$session || session=
         [[ -n $waiting ]] && printf '\r\033[K'
       fi
-    } < <(KR_BEFORE=${OLDPWD-} "$kr" new --shell "$shell" $login 2>/dev/null)
+      # Git Bash writes folders in variables anew for a program of Windows: `/c/a` as `C:/a`. kr hands
+      # them to a bash, whose start files add to them, and of `/c/a:C:/a` no program makes anything. So
+      # kr gets them as they are. What the person has in this one comes behind, for the module of bash.
+    } < <(
+      [[ $OSTYPE != msys && $OSTYPE != cygwin ]] || export MSYS2_ENV_CONV_EXCL="*;KR_;${MSYS2_ENV_CONV_EXCL-}"
+      KR_BEFORE=${OLDPWD-} "$kr" new --shell "$shell" $login 2>/dev/null
+    )
     eval "${int:-trap - INT}"
     [[ $session == - ]] && return
     # On a Mac kr writes the running program's name over the shell's, and the spaces make room.

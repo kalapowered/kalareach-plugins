@@ -16,6 +16,9 @@ if [[ $__kr_shims == [A-Za-z]:* ]]; then
   __kr_shims=/${__kr_shims,}
   __kr_shims=${__kr_shims/:/}
 fi
+# What join.bash put in front, if `kr` left it there. Empty where the person has none.
+[[ ${MSYS2_ENV_CONV_EXCL-} != '*;KR_;'* ]] || MSYS2_ENV_CONV_EXCL=${MSYS2_ENV_CONV_EXCL#'*;KR_;'}
+[[ -n ${MSYS2_ENV_CONV_EXCL-none} ]] || unset MSYS2_ENV_CONV_EXCL
 __kr_new= __kr_booted= __kr_hooked= __kr_fixed= __kr_more=0 __kr_later= __kr_drawn=0 __kr_at=0
 __kr_kept=()
 # Each program that some variables are hidden from, with these behind it as `NAME=value`.
