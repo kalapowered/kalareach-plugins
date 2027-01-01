@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# cmux learns a window's ports and what an agent in it waits for from lines of its own in the shell,
+# which a session of kr in the shell's place doesn't have.
+version = 2
+name = 'cmux'
+
+[program]
+inside = ['__CFBundleIdentifier=com.cmuxterm.app*']
+
+[start]
+offer = false
