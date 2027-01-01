@@ -28,10 +28,14 @@ fn call(call: Call) -> Answer {
     }
 }
 
-/// Its windows are login shells, and their profile would go to the home folder.
 fn git_bash(login: bool) -> Launch {
     let mut launch = Launch::default();
+    // kr is a program of Windows, so Git Bash gives it PWD as `C:/Users/me`, and bash would keep that:
+    // in the prompt instead of `~`, and in a PATH made with $PWD, which breaks at the colon. Without
+    // a folder in it, bash looks for itself where it is.
+    launch.env.insert("PWD".to_owned(), String::new());
     if login {
+        // Its windows are login shells, and their profile would go to the home folder.
         launch.args = vec!["--login".to_owned(), "-i".to_owned()];
         launch.env.insert("CHERE_INVOKING".to_owned(), "1".to_owned());
     }
