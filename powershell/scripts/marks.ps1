@@ -2,7 +2,8 @@
 # Inside a session: marks where prompts and commands start and end (OSC 133) and which folder the
 # shell is in (OSC 7), so that the phone can follow. Nothing that you see changes.
 
-if ($global:__kr) { return }
+# Asked like this, because a profile may have made it an error to read what isn't set.
+if ($ExecutionContext.SessionState.PSVariable.GetValue('global:__kr')) { return }
 # Windows PowerShell doesn't get into a folder with [ ] in its name when it starts, and is in its own.
 if ("$PWD" -eq $PSHOME) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }
 if (-not $function:PSConsoleHostReadLine) { Import-Module PSReadLine -ErrorAction Ignore }
@@ -122,7 +123,9 @@ function global:__kr_hook {
     $global:__kr.Prompt = $function:prompt
     function global:prompt {
         $ok = $global:?
-        $code = $global:LASTEXITCODE
+        # Until a program has run there is none, which would be an error where the person's profile is
+        # strict (Set-StrictMode), and PowerShell would show `PS>` for their prompt.
+        $code = $ExecutionContext.SessionState.PSVariable.GetValue('global:LASTEXITCODE')
         __kr_restore
         $marks = ''
         if ($global:__kr.Ran) {
