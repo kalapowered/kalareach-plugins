@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 2
+name = 'Grok Build'
+order = 9
+
+[program]
+commands = ['grok']
+agent = true
+packages = ['.grok/downloads/']
+checkouts = ['.grok/worktrees']
+
+[[program.leaves]]
+has = [
+    '-p',
+    '--single',
+    '--single=*',
+    '--prompt-file*',
+    '--prompt-json*',
+    '-h',
+    '--help',
+    '-v',
+    '--version',
+]
+
+# These are used like any other command. `dashboard` and `persist attach` have a screen of their own,
+# and `wrap` shows another program, so they are none of them.
+[[program.leaves]]
+first = [
+    'about',
+    'agent',
+    'agent-host',
+    'ah',
+    'automations',
+    'bedrock',
+    'clone',
+    'cloud',
+    'completions',
+    'disk-usage',
+    'doctor',
+    'du',
+    'env',
+    'export',
+    'generate-rule',
+    'help',
+    'inspect',
+    'leader',
+    'login',
+    'logout',
+    'mcp',
+    'memory',
+    'models',
+    'plugin',
+    'rule',
+    'sessions',
+    'setup',
+    'team',
+    'trace',
+    'update',
+    'usage',
+    'v',
+    'version',
+    'whoami',
+    'worker',
+    'worktree',
+]
+
+[screen]
+# The first one only asks whether it is meant.
+quit = '<ctrl+q><ctrl+q>'
