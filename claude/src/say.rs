@@ -9,11 +9,14 @@ use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Not, Os, Typed};
 use kr_plugin::time::{Duration, Instant, sleep};
 use kr_plugin::{no, path};
+use std::cell::Cell;
 
 /// How long Claude Code may take to draw what was typed.
 pub const DRAW: Duration = Duration::from_secs(2);
 /// How long it may take to clear its prompt once it has Enter.
 const TAKE: Duration = Duration::from_secs(5);
+/// The same for a picture, until Claude Code has read it.
+const READS: Duration = Duration::from_secs(20);
 /// The same for what ends it. It says nothing until then, and may need a while.
 const LEAVE: Duration = Duration::from_secs(20);
 /// How long it may take to draw the rest of a prompt that is drawn by halves.
@@ -87,6 +90,11 @@ pub async fn message(
     how: How,
 ) -> Said {
     let How { draft, idle, now } = how;
+    // A picture that is read only now would come into the box beside this message.
+    let read = |rows: &[String]| !screen::reads_paste(rows);
+    if !screen.until(READS, read).await {
+        return if screen.is_stopped() { Said::Stopped } else { Said::Late };
+    }
     // A key at the desk from here on can add to the message.
     screen.drawn().await;
     let keys = screen.desk().keys;
@@ -179,6 +187,7 @@ pub async fn message(
         let theirs = why == Not::Screen && here(&screen.rows());
         return if theirs { Said::Desk } else { untyped(why) };
     }
+    let reads = Cell::new(false);
     for file in files {
         // As a file that is dragged in, so that a picture is attached.
         let pasted = format!("\x1b[200~{} \x1b[201~", dragged(file, path::here().0));
@@ -186,6 +195,7 @@ pub async fn message(
             return Said::Cut;
         }
         sleep(Duration::from_millis(150)).await;
+        reads.set(reads.get() || screen::reads_paste(&screen.rows()));
     }
     let words = typed(text);
     let before = screen::prompt(&screen.rows());
@@ -239,9 +249,15 @@ pub async fn message(
     if let Some(told) = told {
         told.whole(true).await;
     }
-    let ours = |held: &str| screen.desk().keys == keys || is_only(held, &words, files);
+    // While it reads a picture there is time to take words out at the desk.
+    let whole = |held: &str| {
+        !reads.get() || held.starts_with(screen::MORE) || held.contains(&packed(&words))
+    };
+    let ours =
+        |held: &str| screen.desk().keys == keys || is_only(held, &words, files) && whole(held);
     let stood = before.as_deref();
-    enter(screen, told, (&words, stood), (name.as_deref(), &still), (aside, now), ours).await
+    let here = (name.as_deref(), &still as &dyn Fn() -> bool);
+    enter(screen, told, (&words, stood), (files, &reads), here, (aside, now), ours).await
 }
 
 /// With Vim keys each letter is a command in NORMAL, so the prompt goes to INSERT first.
@@ -280,6 +296,17 @@ fn can_be(held: &str, words: &str, was: Option<&str>) -> bool {
         there.iter().position(|one| *one == letter).map(|at| there.swap_remove(at)).is_some()
     };
     pasted_in(held) || was != Some(held) && letters.all(&mut takes)
+}
+
+/// Whether all of these files stand in the prompt, each as a picture or as its path, as far as that is
+/// in view.
+fn are_there(held: &str, words: &str, files: &[String]) -> bool {
+    let signs = |text: &str| text.matches("[image#").count();
+    let path = |file: &&String| {
+        held.contains(&packed(&dragged(file, path::here().0))) || held.contains(&packed(file))
+    };
+    let there = signs(held).saturating_sub(signs(&packed(words)));
+    held.starts_with(screen::MORE) || there + files.iter().filter(path).count() >= files.len()
 }
 
 /// Whether nothing but this message stands in the prompt, as far as that is in view.
@@ -339,12 +366,14 @@ fn untyped(why: Not) -> Said {
 }
 
 /// Sends what stands in the prompt, once these words are seen there. `was`: what stood there before
-/// them. `aside`: a line of somebody's was put aside for them. `still`: nobody has typed since the
-/// conversation had this name. `ours`: whether this in the prompt is the message and nothing else.
+/// them. `reads`: Claude Code has said that it reads a picture of the `files`. `aside`: a line of
+/// somebody's was put aside for them. `still`: nobody has typed since the conversation had this name.
+/// `ours`: whether this in the prompt is the message and nothing else.
 async fn enter(
     screen: &Turn,
     told: Option<&Told<'_>>,
     (words, was): (&str, Option<&str>),
+    (files, reads): (&[String], &Cell<bool>),
     (name, still): (Option<&str>, &dyn Fn() -> bool),
     (aside, now): (bool, bool),
     ours: impl Fn(&str) -> bool,
@@ -376,13 +405,26 @@ async fn enter(
     };
     let as_seen = |rows: &[String], entered: &Option<String>| {
         here(rows)
+            && !screen::reads_paste(rows)
             && match entered {
                 Some(entered) => screen::prompt(rows).as_ref() == Some(entered),
                 None => screen::mode(rows).is_some(),
             }
     };
+    // It takes no Enter while it reads a picture, and between two of them it doesn't say that it does.
+    let has_read = |rows: &[String]| {
+        reads.set(reads.get() || screen::reads_paste(rows));
+        !reads.get()
+            || !screen::reads_paste(rows)
+                && screen::prompt(rows).is_none_or(|held| are_there(&held, words, files))
+    };
+    let end_of_reading = Instant::now() + READS;
     let mut looks = 0;
     let (entered, stood, marked, before) = loop {
+        let left = end_of_reading.saturating_duration_since(Instant::now());
+        if !screen.until(left, has_read).await {
+            return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
+        }
         // Somebody at the desk can be in the list of the agents since, and Enter opens one there.
         if !screen.leaves_agents().await {
             return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
@@ -395,7 +437,8 @@ async fn enter(
             return kept(screen).await;
         }
         let stands = screen::prompt(&rows);
-        let entered = stands.clone().filter(|_| held(&rows));
+        // Without words only what it looks like tells whether somebody has added to it.
+        let entered = stands.clone().filter(|_| held(&rows) || end.is_empty() && reads.get());
         if unsure && entered.is_none() && !went_in(&rows) {
             return kept(screen).await;
         }
@@ -427,8 +470,12 @@ async fn enter(
     // at once, which looks much the same. `/exit` ends it, and its screen stays as it was. A message
     // that a hook of the person's refuses is back in the prompt sooner than anybody looks.
     let opens_tasks = ["/tasks", "/bashes"].iter().any(|name| words.starts_with(name));
+    let late = Cell::new(false);
     let sent = |rows: &[String]| {
+        // It began to read just before this Enter, and only the picture is new in the prompt.
+        late.set(late.get() || screen::reads_paste(rows));
         let gone = match &entered {
+            Some(_) if late.get() && held(rows) => false,
             Some(entered) => screen::prompt(rows).as_ref() != Some(entered),
             None if unsure => screen::prompt(rows) != stood,
             None => !held(rows),
@@ -502,7 +549,11 @@ pub async fn finish(
                 let still = || screen.desk().keys == keys;
                 let ours = |_: &str| still();
                 let here = (name, &still as &dyn Fn() -> bool);
-                return enter(screen, Some(&told), (words, None), here, (aside, false), ours).await;
+                let reads = Cell::new(false);
+                let no_files = (&[][..], &reads);
+                let sent =
+                    enter(screen, Some(&told), (words, None), no_files, here, (aside, false), ours);
+                return sent.await;
             }
             if !take_out(screen, idle).await {
                 return Said::Kept;

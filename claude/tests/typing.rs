@@ -1162,6 +1162,129 @@ fn words_go_in_behind_a_picture_with_vim_keys() {
     assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
 }
 
+const AT_REST: &str = "⏸ manual mode on";
+
+/// A phone sends two pictures with these words, and Claude Code reads the first one. `late`: it says
+/// so only when the words are there already.
+fn while_it_reads(words: &str, late: bool) -> (Scene, u64) {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let files = ["one", "two"].map(|name| file_ref(format!("/home/me/{name}.png")));
+    let wish =
+        scene.kr.wish(Wish::Say { text: words.to_owned(), files: files.to_vec(), now: false });
+    assert!(scene.typed_now(Duration::from_millis(100)).contains("one.png"));
+    if !late {
+        says(&mut scene, "Pasting…");
+    }
+    let typed = scene.typed_now(Duration::from_millis(210));
+    assert!(typed.contains("two.png") && typed.ends_with(words), "{typed:?}");
+    scene.in_the_prompt(words);
+    says(&mut scene, "Pasting…");
+    (scene, wish)
+}
+
+fn is_not_sent(scene: &Scene, wish: u64) -> bool {
+    matches!(scene.kr.did(wish), Some(Did::No { text, .. }) if text.contains("not sent"))
+}
+
+/// Claude Code takes no Enter while it reads a picture, and says nothing of a second one before it
+/// begins.
+#[test]
+fn enter_waits_until_the_pictures_are_read() {
+    for (words, late) in [("What is in these?", false), ("What is in these?", true), ("", false)] {
+        let (mut scene, wish) = while_it_reads(words, late);
+        assert_eq!(scene.typed_now(Duration::from_secs(9)), "");
+        scene.in_the_prompt(&format!("[Image #1] {words}"));
+        says(&mut scene, AT_REST);
+        assert_eq!(scene.typed_now(Duration::from_secs(3)), "", "{words:?} {late}");
+        says(&mut scene, "Pasting…");
+        assert_eq!(scene.typed_now(Duration::from_secs(3)), "");
+        scene.in_the_prompt(&format!("[Image #1] [Image #2] {words}"));
+        says(&mut scene, AT_REST);
+        assert_eq!(scene.typed_now(Duration::from_millis(500)), "\r");
+        assert!(scene.kr.did(wish).is_none(), "{:?}", scene.kr.did(wish));
+        scene.in_the_prompt("");
+        scene.kr.pass(Duration::from_secs(1));
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+}
+
+#[test]
+fn a_picture_that_is_never_read_gets_no_enter() {
+    for reads_one in [false, true] {
+        let (mut scene, wish) = while_it_reads("Explain [Image #1]", false);
+        if reads_one {
+            scene.in_the_prompt("[Image #1] Explain [Image #1]");
+            says(&mut scene, AT_REST);
+        }
+        assert_eq!(scene.typed_now(Duration::from_secs(18)), "");
+        assert!(scene.kr.did(wish).is_none(), "{:?}", scene.kr.did(wish));
+        assert_eq!(scene.typed_now(Duration::from_secs(4)), "");
+        assert!(is_not_sent(&scene, wish), "{:?}", scene.kr.did(wish));
+        scene.in_the_prompt("[Image #1] [Image #2] Explain [Image #1]");
+        says(&mut scene, AT_REST);
+        assert_eq!(scene.typed_now(Duration::from_secs(9)), "");
+    }
+}
+
+/// An Enter that came while it read does nothing, and the message that stays was not sent.
+#[test]
+fn a_message_that_stays_behind_its_picture_was_not_sent() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    let (text, files) = ("What is this?".to_owned(), vec![file_ref("/home/me/one.png".to_owned())]);
+    let wish = scene.kr.wish(Wish::Say { text, files, now: false });
+    assert!(scene.typed_now(Duration::from_millis(210)).ends_with("What is this?"));
+    scene.in_the_prompt("What is this?");
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    says(&mut scene, "Pasting…");
+    scene.kr.pass(Duration::from_secs(1));
+    scene.in_the_prompt("[Image #1] What is this?");
+    says(&mut scene, AT_REST);
+    assert_eq!(scene.typed_now(Duration::from_secs(9)), "");
+    assert!(is_not_sent(&scene, wish), "{:?}", scene.kr.did(wish));
+}
+
+/// A Stop, and somebody at the desk, while it reads: no Enter afterwards.
+#[test]
+fn nothing_is_sent_after_a_picture_where_somebody_came_between() {
+    let (mut scene, wish) = while_it_reads("What is in these?", false);
+    scene.kr.pass(Duration::from_secs(1));
+    scene.kr.stop();
+    scene.kr.pass(Duration::from_secs(1));
+    scene.in_the_prompt("[Image #1] [Image #2] What is in these?");
+    says(&mut scene, AT_REST);
+    assert!(!scene.typed_now(Duration::from_secs(9)).contains('\r'));
+    assert!(matches!(scene.kr.did(wish), Some(Did::No { .. })), "{:?}", scene.kr.did(wish));
+
+    let order = "Do not publish these financial results.";
+    for (words, left) in [
+        ("What is in these?", "What is in these? and words of my own"),
+        ("", "words of my own"),
+        (order, "publish these financial results."),
+    ] {
+        let (mut scene, wish) = while_it_reads(words, false);
+        scene.kr.typed_at_the_desk();
+        scene.kr.pass(Duration::from_secs(1));
+        scene.in_the_prompt(&format!("[Image #1] [Image #2] {left}"));
+        says(&mut scene, AT_REST);
+        assert!(!scene.typed_now(Duration::from_secs(9)).contains('\r'), "{left:?}");
+        assert!(is_not_sent(&scene, wish), "{left:?}: {:?}", scene.kr.did(wish));
+    }
+}
+
+/// It would come into the box beside the next message.
+#[test]
+fn a_message_waits_until_a_picture_before_it_is_read() {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    says(&mut scene, "Pasting…");
+    scene.kr.say("What is the time?");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    says(&mut scene, AT_REST);
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "What is the time?");
+}
+
 #[test]
 fn a_box_that_does_not_go_to_insert_gets_no_words() {
     let mut scene = in_normal();
