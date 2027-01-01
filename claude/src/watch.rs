@@ -4,7 +4,7 @@
 
 use crate::follow::{Follow, Msg};
 use crate::held::By;
-use crate::{first_start, limit, page, say, screen, version};
+use crate::{first_start, limit, page, screen, version};
 use kr_plugin::api::talk::{SessionState, What};
 use kr_plugin::time::{Duration, Instant, now};
 use kr_plugin::{random, spawn};
@@ -209,7 +209,7 @@ impl Follow {
         // The last subagent has ended, and no turn followed: such as when somebody stopped it.
         let helped = self.working.is_none() && self.helped.is_some();
         let runs = self.working.is_some() || helped;
-        let silent = || self.status() == Some(true) && say::is_silent(&self.screen.rows());
+        let silent = || self.status() == Some(true) && self.screen.is_silent();
         let over = left && (rests || self.missed || !self.runs() && !silent());
         let ends = !asks && (rests && runs || over);
         if !begins && !ends {

@@ -759,6 +759,36 @@ pub fn footer(rows: &[String]) -> &[String] {
     &rows[rule + 1..agents_from(rows).unwrap_or(rows.len())]
 }
 
+/// Where the prompt stands with Vim keys, while it takes more than commands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Vim {
+    Insert,
+    Visual,
+}
+
+/// Takes "-- INSERT --" out of the footer, which then reads as it does without Vim keys. In NORMAL
+/// Claude Code says nothing there.
+pub fn take_vim(rows: &mut [String]) -> Option<Vim> {
+    let rule = rows.iter().rposition(|row| is_rule(row))?;
+    // A status line of the person's own stands above it, and can lag behind.
+    rows[rule + 1..].iter_mut().rev().find_map(|row| {
+        let (name, rest) = row.trim_start().strip_prefix("-- ")?.split_once(" --")?;
+        let vim = match name {
+            "INSERT" => Vim::Insert,
+            "VISUAL" | "VISUAL LINE" | "VISUAL BLOCK" => Vim::Visual,
+            _ => return None,
+        };
+        *row = format!("  {}", rest.trim_start());
+        Some(vim)
+    })
+}
+
+/// Whether Claude Code still reads what was pasted, such as a picture. Its footer says nothing else
+/// then, also not where the prompt stands with Vim keys.
+pub fn reads_paste(rows: &[String]) -> bool {
+    footer(rows).iter().any(|row| row.trim().split("  ").next() == Some("Pasting…"))
+}
+
 /// How things are in that list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Agents {
@@ -956,6 +986,29 @@ mod tests {
 
     fn rows(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_footer_reads_the_same_with_vim_keys() {
+        let rule = "─".repeat(60);
+        let rows =
+            |footer: &str| vec![rule.clone(), "❯ -- INSERT --".into(), rule.clone(), footer.into()];
+        for (footer, vim, left) in [
+            (
+                "  -- INSERT -- ⏸ manual mode on · ← for agents",
+                Some(Vim::Insert),
+                "  ⏸ manual mode on · ← for agents",
+            ),
+            ("  -- VISUAL LINE -- ⏵⏵ auto mode on", Some(Vim::Visual), "  ⏵⏵ auto mode on"),
+            ("  -- INSERT -- ! for shell mode", Some(Vim::Insert), "  ! for shell mode"),
+            ("  ⏸ manual mode on · ? for shortcuts", None, "  ⏸ manual mode on · ? for shortcuts"),
+            ("  -- my own line -- ", None, "  -- my own line -- "),
+        ] {
+            let mut rows = rows(footer);
+            assert_eq!(take_vim(&mut rows), vim, "{footer}");
+            assert_eq!(rows[3], left);
+            assert_eq!(rows[1], "❯ -- INSERT --");
+        }
     }
 
     #[test]

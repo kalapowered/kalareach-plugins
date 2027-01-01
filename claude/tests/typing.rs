@@ -1067,3 +1067,254 @@ fn nothing_is_typed_into_another_conversation() {
         );
     }
 }
+
+const LONG: &str = "Write 400 words about the tides of all the seas in the north. No tools at all.";
+const ERASED: &str = "\u{7f}";
+
+/// What Claude Code says of Vim keys, in front of its mode. In NORMAL it says nothing.
+fn vim(scene: &mut Scene, says: &str) {
+    const WORKS: &str = " · esc to interrupt";
+    scene.kr.change(|screen| {
+        let mode = |text: &str| text.find(['⏸', '⏵']).filter(|at| text[..*at].len() < 24);
+        let mut rows = screen.rows.values_mut().rev();
+        let footer = rows.find(|row| mode(&row.text).is_some()).expect("a footer");
+        let rest = footer.text[mode(&footer.text).unwrap()..].replace(WORKS, "");
+        footer.text = match says {
+            // Only there it says that a turn runs.
+            "NORMAL, at work" => format!("  {}", rest.replacen(" on", &format!(" on{WORKS}"), 1)),
+            "NORMAL" => format!("  {rest}"),
+            other => format!("  -- {other} -- {rest}"),
+        };
+    });
+}
+
+/// The footer says only this.
+fn says(scene: &mut Scene, text: &str) {
+    scene.kr.change(|screen| {
+        let footer = screen
+            .rows
+            .values_mut()
+            .rev()
+            .find(|row| ["⏸", "⏵", "Pasting"].iter().any(|sign| row.text.contains(sign)));
+        footer.expect("a footer").text = format!("  {text}");
+    });
+}
+
+/// Claude Code at rest, with its box in Vim's INSERT.
+fn in_insert() -> Scene {
+    let mut scene = Scene::open("stop_while_writing");
+    scene.to("writes");
+    vim(&mut scene, "INSERT");
+    scene.kr.pass(Duration::from_secs(1));
+    scene
+}
+
+fn in_normal() -> Scene {
+    let mut scene = in_insert();
+    vim(&mut scene, "NORMAL");
+    scene.kr.pass(Duration::from_secs(1));
+    scene
+}
+
+/// Each letter is a command there.
+#[test]
+fn words_go_into_the_box_only_in_insert() {
+    let mut scene = in_normal();
+    let wish = scene.kr.say(LONG);
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "i");
+    vim(&mut scene, "INSERT");
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), LONG);
+    scene.in_the_prompt(LONG);
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.pass(Duration::from_secs(1));
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+
+    // It is in INSERT already, and somebody leaves it in the last moment.
+    for (says, typed) in [("INSERT", LONG), ("NORMAL", "i")] {
+        let mut scene = in_normal();
+        vim(&mut scene, says);
+        scene.kr.say(LONG);
+        assert_eq!(scene.typed_now(Duration::from_millis(300)), typed);
+    }
+}
+
+/// While Claude Code reads a picture its footer doesn't say that the prompt is in INSERT.
+#[test]
+fn words_go_in_behind_a_picture_with_vim_keys() {
+    let mut scene = in_normal();
+    let text = "What is in this?".to_owned();
+    let wish = scene.kr.wish(Wish::Say {
+        text,
+        files: vec![file_ref("/home/me/photo.png".to_owned())],
+        now: false,
+    });
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "i");
+    vim(&mut scene, "INSERT");
+    assert!(scene.typed_now(Duration::from_millis(100)).contains("photo.png"));
+    says(&mut scene, "Pasting…");
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "What is in this?");
+    scene.in_the_prompt("[Image #1] What is in this?");
+    says(&mut scene, "-- INSERT -- ⏸ manual mode on");
+    assert_eq!(scene.typed_now(Duration::from_millis(500)), "\r");
+    scene.in_the_prompt("");
+    scene.kr.pass(Duration::from_secs(1));
+    assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+}
+
+#[test]
+fn a_box_that_does_not_go_to_insert_gets_no_words() {
+    let mut scene = in_normal();
+    let wish = scene.kr.say(LONG);
+    assert_eq!(scene.typed_now(Duration::from_secs(6)), "i");
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("too busy")), "{did:?}");
+
+    // Somebody marks words of their own there.
+    let mut scene = in_normal();
+    scene.in_the_prompt("half a line");
+    vim(&mut scene, "VISUAL LINE");
+    let wish = scene.kr.say(LONG);
+    assert_eq!(scene.typed_now(Duration::from_secs(6)), "");
+    let did = scene.kr.did(wish);
+    assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("already")), "{did:?}");
+}
+
+/// The next instance knows too that the person has Vim keys: nothing in NORMAL says so.
+#[test]
+fn vim_keys_are_known_after_a_restart() {
+    let mut scene = in_normal();
+    scene.kr.restart();
+    scene.kr.pass(Duration::from_secs(2));
+    scene.kr.say(LONG);
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "i");
+}
+
+#[test]
+fn a_letter_is_taken_out_again_where_vim_keys_were_switched_off() {
+    let mut scene = in_normal();
+    scene.kr.say(LONG);
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), "i");
+    scene.in_the_prompt("i");
+    assert_eq!(scene.typed_now(Duration::from_millis(100)), ERASED);
+    scene.in_the_prompt("");
+    assert_eq!(scene.typed_now(Duration::from_millis(300)), LONG);
+}
+
+/// The first Esc only leaves INSERT, where nothing says that a turn runs.
+#[test]
+fn a_stop_leaves_insert_and_then_stops_the_turn() {
+    for says in ["INSERT", "VISUAL"] {
+        let mut scene = Scene::open("stop_while_writing");
+        scene.to("writes");
+        scene.kr.say("Write 400 words about tides. No tools.");
+        scene.to("Stop");
+        vim(&mut scene, says);
+        scene.kr.pass(Duration::from_secs(5));
+        assert!(matches!(scene.kr.shows.state, Some(SessionState::Working { .. })));
+        let stop = scene.kr.stop();
+        assert_eq!(scene.typed_now(Duration::from_millis(400)), "\u{1b}", "{says}");
+        assert!(scene.kr.did(stop).is_none(), "{:?}", scene.kr.did(stop));
+        vim(&mut scene, "NORMAL, at work");
+        scene.to("at rest");
+        assert!(matches!(scene.kr.did(stop), Some(Did::Done)), "{:?}", scene.kr.did(stop));
+        assert_eq!(scene.kr.shows.state, Some(SessionState::Idle));
+    }
+}
+
+/// On a computer that is busy a second one could be read at rest. That a picture has been read says
+/// nothing of the Esc.
+#[test]
+fn a_stop_waits_until_it_sees_that_insert_was_left() {
+    for reads in [false, true] {
+        let mut scene = Scene::open("stop_while_writing");
+        scene.to("writes");
+        scene.kr.say("Write 400 words about tides. No tools.");
+        scene.to("Stop");
+        vim(&mut scene, "INSERT");
+        scene.kr.pass(Duration::from_secs(5));
+        if reads {
+            says(&mut scene, "Pasting…");
+        }
+        let stop = scene.kr.stop();
+        assert_eq!(scene.typed_now(Duration::from_secs(1)), "\u{1b}");
+        says(&mut scene, "-- INSERT -- ⏸ manual mode on");
+        assert_eq!(scene.typed_now(Duration::from_secs(11)), "");
+        let did = scene.kr.did(stop);
+        assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("again")), "{did:?}");
+    }
+}
+
+/// As a key in Terminal it leaves INSERT, as it does at the desk: the turn goes on, and what waits
+/// stays in Claude Code's queue.
+#[test]
+fn esc_as_a_key_only_leaves_insert() {
+    let mut scene = Scene::open("stop_with_queue");
+    scene.kr.phones(Phones { look: true, show_held: true, ..Phones::default() });
+    scene.to("a turn that takes time");
+    scene.kr.say("Write 1500 words about tides. No tools.");
+    scene.until_keys("And then say apple.");
+    let two = ["And then say apple.", "And then say pear."];
+    let _ = two.map(|words| scene.kr.say(words));
+    scene.to("Stop: the waiting ones come back");
+    vim(&mut scene, "INSERT");
+    scene.typed_now(Duration::from_millis(100));
+    let key = scene.kr.wish(Wish::Keys { keys: vec!["esc".to_owned()] });
+    assert_eq!(scene.typed_now(Duration::from_millis(400)), "\u{1b}");
+    vim(&mut scene, "NORMAL, at work");
+    assert_eq!(scene.typed_now(Duration::from_secs(5)), "");
+    assert!(matches!(scene.kr.did(key), Some(Did::Done)), "{:?}", scene.kr.did(key));
+    assert!(matches!(scene.kr.shows.state, Some(SessionState::Working { .. })));
+    assert_eq!(waits(&scene), two.map(|one| (one.to_owned(), Stands::Sent)));
+}
+
+/// With Vim keys something else can have taken them, or a part of them.
+#[test]
+fn words_that_nobody_saw_go_in_are_not_sent_with_vim_keys() {
+    let long = ["Count the tides of the north, the south and the east."; 4].join(" ");
+    let short = "Write 400 words about tides. No tools.";
+    for (words, shows) in
+        [(short, ""), (short, "rite 400 words about tides. No tls."), (&long, &long[..150])]
+    {
+        let mut scene = in_insert();
+        let wish = scene.kr.say(words);
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), words);
+        scene.in_the_prompt(shows);
+        assert_eq!(scene.typed_now(Duration::from_secs(12)), "", "{shows:?}");
+        let did = scene.kr.did(wish);
+        assert!(matches!(&did, Some(Did::No { text, .. }) if text.contains("not sent")), "{did:?}");
+    }
+}
+
+/// Some terminals draw what is read from right to left in their own order, and some signs otherwise.
+#[test]
+fn words_that_are_drawn_otherwise_are_sent_with_vim_keys() {
+    for (words, shows) in [("שלום עולם", "םלוע םולש"), ("go 👍🏽 on", "go 👍 on"), ("👍🏽", "👍")]
+    {
+        let mut scene = in_insert();
+        let wish = scene.kr.say(words);
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), words);
+        scene.in_the_prompt(shows);
+        assert_eq!(scene.typed_now(Duration::from_secs(3)), "\r", "{words}");
+        assert!(scene.kr.did(wish).is_none(), "nobody has seen yet that it was taken");
+        scene.in_the_prompt("");
+        scene.kr.pass(Duration::from_secs(1));
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+}
+
+/// Without Vim keys nothing else takes them, and a terminal may have lost some of their signs.
+#[test]
+fn words_that_are_not_found_in_the_box_are_sent_without_vim_keys() {
+    for shows in ["", "สวสดชาวโลก"] {
+        let mut scene = Scene::open("stop_while_writing");
+        scene.to("writes");
+        let words = "สวัสดีชาวโลก";
+        let wish = scene.kr.say(words);
+        assert_eq!(scene.typed_now(Duration::from_millis(100)), words);
+        scene.in_the_prompt(shows);
+        assert_eq!(scene.typed_now(Duration::from_millis(1800)), "", "{shows:?}");
+        assert_eq!(scene.typed_now(Duration::from_millis(600)), "\r", "{shows:?}");
+        assert!(matches!(scene.kr.did(wish), Some(Did::Done)), "{:?}", scene.kr.did(wish));
+    }
+}

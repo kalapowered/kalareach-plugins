@@ -321,6 +321,7 @@ pub struct Kept {
     effort: String,
     mode: String,
     bypass: bool,
+    vim: bool,
     /// Since when a turn runs: it may be over by the time that the next instance looks.
     working: Option<u64>,
     /// Messages that were shown while they were written and aren't in the transcript yet.
@@ -560,6 +561,8 @@ pub struct Follow {
     halted_at: u64,
     /// What the next instance would know of it now.
     halted_kept: bool,
+    /// The same of its Vim keys.
+    vim_kept: bool,
     /// The same as it was before a Stop that isn't over yet.
     halted_before: Option<bool>,
     pub stops: u64,
@@ -677,6 +680,7 @@ impl Follow {
             halted_news: false,
             halted_at: 0,
             halted_kept: false,
+            vim_kept: false,
             halted_before: None,
             stops: 0,
             bypass: false,
@@ -793,7 +797,8 @@ impl Follow {
             self.watch().await;
         }
         // No hook says so: this has to be kept when it changes.
-        if self.untold() != before || self.is_halted() != self.halted_kept {
+        let kept = (self.halted_kept, self.vim_kept);
+        if self.untold() != before || (self.is_halted(), self.screen.has_vim.get()) != kept {
             self.keep();
         }
     }
@@ -1664,7 +1669,7 @@ impl Follow {
         };
         let silent = !self.summarising && !say::turns(&rows);
         let idle = self.status() == Some(false) && screen::input(&rows);
-        let rests = silent && (idle || in_view && !works && !say::is_silent(&rows));
+        let rests = silent && (idle || in_view && !works && !self.screen.is_silent());
         let just = self.rested.is_some_and(|at| at.elapsed() < AGAIN);
         let unasked = self.reading.unasked;
         let left = self.taking.as_ref().map_or(0, |taking| taking.left);
@@ -1673,7 +1678,7 @@ impl Follow {
         let limited = self.goes_on.is_some() && self.working.is_none();
         let busy = self.status() == Some(true);
         let worked = self.working.is_some() || self.left_working;
-        let unsure = busy && worked && !works && say::is_silent(&rows);
+        let unsure = busy && worked && !works && self.screen.is_silent();
         Waiting {
             queued,
             coming,
@@ -1713,7 +1718,7 @@ impl Follow {
         let (rows, reading) = (self.screen.rows(), &self.reading);
         let open = reading.turn && !reading.answered;
         let sure = open && (reading.news || !reading.is_in_background());
-        say::turns(&rows) || say::is_silent(&rows) && sure && self.status() == Some(true)
+        say::turns(&rows) || self.screen.is_silent() && sure && self.status() == Some(true)
     }
 
     /// The person stops Claude Code. What had waited for the end of the turn begins none then, unless
@@ -2371,6 +2376,7 @@ impl Follow {
     /// Keeps what the next instance needs, if anything of it changed.
     pub fn keep(&mut self) {
         self.halted_kept = self.is_halted();
+        self.vim_kept = self.screen.has_vim.get();
         let kept = Kept {
             transcript: self.path.clone(),
             earlier: self.earlier.clone(),
@@ -2385,6 +2391,7 @@ impl Follow {
             effort: self.effort.clone(),
             mode: self.mode.clone(),
             bypass: self.bypass,
+            vim: self.vim_kept,
             working: self.working,
             behind: self.behind.clone(),
             unwritten: self.live.unwritten(),
@@ -2453,6 +2460,7 @@ impl Follow {
         self.effort = kept.effort;
         self.mode = kept.mode;
         self.bypass = kept.bypass;
+        self.screen.has_vim.set(kept.vim);
         self.left_working = kept.working.is_some();
         (self.helped, self.owes) = (kept.helped, kept.owes);
         self.had_agents = kept.had_agents.unwrap_or(kept.helped.is_some());

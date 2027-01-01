@@ -3,7 +3,7 @@
 //! A message from a phone, typed into Claude Code as somebody at the desk would.
 
 use crate::held::Told;
-use crate::screen;
+use crate::screen::{self, Vim};
 use crate::shown::Turn;
 use kr_plugin::api::talk::Why;
 use kr_plugin::api::{Did, Not, Os, Typed};
@@ -95,7 +95,7 @@ pub async fn message(
         return Said::Held;
     }
     let rows = screen.rows();
-    if screen::command_prompt(&rows) {
+    if screen::command_prompt(&rows) || screen.vim() == Some(Vim::Visual) {
         return Said::Occupied;
     }
     let named = |rows: &[String]| screen::named(rows).map(str::to_owned);
@@ -172,6 +172,13 @@ pub async fn message(
     if screen::command_prompt(&screen.rows()) {
         return Said::Occupied;
     }
+    if let Err(why) = inserts(screen, here).await {
+        if aside {
+            bring_back(screen).await;
+        }
+        let theirs = why == Not::Screen && here(&screen.rows());
+        return if theirs { Said::Desk } else { untyped(why) };
+    }
     for file in files {
         // As a file that is dragged in, so that a picture is attached.
         let pasted = format!("\x1b[200~{} \x1b[201~", dragged(file, path::here().0));
@@ -187,7 +194,7 @@ pub async fn message(
     let ready = |rows: &[String]| {
         let now = screen::prompt(rows);
         let same = now == before || now.as_deref().is_some_and(empty);
-        here(rows) && (same || screen.desk().keys == keys)
+        here(rows) && screen.takes_words() && (same || screen.desk().keys == keys)
     };
     // What somebody typed since would be sent with it, or sends itself with their Enter.
     let added = || {
@@ -233,7 +240,46 @@ pub async fn message(
         told.whole(true).await;
     }
     let ours = |held: &str| screen.desk().keys == keys || is_only(held, &words, files);
-    enter(screen, told, &words, (name.as_deref(), &still), (aside, now), ours).await
+    let stood = before.as_deref();
+    enter(screen, told, (&words, stood), (name.as_deref(), &still), (aside, now), ours).await
+}
+
+/// With Vim keys each letter is a command in NORMAL, so the prompt goes to INSERT first.
+async fn inserts(screen: &Turn, here: impl Fn(&[String]) -> bool) -> Result<(), Not> {
+    if screen.takes_words() {
+        return Ok(());
+    }
+    let was = screen::prompt(&screen.rows());
+    let same =
+        |rows: &[String]| here(rows) && screen.vim().is_none() && screen::prompt(rows) == was;
+    screen.press_on(b"i", same).await?;
+    // The person has switched Vim keys off since, and it is a letter like any other.
+    let wrote = |rows: &[String]| screen::prompt(rows).is_some_and(|held| held == "❯i");
+    let took = |rows: &[String]| match screen.vim() {
+        Some(Vim::Insert) => Some(true),
+        _ => wrote(rows).then_some(false),
+    };
+    if screen.seen(DRAW, took).await.ok_or(Not::Late)? {
+        return Ok(());
+    }
+    screen.has_vim.set(false);
+    screen.press_on(b"\x7f", |rows| here(rows) && wrote(rows)).await?;
+    screen.until(DRAW, |rows| !wrote(rows)).await.then_some(()).ok_or(Not::Late)
+}
+
+/// Whether what stands in the prompt can be this message, where its signs aren't drawn as they were
+/// typed: each of its letters is there, in whatever order the terminal has them. `was`: what stood
+/// there before.
+fn can_be(held: &str, words: &str, was: Option<&str>) -> bool {
+    let mut there: Vec<char> = held.chars().collect();
+    // Of a long one only the end may be in view.
+    let cut = held.starts_with(screen::MORE) || held.ends_with('…') && !words.ends_with('…');
+    let words = if cut { tail(words) } else { packed(words) };
+    let mut letters = words.chars().filter(|c| c.is_alphanumeric());
+    let mut takes = |letter: char| {
+        there.iter().position(|one| *one == letter).map(|at| there.swap_remove(at)).is_some()
+    };
+    pasted_in(held) || was != Some(held) && letters.all(&mut takes)
 }
 
 /// Whether nothing but this message stands in the prompt, as far as that is in view.
@@ -292,13 +338,13 @@ fn untyped(why: Not) -> Said {
     }
 }
 
-/// Sends what stands in the prompt, once these words are seen there. `aside`: a line of somebody's was
-/// put aside for them. `still`: nobody has typed since the conversation had this name. `ours`: whether
-/// this in the prompt is the message and nothing else.
+/// Sends what stands in the prompt, once these words are seen there. `was`: what stood there before
+/// them. `aside`: a line of somebody's was put aside for them. `still`: nobody has typed since the
+/// conversation had this name. `ours`: whether this in the prompt is the message and nothing else.
 async fn enter(
     screen: &Turn,
     told: Option<&Told<'_>>,
-    words: &str,
+    (words, was): (&str, Option<&str>),
     (name, still): (Option<&str>, &dyn Fn() -> bool),
     (aside, now): (bool, bool),
     ours: impl Fn(&str) -> bool,
@@ -313,6 +359,15 @@ async fn enter(
                 .is_some_and(|held| held.ends_with(&end) || !aside && pasted_in(&held))
     };
     let drawn = !end.is_empty() && screen.until(DRAW, held).await;
+    // With Vim keys letters can have been commands. Without them they are in the prompt, also where a
+    // terminal draws them so that they can't be found.
+    let unsure = screen.has_vim.get() && !end.is_empty();
+    let went_in =
+        |rows: &[String]| screen::prompt(rows).is_some_and(|held| can_be(&held, words, was));
+    if unsure && !drawn {
+        // On a computer that is busy it can take longer.
+        screen.until(TAKE, |rows| !takes(rows) || went_in(rows)).await;
+    }
     sleep(Duration::from_millis(150)).await;
     // A message taller than the window hides the name. Then its own last words say that it is here.
     let here = |rows: &[String]| {
@@ -327,7 +382,7 @@ async fn enter(
             }
     };
     let mut looks = 0;
-    let (entered, marked, before) = loop {
+    let (entered, stood, marked, before) = loop {
         // Somebody at the desk can be in the list of the agents since, and Enter opens one there.
         if !screen.leaves_agents().await {
             return if screen.is_stopped() { Said::Stopped } else { kept(screen).await };
@@ -339,7 +394,11 @@ async fn enter(
         if !here(&rows) || !(drawn && held(&rows)) && screen::mode(&rows).is_none() {
             return kept(screen).await;
         }
-        let entered = screen::prompt(&rows).filter(|_| held(&rows));
+        let stands = screen::prompt(&rows);
+        let entered = stands.clone().filter(|_| held(&rows));
+        if unsure && entered.is_none() && !went_in(&rows) {
+            return kept(screen).await;
+        }
         // Somebody has typed meanwhile, and the message isn't all that stands there.
         if !ours(entered.as_deref().unwrap_or_default()) {
             return kept(screen).await;
@@ -354,7 +413,7 @@ async fn enter(
         }
         // Only while the prompt is what was just seen.
         match screen.press_calmly(b"\r", |rows| as_seen(rows, &entered)).await {
-            Ok(()) => break (entered, marked, before),
+            Ok(()) => break (entered, stands, marked, before),
             // Claude Code writes "[Image #1]" in place of a picture's path once it has read the
             // file, which can be just now.
             Err(Not::Screen) if looks < LOOKS => looks += 1,
@@ -371,6 +430,7 @@ async fn enter(
     let sent = |rows: &[String]| {
         let gone = match &entered {
             Some(entered) => screen::prompt(rows).as_ref() != Some(entered),
+            None if unsure => screen::prompt(rows) != stood,
             None => !held(rows),
         };
         // A key of the desk's was there just before Enter, which then opened the tasks. The words
@@ -442,7 +502,7 @@ pub async fn finish(
                 let still = || screen.desk().keys == keys;
                 let ours = |_: &str| still();
                 let here = (name, &still as &dyn Fn() -> bool);
-                return enter(screen, Some(&told), words, here, (aside, false), ours).await;
+                return enter(screen, Some(&told), (words, None), here, (aside, false), ours).await;
             }
             if !take_out(screen, idle).await {
                 return Said::Kept;

@@ -3,7 +3,7 @@
 //! The screen of Claude Code as it is now, and its keyboard.
 
 use crate::limit::Menu;
-use crate::screen::{self, Agents};
+use crate::screen::{self, Agents, Vim};
 use crate::{pane, say};
 use kr_plugin::api::Did;
 pub use kr_plugin::api::On;
@@ -103,6 +103,10 @@ pub struct Screen {
     shows_cursor: Rc<Cell<bool>>,
     /// When we last let a subagent ask at the desk.
     lets_ask: Rc<Cell<Option<Instant>>>,
+    /// What the last picture says of Vim keys.
+    vim: Rc<Cell<Option<Vim>>>,
+    /// The person uses Vim keys: only that tells NORMAL from a prompt without them.
+    pub has_vim: Rc<Cell<bool>>,
 }
 
 impl Screen {
@@ -122,6 +126,8 @@ impl Screen {
             main: Rc::default(),
             shows_cursor: Rc::default(),
             lets_ask: Rc::default(),
+            vim: Rc::default(),
+            has_vim: Rc::default(),
         }
     }
 
@@ -153,6 +159,11 @@ impl Screen {
             if path::here().0 == Os::Windows {
                 screen::usual_signs(&mut rows);
             }
+            let vim = screen::take_vim(&mut rows);
+            if !screen::reads_paste(&rows) {
+                self.vim.set(vim);
+            }
+            self.has_vim.set(self.has_vim.get() || vim.is_some());
             if view.cursor_shown()
                 && screen::mode(&rows).is_some()
                 && screen::prompt(&rows).is_some()
@@ -162,6 +173,22 @@ impl Screen {
             *last = (view.picture(), Rc::new(rows));
         }
         Rc::clone(&last.1)
+    }
+
+    /// What Claude Code says of Vim keys now: nothing in NORMAL, or without them.
+    pub fn vim(&self) -> Option<Vim> {
+        self.rows();
+        self.vim.get()
+    }
+
+    /// Whether the prompt takes letters as words. In NORMAL each one is a command.
+    pub fn takes_words(&self) -> bool {
+        self.vim() == Some(Vim::Insert) || self.vim().is_none() && !self.has_vim.get()
+    }
+
+    /// Whether the footer can't say that a turn runs. In INSERT it never does.
+    pub fn is_silent(&self) -> bool {
+        self.vim().is_some() || say::is_silent(&self.rows())
     }
 
     /// Claude Code says that it took this message.

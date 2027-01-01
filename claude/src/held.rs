@@ -388,7 +388,35 @@ async fn stop_all(
                 After::Again | After::GoesOn | After::Unsure => After::Again,
             }
         } else if !key && !has_work(screen, me, by, first).await {
+            // There nothing says whether it only waits for the limit, and that an Esc would end.
+            if now.limited && now.works && screen.vim().is_some() {
+                break Stopped::Unsure;
+            }
             After::Rests
+        } else if !key && screen.vim().is_some() && !screen.is_in_agents() {
+            // With Vim keys the first Esc only leaves INSERT, and then the footer says what runs. What
+            // stands over the prompt takes it before that.
+            let covered = |rows: &[String]| {
+                !screen::reads_paste(rows)
+                    && (screen::mode(rows).is_none() || screen::panel(rows).is_some())
+            };
+            let was_covered = covered(&rows);
+            let same = |rows: &[String]| screen.vim().is_some() && !asks(rows);
+            let left = screen.press_on(ESC, same).await;
+            most -= 1;
+            if !screen.in_front() {
+                break Stopped::Gone;
+            }
+            // Somebody at the desk may have left it just now.
+            if most == 0 || left.is_err() && screen.vim().is_some() {
+                break Stopped::GoesOn;
+            }
+            let went = |rows: &[String]| screen.vim().is_none() || was_covered && !covered(rows);
+            // Another one before Claude Code has read this one could be one too many.
+            if !screen.until(ENDS, went).await {
+                break Stopped::GoesOn;
+            }
+            continue;
         } else {
             let waits = |rows: &[String]| !key && limit::only_waits(rows);
             let list = screen::list(&rows);
@@ -457,8 +485,11 @@ impl Follow {
         if by == By::Key && self.screen.is_in_agents() {
             return wish.map_or((), |wish| wish.say(Did::Plain));
         }
+        // With Vim keys it leaves INSERT, and stops nothing.
         let closes = by == By::Key
-            && (screen::panel(&self.screen.rows()).is_some() || self.elsewhere().await.is_some());
+            && (self.screen.vim().is_some()
+                || screen::panel(&self.screen.rows()).is_some()
+                || self.elsewhere().await.is_some());
         let counts = by != By::Itself && !closes;
         if counts {
             self.stops += 1;
