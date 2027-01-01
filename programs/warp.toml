@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Warp pastes a script into each new shell, which never ends when kr takes the shell's place.
+version = 2
+name = 'Warp'
+
+[program]
+inside = ['TERM_PROGRAM=WarpTerminal']
+
+[start]
+offer = false
